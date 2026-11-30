@@ -73,7 +73,10 @@ internal fun JsonObject.toScriptMusicInfo(): JsonObject {
     }
 }
 
-fun LxMusicInfo.toMediaMetadata() = MediaMetadata(
+fun LxMusicInfo.toMediaMetadata(
+    sourceId: String = meta.songId,
+    sourceData: String = lxJson.encodeToString(this),
+) = MediaMetadata(
     id = id,
     title = name,
     artists = listOf(MediaMetadata.Artist(id = null, name = singer)),
@@ -84,8 +87,8 @@ fun LxMusicInfo.toMediaMetadata() = MediaMetadata(
     },
     genre = null,
     source = source,
-    sourceId = meta.songId,
-    sourceData = lxJson.encodeToString(this),
+    sourceId = sourceId,
+    sourceData = sourceData,
 )
 
 private fun String?.toDurationSeconds(): Int {

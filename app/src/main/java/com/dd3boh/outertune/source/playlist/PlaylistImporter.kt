@@ -27,7 +27,8 @@ enum class PlaylistPlatform(val displayName: String, val sourceId: String) {
     NETEASE("网易云音乐", "wy"),
     QQ("QQ 音乐", "tx"),
     KUGOU("酷狗音乐", "kg"),
-    KUWO("酷我音乐", "kw");
+    KUWO("酷我音乐", "kw"),
+    LX_FILE("洛雪歌单文件", "");
 
     companion object {
         val selectablePlatforms = listOf(AUTO, NETEASE, QQ, KUGOU, KUWO)
@@ -39,6 +40,7 @@ data class ImportedPlaylist(
     val coverUrl: String? = null,
     val platform: PlaylistPlatform,
     val songs: List<MediaMetadata>,
+    val skipped: Int = 0,
 )
 
 object PlaylistImporter {
@@ -82,7 +84,7 @@ object PlaylistImporter {
             PlaylistPlatform.QQ -> importQq(playlistId)
             PlaylistPlatform.KUGOU -> importKugou(playlistId)
             PlaylistPlatform.KUWO -> importKuwo(playlistId)
-            PlaylistPlatform.AUTO -> error("Unreachable")
+            PlaylistPlatform.AUTO, PlaylistPlatform.LX_FILE -> error("不是链接来源")
         }
     }
 
@@ -141,7 +143,7 @@ object PlaylistImporter {
                     ?: Regex("""/playlist(?:_detail)?/(\d+)""", RegexOption.IGNORE_CASE).find(trimmed)?.groupValues?.get(1)
                     ?: Regex("""/play_detail/(\d+)""", RegexOption.IGNORE_CASE).find(trimmed)?.groupValues?.get(1)
             }
-            PlaylistPlatform.AUTO -> null
+            PlaylistPlatform.AUTO, PlaylistPlatform.LX_FILE -> null
         }
     }
 

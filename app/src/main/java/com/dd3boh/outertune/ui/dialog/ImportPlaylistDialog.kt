@@ -1,6 +1,8 @@
 package com.dd3boh.outertune.ui.dialog
 
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -64,10 +66,13 @@ import com.dd3boh.outertune.db.entities.Playlist
 import com.dd3boh.outertune.db.entities.PlaylistEntity
 import com.dd3boh.outertune.db.entities.PlaylistSongMap
 import com.dd3boh.outertune.source.playlist.ImportedPlaylist
+import com.dd3boh.outertune.source.playlist.LxPlaylistFile
+import com.dd3boh.outertune.source.playlist.LxPlaylistFormatException
 import com.dd3boh.outertune.source.playlist.PlaylistImporter
 import com.dd3boh.outertune.source.playlist.PlaylistPlatform
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -80,9 +85,8 @@ private enum class ImportTargetMode {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ImportPlaylistDialog(
-    initialTargetPlaylist: Playlist? = null,
     onDismiss: () -> Unit,
-    onPlaylistImported: ((String) -> Unit)? = null,
+    onPlaylistImported: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val database = LocalDatabase.current
@@ -95,13 +99,45 @@ fun ImportPlaylistDialog(
     var isSaving by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var importedResult by remember { mutableStateOf<ImportedPlaylist?>(null) }
+    var fileSheets by remember { mutableStateOf(emptyList<ImportedPlaylist>()) }
 
-    var targetMode by remember {
-        mutableStateOf(if (initialTargetPlaylist != null) ImportTargetMode.EXISTING else ImportTargetMode.NEW)
-    }
+    var targetMode by remember { mutableStateOf(ImportTargetMode.NEW) }
     var playlistName by remember { mutableStateOf("") }
-    var selectedTargetPlaylist by remember { mutableStateOf<Playlist?>(initialTargetPlaylist) }
+    var selectedTargetPlaylist by remember { mutableStateOf<Playlist?>(null) }
     var availablePlaylists by remember { mutableStateOf<List<Playlist>>(emptyList()) }
+
+    fun preview(sheet: ImportedPlaylist) {
+        importedResult = sheet
+        playlistName = sheet.title
+        errorMessage = null
+    }
+
+    val openLxFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        isLoading = true
+        errorMessage = null
+        coroutineScope.launch {
+            try {
+                val sheets = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use(LxPlaylistFile::read)
+                        ?: throw java.io.IOException("无法打开所选文件")
+                }
+                when {
+                    sheets.none { it.songs.isNotEmpty() } -> errorMessage = "文件中没有可导入的在线歌曲"
+                    sheets.size == 1 -> preview(sheets.single())
+                    else -> fileSheets = sheets
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: LxPlaylistFormatException) {
+                errorMessage = e.message
+            } catch (_: Exception) {
+                errorMessage = "无法读取洛雪歌单，请确认文件完整且可以访问后重试"
+            } finally {
+                isLoading = false
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
@@ -118,7 +154,9 @@ fun ImportPlaylistDialog(
         icon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = null) },
         title = { Text(stringResource(R.string.import_online_playlist)) },
         buttons = {
-            if (importedResult == null) {
+            if (importedResult == null && fileSheets.isNotEmpty()) {
+                TextButton(onClick = { fileSheets = emptyList() }) { Text(stringResource(R.string.import_playlist_prev_step)) }
+            } else if (importedResult == null) {
                 TextButton(
                     onClick = onDismiss,
                     enabled = !isLoading,
@@ -134,8 +172,9 @@ fun ImportPlaylistDialog(
                         coroutineScope.launch {
                             try {
                                 val result = PlaylistImporter.importPlaylist(input, selectedPlatform)
-                                importedResult = result
-                                playlistName = result.title
+                                preview(result)
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 errorMessage = e.message ?: "解析歌单失败，请检查链接或网络状态"
                             } finally {
@@ -172,60 +211,46 @@ fun ImportPlaylistDialog(
                         isSaving = true
                         coroutineScope.launch(Dispatchers.IO) {
                             try {
-                                val targetId: String
-                                val targetDisplayName: String
-
-                                // 1. 先持久化歌曲元数据
-                                result.songs.forEach { song ->
-                                    database.insert(song)
-                                }
-
-                                if (targetMode == ImportTargetMode.NEW) {
-                                    val newTitle = playlistName.trim().ifBlank { result.title }
-                                    val newPlaylist = PlaylistEntity(
-                                        name = newTitle,
-                                        thumbnailUrl = result.coverUrl,
-                                        isEditable = true,
-                                        isLocal = true,
-                                        bookmarkedAt = LocalDateTime.now(),
-                                    )
-                                    database.query {
-                                        insert(newPlaylist)
-                                    }
-                                    result.songs.forEachIndexed { index, song ->
-                                        database.query {
-                                            insert(
-                                                PlaylistSongMap(
-                                                    songId = song.id,
-                                                    playlistId = newPlaylist.id,
-                                                    position = index,
-                                                )
-                                            )
+                                val create = targetMode == ImportTargetMode.NEW
+                                val target = if (create) PlaylistEntity(
+                                    name = playlistName.trim().ifBlank { result.title },
+                                    thumbnailUrl = result.coverUrl,
+                                    isEditable = true,
+                                    isLocal = true,
+                                    bookmarkedAt = LocalDateTime.now(),
+                                ) else checkNotNull(selectedTargetPlaylist?.playlist) { "请选择目标歌单" }
+                                var added = 0
+                                database.withTransaction {
+                                    if (create) insert(target)
+                                    // 查询与追加在同一事务内，避免重复导入或并发追加导致位置冲突。
+                                    val existing = if (!create && result.platform == PlaylistPlatform.LX_FILE) {
+                                        result.songs.map { it.id }.chunked(500).flatMap { playlistDuplicates(target.id, it) }.toHashSet()
+                                    } else emptySet()
+                                    var position = nextPlaylistPosition(target.id)
+                                    result.songs.forEach { song ->
+                                        if (song.id !in existing) {
+                                            insert(song)
+                                            insert(PlaylistSongMap(songId = song.id, playlistId = target.id, position = position++))
+                                            added++
                                         }
                                     }
-                                    targetId = newPlaylist.id
-                                    targetDisplayName = newTitle
-                                } else {
-                                    val target = selectedTargetPlaylist
-                                        ?: throw IllegalStateException("请选择目标歌单")
-                                    database.addSongToPlaylist(target, result.songs.map { it.id })
-                                    targetId = target.id
-                                    targetDisplayName = target.playlist.name
                                 }
 
                                 withContext(Dispatchers.Main) {
                                     Toast.makeText(
                                         context,
-                                        context.getString(
+                                        if (added == 0) "歌单中已有这些歌曲，未重复添加" else context.getString(
                                             R.string.import_playlist_success_toast,
-                                            targetDisplayName,
-                                            result.songs.size,
+                                            target.name,
+                                            added,
                                         ),
                                         Toast.LENGTH_SHORT,
                                     ).show()
                                     onDismiss()
-                                    onPlaylistImported?.invoke(targetId)
+                                    onPlaylistImported(target.id)
                                 }
+                            } catch (e: CancellationException) {
+                                throw e
                             } catch (e: Exception) {
                                 withContext(Dispatchers.Main) {
                                     errorMessage = e.message ?: "保存歌单失败"
@@ -253,13 +278,28 @@ fun ImportPlaylistDialog(
             }
         },
     ) {
-        if (importedResult == null) {
+        if (importedResult == null && fileSheets.isNotEmpty()) {
+            Column {
+                Text("选择要导入的洛雪歌单", style = MaterialTheme.typography.titleSmall)
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 280.dp)) {
+                    itemsIndexed(fileSheets) { _, sheet ->
+                        TextButton(onClick = { preview(sheet) }, enabled = sheet.songs.isNotEmpty()) {
+                            Text("${sheet.title} · ${stringResource(R.string.import_playlist_song_count, sheet.songs.size)}")
+                        }
+                    }
+                }
+            }
+        } else if (importedResult == null) {
             // 第一步：平台选择与输入
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp),
             ) {
+                TextButton(
+                    // 部分文件提供方将 .lxmc 标为未知类型；按实际文件内容识别。
+                    onClick = { openLxFile.launch(arrayOf("*/*")) }, enabled = !isLoading,
+                ) { Text("选择洛雪歌单文件（.lxmc / .json）") }
                 Text(
                     text = "选择来源平台",
                     style = MaterialTheme.typography.labelLarge,
@@ -274,6 +314,7 @@ fun ImportPlaylistDialog(
                 ) {
                     PlaylistPlatform.selectablePlatforms.forEach { platform ->
                         FilterChip(
+                            enabled = !isLoading,
                             selected = selectedPlatform == platform,
                             onClick = { selectedPlatform = platform },
                             label = { Text(platform.displayName, fontSize = 13.sp) },
@@ -287,6 +328,7 @@ fun ImportPlaylistDialog(
                 Spacer(Modifier.height(12.dp))
 
                 OutlinedTextField(
+                    enabled = !isLoading,
                     value = rawInput,
                     onValueChange = {
                         rawInput = it
@@ -405,6 +447,10 @@ fun ImportPlaylistDialog(
                 }
 
                 Spacer(Modifier.height(14.dp))
+
+                if (result.skipped > 0) {
+                    Text("已跳过 ${result.skipped} 条重复、无效或不支持的曲目", style = MaterialTheme.typography.bodySmall)
+                }
 
                 // 导入目标方式选择
                 Text(
