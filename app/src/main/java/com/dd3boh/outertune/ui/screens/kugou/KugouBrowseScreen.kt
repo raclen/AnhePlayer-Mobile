@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -32,6 +33,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
+import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
 import com.dd3boh.outertune.viewmodels.KugouBrowseViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -43,12 +45,18 @@ fun KugouBrowseScreen(
 ) {
     val state by viewModel.state.collectAsState()
     val ranks = viewModel.kind == "ranks"
+    val listState = rememberLazyListState()
+    LoadMoreOnScroll(
+        listState,
+        enabled = !ranks && state.collections.isNotEmpty() && state.hasMore && !state.loading && state.error == null,
+        onLoadMore = viewModel::loadMore,
+    )
     CancelOnKugouPageStop(viewModel::cancelLoading)
     KugouScreenFrame(if (ranks) "全部榜单" else "推荐歌单", navController, scrollBehavior) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             // 大字体或窄屏退回单列，不把标题与操作挤进固定宽度卡片。
             val columns = if (maxWidth >= 340.dp && LocalDensity.current.fontScale < 1.3f) 2 else 1
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = kugouContentPadding()) {
+            LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = kugouContentPadding()) {
                 item("refresh") {
                     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {

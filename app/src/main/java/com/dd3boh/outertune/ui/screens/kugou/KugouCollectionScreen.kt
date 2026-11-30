@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
@@ -36,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
+import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
 import com.dd3boh.outertune.viewmodels.KugouCollectionViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -47,11 +49,17 @@ fun KugouCollectionScreen(
 ) {
     val state by viewModel.state.collectAsState()
     val playback = rememberKugouPlayback(navController)
+    val listState = rememberLazyListState()
+    LoadMoreOnScroll(
+        listState,
+        enabled = state.songs.isNotEmpty() && state.hasMore && !state.loading && !state.loadingAll && state.error == null,
+        onLoadMore = viewModel::loadMore,
+    )
     CancelOnKugouPageStop(viewModel::cancelLoading)
     val title = state.title.ifBlank { "酷狗合集" }
     val playAll = { viewModel.playAll { songs -> playback(songs, 0, title) } }
     KugouScreenFrame(title, navController, scrollBehavior) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = kugouContentPadding()) {
+        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = kugouContentPadding()) {
             item("header") {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     BoxWithConstraints(Modifier.fillMaxWidth()) {

@@ -39,6 +39,7 @@ import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.utils.rememberPreference
+import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
 import com.dd3boh.outertune.viewmodels.OnlinePlaylistViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -55,6 +56,11 @@ fun OnlinePlaylistScreen(
     val swipeEnabled by rememberPreference(SwipeToQueueKey, true)
     val snackbarHostState = LocalSnackbarHostState.current
     val listState = rememberLazyListState()
+    LoadMoreOnScroll(
+        listState,
+        enabled = state.songs.isNotEmpty() && state.hasMore && !state.loading && state.error == null,
+        onLoadMore = viewModel::loadMore,
+    )
     val play: (Int) -> Unit = { index ->
         if (state.songs.isNotEmpty()) playerConnection.playQueue(ListQueue(
             title = "${viewModel.title}（已加载歌曲）", items = state.songs, startIndex = index,

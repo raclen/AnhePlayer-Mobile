@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -92,6 +93,7 @@ import com.dd3boh.outertune.radio.RadioPlayerManager
 import com.dd3boh.outertune.radio.RadioStation
 import com.dd3boh.outertune.radio.RadioViewModel
 import com.dd3boh.outertune.ui.component.button.IconButton
+import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -805,6 +807,12 @@ private fun RadioStationListSheet(
     } else stations
     val listLoading = if (showFavorites) favoriteStations.isEmpty() && isLoadingFavorites else isLoading
     val listError = if (showFavorites) favoritesError else loadError
+    val listState = rememberLazyListState()
+    LoadMoreOnScroll(
+        listState,
+        enabled = !showFavorites && stations.isNotEmpty() && hasMore && !isLoading && !isLoadingMore && loadError == null,
+        onLoadMore = onLoadMore,
+    )
 
     Column(
         modifier = Modifier
@@ -903,6 +911,7 @@ private fun RadioStationListSheet(
         }
 
         LazyColumn(
+            state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(top = 4.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),

@@ -49,9 +49,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,6 +70,7 @@ import coil3.compose.AsyncImage
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.source.lx.LxPlaylistInfo
 import com.dd3boh.outertune.source.lx.LxRecommendTag
+import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
 import com.dd3boh.outertune.ui.utils.onlinePlaylistRoute
 import com.dd3boh.outertune.viewmodels.DEFAULT_RECOMMEND_TAG
 import com.dd3boh.outertune.viewmodels.RecommendSheetsViewModel
@@ -89,20 +88,11 @@ fun RecommendSheetsScreen(
     val gridState = rememberLazyGridState()
     var showTagSheet by remember { mutableStateOf(false) }
 
-    // 滚动接近底部时自动加载下一页
-    val shouldLoadMore by remember {
-        derivedStateOf {
-            val totalItems = gridState.layoutInfo.totalItemsCount
-            val lastVisibleItem = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            totalItems > 0 && lastVisibleItem >= totalItems - 4
-        }
-    }
-
-    LaunchedEffect(shouldLoadMore) {
-        if (shouldLoadMore && !state.loading && state.hasMore) {
-            viewModel.loadMore()
-        }
-    }
+    LoadMoreOnScroll(
+        gridState,
+        enabled = state.playlists.isNotEmpty() && state.hasMore && !state.loading && state.error == null,
+        onLoadMore = viewModel::loadMore,
+    )
 
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
     val direction = LocalLayoutDirection.current
@@ -329,11 +319,15 @@ fun RecommendSheetsScreen(
                                 .padding(vertical = 48.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(
-                                text = "当前分类暂无歌单，可切换其他分类或平台",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            if (state.page > 0 && state.hasMore) {
+                                TextButton(onClick = viewModel::loadMore) { Text("本页暂无可用歌单，加载下一页") }
+                            } else {
+                                Text(
+                                    text = "当前分类暂无歌单，可切换其他分类或平台",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                         }
                     }
                 }

@@ -46,6 +46,7 @@ import com.dd3boh.outertune.ui.component.items.ItemThumbnail
 import com.dd3boh.outertune.ui.component.items.ListItem
 import com.dd3boh.outertune.ui.component.items.PlaylistListItem
 import com.dd3boh.outertune.ui.component.items.SongListItem
+import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
 import com.dd3boh.outertune.ui.utils.onlinePlaylistRoute
 import com.dd3boh.outertune.utils.joinByBullet
 import com.dd3boh.outertune.utils.rememberPreference
@@ -67,6 +68,12 @@ fun OnlineSearchResult(navController: NavController, viewModel: OnlineSearchView
     val scope = rememberCoroutineScope()
     val searchingSongs = state.type == OnlineSearchType.SONGS
     val playlistSupported = LxPlaylistClient.supports(state.source)
+    val hasOnlineResults = if (searchingSongs) state.items.isNotEmpty() else state.playlists.isNotEmpty()
+    LoadMoreOnScroll(
+        listState,
+        enabled = hasOnlineResults && state.hasMore && !state.isLoading && state.error == null,
+        onLoadMore = viewModel::loadMore,
+    )
 
     LazyColumn(state = listState, contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues()) {
         item(key = "type_picker") {

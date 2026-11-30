@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
@@ -48,6 +49,7 @@ import com.dd3boh.outertune.LocalSnackbarHostState
 import com.dd3boh.outertune.source.kugou.KugouAccountStatus
 import com.dd3boh.outertune.source.kugou.KugouConcept
 import com.dd3boh.outertune.source.kugou.KugouSearchType
+import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
 import com.dd3boh.outertune.viewmodels.KugouSearchViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -63,6 +65,13 @@ fun KugouSearchScreen(
     val focus = LocalFocusManager.current
     val snackbar = LocalSnackbarHostState.current
     val account by KugouConcept.accountState.collectAsState()
+    val listState = rememberLazyListState()
+    val canLoadMore = if (state.type == KugouSearchType.SONG) {
+        state.songs.isNotEmpty() && state.songsHasMore && !state.songsLoading && state.songsError == null
+    } else {
+        state.playlists.isNotEmpty() && state.playlistsHasMore && !state.playlistsLoading && state.playlistsError == null
+    }
+    LoadMoreOnScroll(listState, state.query.isNotBlank() && canLoadMore, viewModel::loadMore)
     LaunchedEffect(state.songsError, state.playlistsError, account.status) {
         if ((state.songsError != null || state.playlistsError != null) &&
             (account.status == KugouAccountStatus.SIGNED_OUT || account.status == KugouAccountStatus.EXPIRED)) {
@@ -77,7 +86,7 @@ fun KugouSearchScreen(
         focus.clearFocus()
     }
     KugouScreenFrame("酷狗搜索", navController, scrollBehavior) {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = kugouContentPadding()) {
+        LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = kugouContentPadding()) {
             item("input") {
                 Surface(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), shape = CircleShape,
