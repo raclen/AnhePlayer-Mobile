@@ -21,34 +21,62 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.SdCard
+import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.datastore.preferences.core.edit
 import androidx.navigation.NavController
 import com.dd3boh.outertune.BuildConfig
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.ShowKugouKey
 import com.dd3boh.outertune.constants.ShowNeteaseRecommendKey
 import com.dd3boh.outertune.constants.ShowRadioKey
-import androidx.compose.material.icons.rounded.Waves
+import com.dd3boh.outertune.constants.StartupPage
+import com.dd3boh.outertune.constants.StartupPageKey
 import com.dd3boh.outertune.ui.component.ColumnWithContentPadding
+import com.dd3boh.outertune.ui.component.ListPreference
 import com.dd3boh.outertune.ui.component.PreferenceEntry
 import com.dd3boh.outertune.ui.component.PreferenceGroupTitle
 import com.dd3boh.outertune.ui.component.SwitchPreference
 import com.dd3boh.outertune.utils.AppLogManager
+import com.dd3boh.outertune.utils.dataStore
 import com.dd3boh.outertune.utils.rememberPreference
+import kotlinx.coroutines.launch
+
+@Composable
+private fun StartupPagePreference() {
+    val store = LocalContext.current.dataStore
+    val scope = rememberCoroutineScope()
+    val preferences by store.data.collectAsState(initial = null)
+    val settings = preferences ?: return
+
+    ListPreference(
+        title = { Text("启动首页") },
+        icon = { Icon(Icons.Rounded.Home, null) },
+        selectedValue = StartupPage.selected(settings),
+        values = StartupPage.available(settings),
+        valueText = { it.label },
+        onValueSelected = { page -> scope.launch { store.edit { it[StartupPageKey] = page.route } } },
+    )
+}
 
 /**
  * 设置首页
@@ -135,6 +163,7 @@ fun SettingsScreen(
         ElevatedCard(
             modifier = Modifier.fillMaxWidth()
         ) {
+            StartupPagePreference()
             PreferenceEntry(
                 title = { Text(stringResource(R.string.appearance)) },
                 icon = { Icon(Icons.Rounded.Palette, null) },

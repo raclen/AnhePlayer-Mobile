@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.dd3boh.outertune.R
+import com.dd3boh.outertune.constants.StartupPage
 
 @Immutable
 sealed class Screens(
@@ -37,17 +38,17 @@ sealed class Screens(
     val route: String,
 ) {
     data object Home : Screens(R.string.home, Icons.Rounded.Home, "home")
-    data object Songs : Screens(R.string.songs, Icons.Rounded.MusicNote, "songs")
+    data object Songs : Screens(R.string.songs, Icons.Rounded.MusicNote, StartupPage.LOCAL_MUSIC.route)
     data object Folders : Screens(R.string.folders, Icons.Rounded.Folder, "folders")
     data object Artists : Screens(R.string.artists, Icons.Rounded.Person, "artists")
     data object Albums : Screens(R.string.albums, Icons.Rounded.Album, "albums")
-    data object Playlists : Screens(R.string.playlists, Icons.AutoMirrored.Rounded.QueueMusic, "playlists")
-    data object Toplist : Screens(R.string.toplist, Icons.Rounded.Leaderboard, "toplist")
-    data object RecommendSheets : Screens(R.string.recommend_sheets, Icons.Rounded.Whatshot, "recommend-sheets")
-    data object NeteaseRecommend : Screens(R.string.netease_recommend, Icons.Rounded.Waves, "netease-recommend")
+    data object Playlists : Screens(R.string.playlists, Icons.AutoMirrored.Rounded.QueueMusic, StartupPage.PLAYLISTS.route)
+    data object Toplist : Screens(R.string.toplist, Icons.Rounded.Leaderboard, StartupPage.TOPLIST.route)
+    data object RecommendSheets : Screens(R.string.recommend_sheets, Icons.Rounded.Whatshot, StartupPage.HOT_PLAYLISTS.route)
+    data object NeteaseRecommend : Screens(R.string.netease_recommend, Icons.Rounded.Waves, StartupPage.NETEASE.route)
     data object Download : Screens(R.string.download_manager, Icons.Rounded.Download, "download")
-    data object Kugou : Screens(R.string.kugou_zone, Icons.Rounded.Headphones, "kugou")
-    data object Radio : Screens(R.string.radio, Icons.Rounded.Radio, "radio")
+    data object Kugou : Screens(R.string.kugou_zone, Icons.Rounded.Headphones, StartupPage.KUGOU.route)
+    data object Radio : Screens(R.string.radio, Icons.Rounded.Radio, StartupPage.RADIO.route)
     data object Library : Screens(R.string.library, Icons.Rounded.LibraryMusic, "library")
     data object Settings : Screens(R.string.settings, Icons.Rounded.Settings, "settings")
     data object Player : Screens(R.string.player, Icons.Rounded.PlayCircle, "player")

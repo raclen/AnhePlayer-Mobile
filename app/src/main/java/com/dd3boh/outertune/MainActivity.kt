@@ -83,6 +83,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -117,7 +118,7 @@ import com.dd3boh.outertune.constants.AppBarHeight
 import com.dd3boh.outertune.constants.DEFAULT_ENABLED_TABS
 import com.dd3boh.outertune.constants.DarkMode
 import com.dd3boh.outertune.constants.DarkModeKey
-import com.dd3boh.outertune.constants.DefaultOpenTabKey
+import com.dd3boh.outertune.constants.StartupPage
 import com.dd3boh.outertune.constants.DynamicThemeKey
 import com.dd3boh.outertune.constants.EnabledTabsKey
 import com.dd3boh.outertune.constants.HighContrastKey
@@ -183,6 +184,7 @@ import com.dd3boh.outertune.ui.theme.OuterTuneTheme
 import com.dd3boh.outertune.ui.utils.MEDIA_PERMISSION_LEVEL
 import com.dd3boh.outertune.ui.utils.appBarScrollBehavior
 import com.dd3boh.outertune.utils.NetworkConnectivityObserver
+import com.dd3boh.outertune.utils.dataStore
 import com.dd3boh.outertune.utils.lmScannerCoroutine
 import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.utils.rememberPreference
@@ -190,6 +192,7 @@ import com.dd3boh.outertune.viewmodels.AppUpdateViewModel
 import com.valentinilk.shimmer.LocalShimmerTheme
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -333,13 +336,18 @@ class MainActivity : ComponentActivity() {
             val navigationItems = remember {
                 Screens.getScreens(enabledTabs)
             }
-            val (defaultOpenTab, onDefaultOpenTabChange) = rememberPreference(
-                DefaultOpenTabKey,
-                defaultValue = Screens.Home.route
-            )
-
-
-
+            // 起点属于这次导航任务；改设置或重建 Activity 都不应重置现有返回栈。
+            var initialRoute by rememberSaveable { mutableStateOf<String?>(null) }
+            val startupRoute = initialRoute ?: run {
+                LaunchedEffect(Unit) {
+                    initialRoute = if (intent?.data == null && (intent?.action == null || intent.action == Intent.ACTION_MAIN)) {
+                        StartupPage.selected(dataStore.data.first()).route
+                    } else {
+                        Screens.Songs.route
+                    }
+                }
+                return@setContent
+            }
 
             LaunchedEffect(Unit) {
                 var handledPermissionGeneration = -1L
@@ -521,18 +529,10 @@ class MainActivity : ComponentActivity() {
                             Log.v(MAIN_TAG, "RC-3")
                             val drawerState = rememberDrawerState(DrawerValue.Closed)
 
-                            LaunchedEffect(navBackStackEntry?.destination?.route) {
-                                if (navBackStackEntry?.destination?.route == Screens.Radio.route) {
-                                    playerConnection?.softKillPlayer()
-                                    playerBottomSheetState.dismiss()
-                                }
-                            }
-
-
                             val navHost: @Composable() (() -> Unit) = @Composable {
                                 NavHost(
                                     navController = navController,
-                                    startDestination = Screens.Songs.route,
+                                    startDestination = startupRoute,
                                     enterTransition = {
                                         val currentRouteIndex = navigationItems.indexOfFirst {
                                             it.route == targetState.destination.route
@@ -1054,7 +1054,8 @@ class MainActivity : ComponentActivity() {
                                 state = appUpdateState,
                                 viewModel = appUpdateViewModel,
                                 canShow = isActivityResumed && hasActivityWindowFocus && startupScanComplete &&
-                                    navBackStackEntry?.destination?.route == Screens.Songs.route &&
+                                    (navBackStackEntry?.destination?.route == startupRoute ||
+                                        navBackStackEntry?.destination?.route == Screens.Songs.route) &&
                                     playerBottomSheetState.isCollapsed &&
                                     drawerState.currentValue == DrawerValue.Closed &&
                                     drawerState.targetValue == DrawerValue.Closed &&

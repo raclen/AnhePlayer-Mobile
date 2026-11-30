@@ -21,7 +21,7 @@ val TabletUiKey = booleanPreferencesKey("tabletUi")
 
 val EnabledTabsKey = stringPreferencesKey("enabledTabs")
 val EnabledFiltersKey = stringPreferencesKey("enabledFilters")
-val DefaultOpenTabKey = stringPreferencesKey("defaultOpenTab")
+val StartupPageKey = stringPreferencesKey("startupPage")
 val SlimNavBarKey = booleanPreferencesKey("slimNavBar")
 val ShowKugouKey = booleanPreferencesKey("showKugou")
 val ShowNeteaseRecommendKey = booleanPreferencesKey("showNeteaseRecommend")

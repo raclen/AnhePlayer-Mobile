@@ -87,7 +87,6 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
 import coil3.compose.AsyncImage
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
-import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.radio.RadioPlaybackState
 import com.dd3boh.outertune.radio.RadioPlayerManager
 import com.dd3boh.outertune.radio.RadioStation
@@ -126,10 +125,8 @@ fun RadioScreen(
 
     // 搜索只改变候选列表，正在收听的电台仍是播放器卡片的唯一优先来源。
     val activeStation: RadioStation? = currentStation ?: playbackStations.getOrNull(currentIndex)
-    val playerConnection = LocalPlayerConnection.current
 
     LaunchedEffect(Unit) {
-        playerConnection?.softKillPlayer()
         if (stations.isEmpty()) {
             viewModel.refreshStations()
         }

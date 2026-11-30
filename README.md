@@ -6,7 +6,7 @@ AnhePlayer 是基于 OuterTune/InnerTune 二次开发的 Android 音乐播放器
 
 ## 下载与系统要求
 
-当前代码版本：**v2.0.44**（versionCode **244**）。版本变更见 [CHANGELOG.md](./CHANGELOG.md)。
+当前代码版本：**v2.0.45**（versionCode **245**）。版本变更见 [CHANGELOG.md](./CHANGELOG.md)。
 
 - [下载最新正式版](https://github.com/raclen/AnhePlayer-Mobile/releases/latest)
 - [全部版本](https://github.com/raclen/AnhePlayer-Mobile/releases)
@@ -64,6 +64,7 @@ AnhePlayer 是基于 OuterTune/InnerTune 二次开发的 Android 音乐播放器
   - 支持歌单链接、分享文本、短链和手动选择平台后的歌单 ID
   - 解析后预览曲目，可新建本地歌单或加入已有可编辑歌单，不是云端双向同步
 - 播放体验
+  - 在 **设置 → 播放与界面 → 启动首页** 选择常用页面；默认本地音乐，下次全新打开时生效
   - Material 3 界面、系统字体和浅色／深色主题
   - 后台播放和媒体通知
   - 歌词显示、LRC/TTML 等歌词格式
