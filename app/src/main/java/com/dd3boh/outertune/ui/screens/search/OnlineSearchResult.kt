@@ -2,7 +2,7 @@ package com.dd3boh.outertune.ui.screens.search
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -47,6 +47,8 @@ import com.dd3boh.outertune.ui.component.items.ListItem
 import com.dd3boh.outertune.ui.component.items.PlaylistListItem
 import com.dd3boh.outertune.ui.component.items.SongListItem
 import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
+import com.dd3boh.outertune.ui.utils.adaptiveListColumns
+import com.dd3boh.outertune.ui.utils.itemsInGridRows
 import com.dd3boh.outertune.ui.utils.onlinePlaylistRoute
 import com.dd3boh.outertune.utils.joinByBullet
 import com.dd3boh.outertune.utils.rememberPreference
@@ -75,95 +77,112 @@ fun OnlineSearchResult(navController: NavController, viewModel: OnlineSearchView
         onLoadMore = viewModel::loadMore,
     )
 
-    LazyColumn(state = listState, contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues()) {
-        item(key = "type_picker") {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(OnlineSearchType.entries, key = { it.name }) { type ->
-                    FilterChip(selected = state.type == type, onClick = { viewModel.selectType(type) }, label = { Text(type.displayName) })
-                }
-            }
-        }
-
-        if (searchingSongs && state.localSongs.isNotEmpty()) {
-            item(key = "local_header") { NavigationTitle(title = "本地歌曲") }
-            val thumbnailSize = (ListThumbnailSize.value * density.density).roundToInt()
-            items(state.localSongs, key = { "local_${it.id}" }) { song ->
-                SongListItem(
-                    song = song, navController = navController, snackbarHostState = snackbarHostState,
-                    isActive = activeMetadata?.id == song.id, isPlaying = isPlaying,
-                    inSelectMode = false, isSelected = false, onSelectedChange = {},
-                    swipeEnabled = swipeEnabled, thumbnailSize = thumbnailSize,
-                    onPlay = {
-                        playerConnection.playQueue(ListQueue(
-                            title = "本地搜索：${viewModel.query}",
-                            items = state.localSongs.map { it.toMediaMetadata() },
-                            startIndex = state.localSongs.indexOfFirst { it.id == song.id },
-                        ))
-                    },
-                )
-            }
-        } else if (!searchingSongs && state.localPlaylists.isNotEmpty()) {
-            item(key = "local_playlist_header") { NavigationTitle(title = "本地歌单") }
-            items(state.localPlaylists, key = { "local_playlist_${it.id}" }) { playlist ->
-                PlaylistListItem(playlist = playlist, modifier = Modifier.clickable { navController.navigate("local_playlist/${playlist.id}") })
-            }
-        }
-
-        item(key = "source_picker") {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(LxSearchSource.entries, key = { it.sourceId }) { source ->
-                    FilterChip(selected = state.source == source, onClick = { viewModel.selectSource(source) }, label = { Text(source.displayName) })
-                }
-            }
-        }
-
-        if (searchingSongs) {
-            if (state.items.isNotEmpty()) item(key = "online_header") { NavigationTitle(title = "${state.source.displayName}歌曲") }
-            items(state.items, key = { it.id }) { item ->
-                OnlineSongRow(item, activeMetadata?.id, isPlaying, swipeEnabled, snackbarHostState) {
-                    if (activeMetadata?.id == item.id) playerConnection.player.togglePlayPause()
-                    else scope.launch {
-                        val playbackItems = viewModel.preparePlaybackQueue(item.id)
-                        playerConnection.playQueue(ListQueue(
-                            title = "${state.source.displayName}搜索：${viewModel.query}",
-                            items = playbackItems, startIndex = playbackItems.indexOfFirst { it.id == item.id },
-                        ), replace = true)
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val columns = adaptiveListColumns()
+        LazyColumn(state = listState, contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues()) {
+            item(key = "type_picker") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(OnlineSearchType.entries, key = { it.name }) { type ->
+                        FilterChip(selected = state.type == type, onClick = { viewModel.selectType(type) }, label = { Text(type.displayName) })
                     }
                 }
             }
-        } else {
-            if (state.playlists.isNotEmpty()) item(key = "online_playlist_header") { NavigationTitle(title = "${state.source.displayName}歌单") }
-            items(state.playlists, key = { "playlist_${it.source.sourceId}_${it.id}" }) { playlist ->
-                ListItem(
-                    title = playlist.name,
-                    subtitle = joinByBullet(playlist.creator.takeIf { it.isNotBlank() }, playlist.songCount?.let { "$it 首" }),
-                    thumbnailContent = {
-                        ItemThumbnail(thumbnailUrl = playlist.thumbnailUrl, isActive = false, isPlaying = false, shape = RoundedCornerShape(ThumbnailCornerRadius), modifier = Modifier.size(ListThumbnailSize))
-                    },
-                    modifier = Modifier.clickable { navController.navigate(onlinePlaylistRoute(playlist)) },
-                )
-            }
-        }
 
-        if (!searchingSongs && !playlistSupported) {
-            item(key = "unsupported") { EmptyPlaceholder(icon = Icons.Rounded.Search, text = "${state.source.displayName}暂不支持歌单搜索，请切换其他平台") }
-        } else {
-            val empty = if (searchingSongs) state.items.isEmpty() && state.localSongs.isEmpty()
-                else state.playlists.isEmpty() && state.localPlaylists.isEmpty()
-            if (!state.isLoading && state.error == null && empty) {
-                item(key = "empty") { EmptyPlaceholder(icon = Icons.Rounded.Search, text = "没有搜索到${state.type.displayName}") }
+            if (searchingSongs && state.localSongs.isNotEmpty()) {
+                item(key = "local_header") { NavigationTitle(title = "本地歌曲") }
+                val thumbnailSize = (ListThumbnailSize.value * density.density).roundToInt()
+                itemsInGridRows(
+                    items = state.localSongs,
+                    columns = columns,
+                    key = { _, song -> "local_${song.id}" },
+                ) { index, song ->
+                    SongListItem(
+                        song = song, navController = navController, snackbarHostState = snackbarHostState,
+                        isActive = activeMetadata?.id == song.id, isPlaying = isPlaying,
+                        inSelectMode = false, isSelected = false, onSelectedChange = {},
+                        swipeEnabled = swipeEnabled, thumbnailSize = thumbnailSize,
+                        onPlay = {
+                            playerConnection.playQueue(ListQueue(
+                                title = "本地搜索：${viewModel.query}",
+                                items = state.localSongs.map { it.toMediaMetadata() },
+                                startIndex = index,
+                            ))
+                        },
+                    )
+                }
+            } else if (!searchingSongs && state.localPlaylists.isNotEmpty()) {
+                item(key = "local_playlist_header") { NavigationTitle(title = "本地歌单") }
+                itemsInGridRows(
+                    items = state.localPlaylists,
+                    columns = columns,
+                    key = { _, playlist -> "local_playlist_${playlist.id}" },
+                ) { _, playlist ->
+                    PlaylistListItem(playlist = playlist, modifier = Modifier.clickable { navController.navigate("local_playlist/${playlist.id}") })
+                }
             }
-            item(key = "footer") { SearchPageFooter(state.isLoading, state.hasMore, state.error, viewModel::loadMore) }
+
+            item(key = "source_picker") {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(LxSearchSource.entries, key = { it.sourceId }) { source ->
+                        FilterChip(selected = state.source == source, onClick = { viewModel.selectSource(source) }, label = { Text(source.displayName) })
+                    }
+                }
+            }
+
+            if (searchingSongs) {
+                if (state.items.isNotEmpty()) item(key = "online_header") { NavigationTitle(title = "${state.source.displayName}歌曲") }
+                itemsInGridRows(
+                    items = state.items,
+                    columns = columns,
+                    key = { _, item -> item.id },
+                ) { _, item ->
+                    OnlineSongRow(item, activeMetadata?.id, isPlaying, swipeEnabled, snackbarHostState) {
+                        if (activeMetadata?.id == item.id) playerConnection.player.togglePlayPause()
+                        else scope.launch {
+                            val playbackItems = viewModel.preparePlaybackQueue(item.id)
+                            playerConnection.playQueue(ListQueue(
+                                title = "${state.source.displayName}搜索：${viewModel.query}",
+                                items = playbackItems, startIndex = playbackItems.indexOfFirst { it.id == item.id },
+                            ), replace = true)
+                        }
+                    }
+                }
+            } else {
+                if (state.playlists.isNotEmpty()) item(key = "online_playlist_header") { NavigationTitle(title = "${state.source.displayName}歌单") }
+                itemsInGridRows(
+                    items = state.playlists,
+                    columns = columns,
+                    key = { _, playlist -> "playlist_${playlist.source.sourceId}_${playlist.id}" },
+                ) { _, playlist ->
+                    ListItem(
+                        title = playlist.name,
+                        subtitle = joinByBullet(playlist.creator.takeIf { it.isNotBlank() }, playlist.songCount?.let { "$it 首" }),
+                        thumbnailContent = {
+                            ItemThumbnail(thumbnailUrl = playlist.thumbnailUrl, isActive = false, isPlaying = false, shape = RoundedCornerShape(ThumbnailCornerRadius), modifier = Modifier.size(ListThumbnailSize))
+                        },
+                        modifier = Modifier.clickable { navController.navigate(onlinePlaylistRoute(playlist)) },
+                    )
+                }
+            }
+
+            if (!searchingSongs && !playlistSupported) {
+                item(key = "unsupported") { EmptyPlaceholder(icon = Icons.Rounded.Search, text = "${state.source.displayName}暂不支持歌单搜索，请切换其他平台") }
+            } else {
+                val empty = if (searchingSongs) state.items.isEmpty() && state.localSongs.isEmpty()
+                    else state.playlists.isEmpty() && state.localPlaylists.isEmpty()
+                if (!state.isLoading && state.error == null && empty) {
+                    item(key = "empty") { EmptyPlaceholder(icon = Icons.Rounded.Search, text = "没有搜索到${state.type.displayName}") }
+                }
+                item(key = "footer") { SearchPageFooter(state.isLoading, state.hasMore, state.error, viewModel::loadMore) }
+            }
         }
-    }
-    LazyColumnScrollbar(state = listState)
-    Box(Modifier.fillMaxSize()) {
+        LazyColumnScrollbar(state = listState)
         SnackbarHost(hostState = snackbarHostState, modifier = Modifier.windowInsetsPadding(LocalPlayerAwareWindowInsets.current).align(Alignment.BottomCenter))
     }
 }

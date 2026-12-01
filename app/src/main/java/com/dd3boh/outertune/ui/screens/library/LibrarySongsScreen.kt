@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -81,6 +82,8 @@ import com.dd3boh.outertune.ui.component.items.SongListItem
 import com.dd3boh.outertune.ui.menu.ActionDropdown
 import com.dd3boh.outertune.ui.menu.DropdownItem
 import com.dd3boh.outertune.ui.utils.MEDIA_PERMISSION_LEVEL
+import com.dd3boh.outertune.ui.utils.adaptiveListColumns
+import com.dd3boh.outertune.ui.utils.itemsInGridRows
 import com.dd3boh.outertune.utils.AppLogManager
 import com.dd3boh.outertune.utils.SongListEntry
 import com.dd3boh.outertune.utils.rememberEnumPreference
@@ -236,10 +239,11 @@ fun LibrarySongsScreen(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize(),
     ) {
+        val columns = adaptiveListColumns()
         ScrollToTopManager(navController, lazyListState)
         LazyColumn(
             state = lazyListState,
@@ -296,8 +300,9 @@ fun LibrarySongsScreen(
                     }
                 }
                 val thumbnailSize = (ListThumbnailSize.value * density.density).roundToInt()
-                itemsIndexed(
+                itemsInGridRows(
                     items = songs,
+                    columns = columns,
                     key = { _, item -> item.id },
                     contentType = { _, _ -> CONTENT_TYPE_SONG }
                 ) { index, song ->
@@ -331,9 +336,7 @@ fun LibrarySongsScreen(
                                 )
                             )
                         },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .animateItem()
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
             }

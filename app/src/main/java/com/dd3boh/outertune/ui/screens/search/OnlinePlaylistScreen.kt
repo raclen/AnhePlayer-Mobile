@@ -1,7 +1,9 @@
 package com.dd3boh.outertune.ui.screens.search
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,8 +40,10 @@ import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import com.dd3boh.outertune.ui.component.button.IconButton
-import com.dd3boh.outertune.utils.rememberPreference
+import com.dd3boh.outertune.ui.utils.LandscapeDetailSplit
 import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
+import com.dd3boh.outertune.ui.utils.isLandscapeTwoPane
+import com.dd3boh.outertune.utils.rememberPreference
 import com.dd3boh.outertune.viewmodels.OnlinePlaylistViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -67,29 +71,57 @@ fun OnlinePlaylistScreen(
         ), replace = true)
     }
 
-    Box(Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection)) {
-        LazyColumn(state = listState, contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues()) {
-            item(key = "header") {
-                Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                    Text(viewModel.sourceLabel, style = MaterialTheme.typography.titleMedium)
-                    Text("已加载 ${state.songs.size} 首${if (state.hasMore) "，可继续加载" else ""}", style = MaterialTheme.typography.bodySmall)
-                    Button(onClick = { play(0) }, enabled = state.songs.isNotEmpty(), modifier = Modifier.padding(top = 12.dp)) {
-                        Text("播放已加载歌曲")
+    val headerContent: @Composable (Modifier) -> Unit = { headerModifier ->
+        Column(headerModifier.fillMaxWidth().padding(16.dp)) {
+            Text(viewModel.sourceLabel, style = MaterialTheme.typography.titleMedium)
+            Text(
+                "已加载 ${state.songs.size} 首${if (state.hasMore) "，可继续加载" else ""}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Button(onClick = { play(0) }, enabled = state.songs.isNotEmpty(), modifier = Modifier.padding(top = 12.dp)) {
+                Text("播放已加载歌曲")
+            }
+        }
+    }
+
+    val songList: @Composable (PaddingValues, Boolean) -> Unit = { contentPadding, includeHeader ->
+        Box(Modifier.fillMaxSize()) {
+            LazyColumn(state = listState, contentPadding = contentPadding) {
+                if (includeHeader) {
+                    item(key = "header") { headerContent(Modifier) }
+                }
+                items(state.songs, key = { it.id }) { song ->
+                    OnlineSongRow(song, activeMetadata?.id, isPlaying, swipeEnabled, snackbarHostState) {
+                        if (activeMetadata?.id == song.id) playerConnection.player.togglePlayPause()
+                        else play(state.songs.indexOfFirst { it.id == song.id })
                     }
                 }
-            }
-            items(state.songs, key = { it.id }) { song ->
-                OnlineSongRow(song, activeMetadata?.id, isPlaying, swipeEnabled, snackbarHostState) {
-                    if (activeMetadata?.id == song.id) playerConnection.player.togglePlayPause()
-                    else play(state.songs.indexOfFirst { it.id == song.id })
+                if (state.page > 0 && state.songs.isEmpty() && !state.loading) {
+                    item(key = "empty") { Text(if (viewModel.isToplist) "排行榜暂无歌曲" else "歌单暂无歌曲", Modifier.padding(16.dp)) }
                 }
+                item(key = "footer") { SearchPageFooter(state.loading, state.hasMore, state.error, viewModel::loadMore) }
             }
-            if (state.page > 0 && state.songs.isEmpty() && !state.loading) {
-                item(key = "empty") { Text(if (viewModel.isToplist) "排行榜暂无歌曲" else "歌单暂无歌曲", Modifier.padding(16.dp)) }
-            }
-            item(key = "footer") { SearchPageFooter(state.loading, state.hasMore, state.error, viewModel::loadMore) }
+            LazyColumnScrollbar(state = listState)
         }
-        LazyColumnScrollbar(state = listState)
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection)) {
+        val insetsPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues()
+        if (isLandscapeTwoPane()) {
+            LandscapeDetailSplit(
+                insetsPadding = insetsPadding,
+                leftWeight = 0.32f,
+                leftContent = {
+                    headerContent(Modifier)
+                },
+                rightContent = { listPadding ->
+                    songList(listPadding, false)
+                },
+            )
+        } else {
+            songList(insetsPadding, true)
+        }
         TopAppBar(
             title = { Text(viewModel.title, maxLines = 1) },
             navigationIcon = { IconButton(onClick = { navController.navigateUp() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },

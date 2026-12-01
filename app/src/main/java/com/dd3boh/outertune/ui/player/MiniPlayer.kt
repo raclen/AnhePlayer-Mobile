@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -69,6 +70,7 @@ import com.dd3boh.outertune.constants.ThumbnailCornerRadius
 import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.ui.component.button.IconButton
+import com.dd3boh.outertune.utils.makeTimeString
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlin.math.roundToInt
@@ -84,6 +86,7 @@ fun MiniPlayer(
     val playbackState by playerConnection.playbackState.collectAsState()
     val error by playerConnection.error.collectAsState()
     val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
+    val canSkipPrevious by playerConnection.canSkipPrevious.collectAsState()
     val canSkipNext by playerConnection.canSkipNext.collectAsState()
 
 
@@ -106,13 +109,14 @@ fun MiniPlayer(
     }
 
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .height(MiniPlayerHeight)
             .windowInsetsPadding(LocalPlayerAwareWindowInsets.current.only(WindowInsetsSides.Horizontal))
-//            .background(MaterialTheme.colorScheme.surfaceColorAtElevation(6.dp))
     ) {
+        val isWide = maxWidth >= 560.dp
+
         LinearProgressIndicator(
             progress = { (position.toFloat() / duration).coerceIn(0f, 1f) },
             drawStopIndicator = { },
@@ -123,9 +127,7 @@ fun MiniPlayer(
         )
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = modifier
-
-                .fillMaxSize(),
+            modifier = Modifier.fillMaxSize(),
         ) {
             val iconButtonColor = MaterialTheme.colorScheme.onSecondaryContainer
             Box(Modifier.weight(1f)) {
@@ -134,6 +136,33 @@ fun MiniPlayer(
                         mediaMetadata = it,
                         error = error,
                         modifier = Modifier.padding(horizontal = 6.dp)
+                    )
+                }
+            }
+
+            if (isWide && duration > 0L) {
+                Text(
+                    text = "${makeTimeString(position)} / ${makeTimeString(duration)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
+            }
+
+            if (isWide) {
+                IconButton(
+                    enabled = canSkipPrevious,
+                    onClick = {
+                        if (playerConnection.player.currentMediaItem == null) {
+                            queueBoard.setCurrQueue()
+                        }
+                        playerConnection.player.seekToPrevious()
+                    }
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.SkipPrevious,
+                        tint = iconButtonColor.copy(alpha = if (canSkipPrevious) 1f else 0.5f),
+                        contentDescription = null
                     )
                 }
             }

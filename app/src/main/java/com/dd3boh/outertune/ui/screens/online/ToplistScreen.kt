@@ -75,7 +75,11 @@ fun ToplistScreen(
     )
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val columns = if (maxWidth >= 600.dp) 2 else 1
+        val columns = when {
+            maxWidth >= 840.dp -> 3
+            maxWidth >= 600.dp -> 2
+            else -> 1
+        }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),

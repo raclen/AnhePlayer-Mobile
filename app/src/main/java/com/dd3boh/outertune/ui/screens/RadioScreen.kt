@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -94,6 +95,7 @@ import com.dd3boh.outertune.radio.RadioStation
 import com.dd3boh.outertune.radio.RadioViewModel
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
+import com.dd3boh.outertune.ui.utils.isLandscapeTwoPane
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -276,89 +278,181 @@ fun RadioContent(
     onRetry: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween,
-        modifier = modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = 16.dp)
-    ) {
-        // 顶部快捷功能栏（状态标签 + 快捷操作）
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            RadioStatusBadge(
-                playbackState = playbackState,
-                errorMessage = errorMessage,
-                currentIndex = currentIndex,
-                totalCount = totalCount,
-            )
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // 收藏入口放在顶部，避免挤占底部主控制栏。
-                IconButton(onClick = onOpenFavorites) {
-                    Icon(
-                        imageVector = Icons.Rounded.Star,
-                        contentDescription = "查看收藏电台",
-                        tint = MaterialTheme.colorScheme.primary
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val landscape = isLandscapeTwoPane()
+        if (landscape) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 24.dp, vertical = 8.dp)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(0.46f)
+                        .fillMaxHeight()
+                ) {
+                    RadioHeroCard(
+                        station = station,
+                        playbackState = playbackState,
+                        isLoading = isLoading,
+                        errorMessage = errorMessage,
+                        onRetry = onRetry,
+                        compact = true,
                     )
                 }
 
-                IconButton(onClick = onRefresh) {
-                    Icon(
-                        imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "刷新电台",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .weight(0.54f)
+                        .fillMaxHeight()
+                        .padding(vertical = 4.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        RadioStatusBadge(
+                            playbackState = playbackState,
+                            errorMessage = errorMessage,
+                            currentIndex = currentIndex,
+                            totalCount = totalCount,
+                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = onOpenFavorites) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Star,
+                                    contentDescription = "查看收藏电台",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            IconButton(onClick = onRefresh) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "刷新电台",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(onClick = onOpenSettings) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = "电台设置",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
 
-                IconButton(onClick = onOpenSettings) {
-                    Icon(
-                        imageVector = Icons.Rounded.Settings,
-                        contentDescription = "电台设置",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    RadioTuningDial(
+                        currentIndex = currentIndex,
+                        totalCount = totalCount,
+                        onStepChange = onStepChange,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    RadioControlsRow(
+                        isFavorite = isFavorite,
+                        playbackState = playbackState,
+                        isLoading = isLoading,
+                        onToggleFavorite = onToggleFavorite,
+                        onPrevious = onPrevious,
+                        onNext = onNext,
+                        onTogglePlay = onTogglePlay,
+                        onOpenList = onOpenList
                     )
                 }
             }
+        } else {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 24.dp, vertical = 16.dp)
+            ) {
+                // 顶部快捷功能栏（状态标签 + 快捷操作）
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    RadioStatusBadge(
+                        playbackState = playbackState,
+                        errorMessage = errorMessage,
+                        currentIndex = currentIndex,
+                        totalCount = totalCount,
+                    )
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        // 收藏入口放在顶部，避免挤占底部主控制栏。
+                        IconButton(onClick = onOpenFavorites) {
+                            Icon(
+                                imageVector = Icons.Rounded.Star,
+                                contentDescription = "查看收藏电台",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        IconButton(onClick = onRefresh) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "刷新电台",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = "电台设置",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+
+                // 中心核心：电台 Hero 大卡片（参考 roamdial.com 极简风格）
+                RadioHeroCard(
+                    station = station,
+                    playbackState = playbackState,
+                    isLoading = isLoading,
+                    errorMessage = errorMessage,
+                    onRetry = onRetry,
+                    modifier = Modifier.weight(1f)
+                )
+
+                // 调频旋钮/标尺刻度（Tuning Dial）
+                RadioTuningDial(
+                    currentIndex = currentIndex,
+                    totalCount = totalCount,
+                    onStepChange = onStepChange,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp)
+                )
+
+                // 底部核心控制栏（收藏、上一台、大播放键、下一台、列表抽屉）
+                RadioControlsRow(
+                    isFavorite = isFavorite,
+                    playbackState = playbackState,
+                    isLoading = isLoading,
+                    onToggleFavorite = onToggleFavorite,
+                    onPrevious = onPrevious,
+                    onNext = onNext,
+                    onTogglePlay = onTogglePlay,
+                    onOpenList = onOpenList
+                )
+
+                Spacer(Modifier.height(8.dp))
+            }
         }
-
-        Spacer(Modifier.height(8.dp))
-
-        // 中心核心：电台 Hero 大卡片（参考 roamdial.com 极简风格）
-        RadioHeroCard(
-            station = station,
-            playbackState = playbackState,
-            isLoading = isLoading,
-            errorMessage = errorMessage,
-            onRetry = onRetry,
-            modifier = Modifier.weight(1f)
-        )
-
-        // 调频旋钮/标尺刻度（Tuning Dial）
-        RadioTuningDial(
-            currentIndex = currentIndex,
-            totalCount = totalCount,
-            onStepChange = onStepChange,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 12.dp)
-        )
-
-        // 底部核心控制栏（收藏、上一台、大播放键、下一台、列表抽屉）
-        RadioControlsRow(
-            isFavorite = isFavorite,
-            playbackState = playbackState,
-            isLoading = isLoading,
-            onToggleFavorite = onToggleFavorite,
-            onPrevious = onPrevious,
-            onNext = onNext,
-            onTogglePlay = onTogglePlay,
-            onOpenList = onOpenList
-        )
-
-        Spacer(Modifier.height(8.dp))
     }
 }
 
@@ -438,25 +532,27 @@ private fun RadioHeroCard(
     errorMessage: String?,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 12.dp)
+            .padding(vertical = if (compact) 4.dp else 12.dp)
     ) {
         // 电台 Logo / 图标
+        val logoSize = if (compact) 80.dp else 110.dp
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
-                .size(110.dp)
-                .clip(RoundedCornerShape(28.dp))
+                .size(logoSize)
+                .clip(RoundedCornerShape(if (compact) 20.dp else 28.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
                 .border(
                     width = 1.dp,
                     color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
-                    shape = RoundedCornerShape(28.dp)
+                    shape = RoundedCornerShape(if (compact) 20.dp else 28.dp)
                 )
         ) {
             if (!station?.favicon.isNullOrBlank()) {
@@ -471,7 +567,7 @@ private fun RadioHeroCard(
                     imageVector = Icons.Rounded.Radio,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(52.dp)
+                    modifier = Modifier.size(if (compact) 40.dp else 52.dp)
                 )
             }
 
@@ -479,12 +575,12 @@ private fun RadioHeroCard(
                 CircularProgressIndicator(
                     strokeWidth = 3.dp,
                     color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(if (compact) 32.dp else 40.dp)
                 )
             }
         }
 
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(if (compact) 10.dp else 20.dp))
 
         if (isLoading && station == null) {
             Text(
@@ -497,7 +593,7 @@ private fun RadioHeroCard(
             // 大电台名称
             Text(
                 text = station.displayTitle,
-                style = MaterialTheme.typography.headlineMedium,
+                style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
                 maxLines = 2,

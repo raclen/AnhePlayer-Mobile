@@ -5,8 +5,10 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -78,6 +80,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastAny
@@ -122,8 +125,10 @@ import com.dd3boh.outertune.ui.component.items.PlaylistThumbnail
 import com.dd3boh.outertune.ui.component.items.SongListItem
 import com.dd3boh.outertune.ui.dialog.DefaultDialog
 import com.dd3boh.outertune.ui.dialog.TextFieldDialog
+import com.dd3boh.outertune.ui.utils.LandscapeDetailSplit
 import com.dd3boh.outertune.ui.utils.backToMain
 import com.dd3boh.outertune.ui.utils.getNSongsString
+import com.dd3boh.outertune.ui.utils.isLandscapeTwoPane
 import com.dd3boh.outertune.utils.AppLogManager
 import com.dd3boh.outertune.utils.SongListEntry
 import com.dd3boh.outertune.utils.makeTimeString
@@ -332,180 +337,212 @@ fun LocalPlaylistScreen(
         )
     }
 
-    val headerItems = 2
-    val lazyListState = rememberLazyListState()
-    var dragInfo by remember {
-        mutableStateOf<Pair<Int, Int>?>(null)
-    }
-    val reorderableState = rememberReorderableLazyListState(
-        lazyListState = lazyListState,
-//        scrollThresholdPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues()
-    ) { from, to ->
-        if (to.index >= headerItems && from.index >= headerItems) {
-            val currentDragInfo = dragInfo
-            dragInfo = if (currentDragInfo == null) {
-                (from.index - headerItems) to (to.index - headerItems)
-            } else {
-                currentDragInfo.first to (to.index - headerItems)
-            }
-
-            mutableSongs.move(from.index - headerItems, to.index - headerItems)
-        }
-    }
-
-    LaunchedEffect(reorderableState.isAnyItemDragging) {
-        if (!reorderableState.isAnyItemDragging) {
-            dragInfo?.let { (from, to) ->
-                database.transaction {
-                    move(viewModel.playlistId, from, to)
-                }
-                dragInfo = null
-            }
-        }
-    }
-
-    val showTopBarTitle by remember {
-        derivedStateOf {
-            lazyListState.firstVisibleItemIndex > 0
-        }
-    }
-    Box(
+    BoxWithConstraints(
         modifier = Modifier.fillMaxSize()
     ) {
-        Log.v("LocalPlaylistScreen", "P_RC-2.1")
-        ScrollToTopManager(navController, lazyListState)
-        LazyColumn(
-            state = lazyListState,
-            contentPadding = LocalPlayerAwareWindowInsets.current.union(WindowInsets.ime).asPaddingValues(),
-            modifier = Modifier.padding(bottom = if (inSelectMode) 64.dp else 0.dp)
-        ) {
-            Log.v("LocalPlaylistScreen", "P_RC-2.2")
-            playlistWithSongs.first?.let { playlist ->
-                if (playlist.songCount == 0) {
-                    item {
-                        EmptyPlaceholder(
-                            icon = Icons.Rounded.MusicNote,
-                            text = stringResource(R.string.playlist_is_empty),
-                            modifier = Modifier.animateItem()
-                        )
-                    }
+        val isLandscapeSplit = isLandscapeTwoPane() && playlistWithSongs.first?.let { it.songCount > 0 } == true
+        val showInlineHeader = !isLandscapeSplit && !isSearching
+        val headerItems = if (showInlineHeader) 2 else 1
+        val lazyListState = rememberLazyListState()
+        var dragInfo by remember {
+            mutableStateOf<Pair<Int, Int>?>(null)
+        }
+        val reorderableState = rememberReorderableLazyListState(
+            lazyListState = lazyListState,
+        ) { from, to ->
+            if (to.index >= headerItems && from.index >= headerItems) {
+                val currentDragInfo = dragInfo
+                dragInfo = if (currentDragInfo == null) {
+                    (from.index - headerItems) to (to.index - headerItems)
                 } else {
-                    // playlist header
-                    if (!isSearching) {
-                        item(
-                            key = "playlist header",
-                            contentType = CONTENT_TYPE_HEADER
-                        ) {
-                            LocalPlaylistHeader(
-                                playlist = playlist,
-                                songs =  playlistWithSongs.second,
-                                onShowEditDialog = { showEditDialog = true },
-                                onShowRemoveDownloadDialog = { showRemoveDownloadDialog = true },
-                                snackbarHostState = snackbarHostState,
-                                modifier = Modifier // .animateItem()
-                            )
-                        }
+                    currentDragInfo.first to (to.index - headerItems)
+                }
+
+                mutableSongs.move(from.index - headerItems, to.index - headerItems)
+            }
+        }
+
+        LaunchedEffect(reorderableState.isAnyItemDragging) {
+            if (!reorderableState.isAnyItemDragging) {
+                dragInfo?.let { (from, to) ->
+                    database.transaction {
+                        move(viewModel.playlistId, from, to)
                     }
+                    dragInfo = null
+                }
+            }
+        }
 
-                    item(
-                        key = "action header",
-                        contentType = CONTENT_TYPE_HEADER
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(start = 16.dp)
-                        ) {
-                            SortHeader(
-                                sortType = sortType,
-                                sortDescending = sortDescending,
-                                onSortTypeChange = onSortTypeChange,
-                                onSortDescendingChange = onSortDescendingChange,
-                                sortTypeText = { sortType ->
-                                    when (sortType) {
-                                        PlaylistSongSortType.CUSTOM -> R.string.sort_by_custom
-                                        PlaylistSongSortType.NAME -> R.string.sort_by_name
-                                        PlaylistSongSortType.ARTIST -> R.string.sort_by_artist
-                                        PlaylistSongSortType.ADDED_DATE -> R.string.sort_by_create_date
-                                        PlaylistSongSortType.MODIFIED_DATE -> R.string.sort_by_date_modified
-                                        PlaylistSongSortType.RELEASE_DATE -> R.string.sort_by_date_released
-                                    }
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
+        val showTopBarTitle by remember {
+            derivedStateOf {
+                isLandscapeSplit || lazyListState.firstVisibleItemIndex > 0
+            }
+        }
 
-                            if (editable && !(inSelectMode || isSearching)) {
-                                IconButton(
-                                    onClick = { locked = !locked },
-                                    modifier = Modifier.padding(horizontal = 6.dp)
+        val playlistSongsList: @Composable (PaddingValues) -> Unit = { listPadding ->
+            Box(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = lazyListState,
+                    contentPadding = listPadding,
+                    modifier = Modifier.padding(bottom = if (inSelectMode) 64.dp else 0.dp)
+                ) {
+                    Log.v("LocalPlaylistScreen", "P_RC-2.2")
+                    playlistWithSongs.first?.let { playlist ->
+                        if (playlist.songCount == 0) {
+                            item {
+                                EmptyPlaceholder(
+                                    icon = Icons.Rounded.MusicNote,
+                                    text = stringResource(R.string.playlist_is_empty),
+                                    modifier = Modifier.animateItem()
+                                )
+                            }
+                        } else {
+                            // playlist header (竖屏内嵌；横屏分栏移至左栏)
+                            if (showInlineHeader) {
+                                item(
+                                    key = "playlist header",
+                                    contentType = CONTENT_TYPE_HEADER
                                 ) {
-                                    Icon(
-                                        imageVector = if (locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                                        contentDescription = null
+                                    LocalPlaylistHeader(
+                                        playlist = playlist,
+                                        songs = playlistWithSongs.second,
+                                        onShowEditDialog = { showEditDialog = true },
+                                        onShowRemoveDownloadDialog = { showRemoveDownloadDialog = true },
+                                        snackbarHostState = snackbarHostState,
+                                        modifier = Modifier
                                     )
+                                }
+                            }
+
+                            item(
+                                key = "action header",
+                                contentType = CONTENT_TYPE_HEADER
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(start = 16.dp)
+                                ) {
+                                    SortHeader(
+                                        sortType = sortType,
+                                        sortDescending = sortDescending,
+                                        onSortTypeChange = onSortTypeChange,
+                                        onSortDescendingChange = onSortDescendingChange,
+                                        sortTypeText = { sortType ->
+                                            when (sortType) {
+                                                PlaylistSongSortType.CUSTOM -> R.string.sort_by_custom
+                                                PlaylistSongSortType.NAME -> R.string.sort_by_name
+                                                PlaylistSongSortType.ARTIST -> R.string.sort_by_artist
+                                                PlaylistSongSortType.ADDED_DATE -> R.string.sort_by_create_date
+                                                PlaylistSongSortType.MODIFIED_DATE -> R.string.sort_by_date_modified
+                                                PlaylistSongSortType.RELEASE_DATE -> R.string.sort_by_date_released
+                                            }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+
+                                    if (editable && !(inSelectMode || isSearching)) {
+                                        IconButton(
+                                            onClick = { locked = !locked },
+                                            modifier = Modifier.padding(horizontal = 6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                                contentDescription = null
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                }
-            }
 
-            // songs
-            val thumbnailSize = (ListThumbnailSize.value * density.density).roundToInt()
-            itemsIndexed(
-                items = mutableSongs,
-                key = { _, song -> song.map.id },
-                contentType = { _, song -> CONTENT_TYPE_SONG },
-            ) { index, song ->
-                ReorderableItem(
-                    state = reorderableState,
-                    key = song.map.id,
-                    enabled = editable
-                ) {
-                    SongListItem(
-                        song = song.song,
-                        thumbnailSize = thumbnailSize,
-                        playlistSong = song,
-                        playlist =  playlistWithSongs.first,
-                        navController = navController,
-                        snackbarHostState = snackbarHostState,
+                    // songs
+                    val thumbnailSize = (ListThumbnailSize.value * density.density).roundToInt()
+                    itemsIndexed(
+                        items = mutableSongs,
+                        key = { _, song -> song.map.id },
+                        contentType = { _, song -> CONTENT_TYPE_SONG },
+                    ) { index, song ->
+                        ReorderableItem(
+                            state = reorderableState,
+                            key = song.map.id,
+                            enabled = editable
+                        ) {
+                            SongListItem(
+                                song = song.song,
+                                thumbnailSize = thumbnailSize,
+                                playlistSong = song,
+                                playlist = playlistWithSongs.first,
+                                navController = navController,
+                                snackbarHostState = snackbarHostState,
 
-                        isActive = song.song.id == mediaMetadata?.id,
-                        isPlaying = isPlaying,
-                        swipeEnabled = swipeEnabled,
-                        onSelectedChange = {
-                            inSelectMode = true
-                            if (it) {
-                                selection.add(song.song.id)
-                            } else {
-                                selection.remove(song.song.id)
-                            }
-                        },
-                        inSelectMode = inSelectMode,
-                        isSelected = selection.contains(song.song.id),
+                                isActive = song.song.id == mediaMetadata?.id,
+                                isPlaying = isPlaying,
+                                swipeEnabled = swipeEnabled,
+                                onSelectedChange = {
+                                    inSelectMode = true
+                                    if (it) {
+                                        selection.add(song.song.id)
+                                    } else {
+                                        selection.remove(song.song.id)
+                                    }
+                                },
+                                inSelectMode = inSelectMode,
+                                isSelected = selection.contains(song.song.id),
 
-                        onPlay = {
-                            AppLogManager.crashTrail.play(SongListEntry.PLAYLIST, mutableSongs.size, index)
-                            playerConnection.playQueue(
-                                ListQueue(
-                                    title =  playlistWithSongs.first!!.playlist.name,
-                                    items = mutableSongs.map { it.song.toMediaMetadata() },
-                                    startIndex = index,
-                                    playlistId =  playlistWithSongs.first?.playlist?.browseId
-                                )
+                                onPlay = {
+                                    AppLogManager.crashTrail.play(SongListEntry.PLAYLIST, mutableSongs.size, index)
+                                    playerConnection.playQueue(
+                                        ListQueue(
+                                            title = playlistWithSongs.first!!.playlist.name,
+                                            items = mutableSongs.map { it.song.toMediaMetadata() },
+                                            startIndex = index,
+                                            playlistId = playlistWithSongs.first?.playlist?.browseId
+                                        )
+                                    )
+                                },
+                                dragHandleModifier = if (sortType == PlaylistSongSortType.CUSTOM && !locked && !isSearching && editable) Modifier.draggableHandle() else null,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(MaterialTheme.colorScheme.background),
                             )
-                        },
-                        dragHandleModifier = if (sortType == PlaylistSongSortType.CUSTOM && !locked && !isSearching && editable) Modifier.draggableHandle() else null,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.background),
-                    )
+                        }
+                    }
                 }
+
+                LazyColumnScrollbar(
+                    state = lazyListState,
+                )
             }
         }
 
-        LazyColumnScrollbar(
-            state = lazyListState,
-        )
+        Log.v("LocalPlaylistScreen", "P_RC-2.1")
+        ScrollToTopManager(navController, lazyListState)
+
+        val insetsPadding = LocalPlayerAwareWindowInsets.current.union(WindowInsets.ime).asPaddingValues()
+        if (isLandscapeSplit && !isSearching) {
+            val playlist = playlistWithSongs.first!!
+            LandscapeDetailSplit(
+                insetsPadding = insetsPadding,
+                leftWeight = 0.36f,
+                leftContent = {
+                    LocalPlaylistHeader(
+                        playlist = playlist,
+                        songs = playlistWithSongs.second,
+                        onShowEditDialog = { showEditDialog = true },
+                        onShowRemoveDownloadDialog = { showRemoveDownloadDialog = true },
+                        snackbarHostState = snackbarHostState,
+                        modifier = Modifier,
+                        thumbnailSizeDp = 104.dp,
+                    )
+                },
+                rightContent = { listPadding ->
+                    playlistSongsList(listPadding)
+                },
+            )
+        } else {
+            playlistSongsList(insetsPadding)
+        }
 
         TopAppBar(
             title = {
@@ -611,6 +648,7 @@ fun LocalPlaylistHeader(
     onShowRemoveDownloadDialog: () -> Unit,
     snackbarHostState: SnackbarHostState,
     modifier: Modifier,
+    thumbnailSizeDp: Dp = AlbumThumbnailSize,
 ) {
     Log.v("LocalPlaylistScreen", "P_H_RC-1")
     val playerConnection = LocalPlayerConnection.current ?: return
@@ -646,9 +684,9 @@ fun LocalPlaylistHeader(
             PlaylistThumbnail(
                 playlist = playlist.playlist,
                 thumbnails = playlist.thumbnails,
-                size = AlbumThumbnailSize,
+                size = thumbnailSizeDp,
                 shape = RoundedCornerShape(AlbumCornerRadius),
-                iconPadding = AlbumThumbnailSize / 16,
+                iconPadding = thumbnailSizeDp / 16,
                 iconTint = LocalContentColor.current.copy(alpha = 0.8f),
             )
 

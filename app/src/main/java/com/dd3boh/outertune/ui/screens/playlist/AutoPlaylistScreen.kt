@@ -5,7 +5,9 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.asPaddingValues
@@ -111,8 +113,10 @@ import com.dd3boh.outertune.ui.component.SelectHeader
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.component.items.SongListItem
 import com.dd3boh.outertune.ui.dialog.DefaultDialog
+import com.dd3boh.outertune.ui.utils.LandscapeDetailSplit
 import com.dd3boh.outertune.ui.utils.backToMain
 import com.dd3boh.outertune.ui.utils.getNSongsString
+import com.dd3boh.outertune.ui.utils.isLandscapeTwoPane
 import com.dd3boh.outertune.utils.getDownloadState
 import com.dd3boh.outertune.utils.AppLogManager
 import com.dd3boh.outertune.utils.SongListEntry
@@ -292,275 +296,301 @@ fun AutoPlaylistScreen(
         )
     }
 
-    val showTopBarTitle by remember {
-        derivedStateOf {
-            lazyListState.firstVisibleItemIndex > 0
-        }
-    }
-
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize(),
     ) {
-        ScrollToTopManager(navController, lazyListState)
-        LazyColumn(
-            state = lazyListState,
-            contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues(),
-            modifier = Modifier.padding(bottom = if (inSelectMode) 64.dp else 0.dp)
-        ) {
-            item {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(12.dp)
+        val isLandscapeSplit = isLandscapeTwoPane() && songs.isNotEmpty() && !isSearching
+        val showTopBarTitle by remember {
+            derivedStateOf {
+                isLandscapeSplit || lazyListState.firstVisibleItemIndex > 0
+            }
+        }
+
+        val autoHeaderBlock: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { thumbSize ->
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(12.dp)
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Box(
+                        modifier = Modifier
+                            .size(thumbSize)
+                            .background(
+                                MaterialTheme.colorScheme.surfaceColorAtElevation(6.dp),
+                                shape = RoundedCornerShape(ThumbnailCornerRadius)
+                            )
                     ) {
-                        Box(
+                        Icon(
+                            imageVector = thumbnail,
+                            contentDescription = null,
+                            tint = LocalContentColor.current.copy(alpha = 0.8f),
                             modifier = Modifier
-                                .size(AlbumThumbnailSize)
-                                .background(
-                                    MaterialTheme.colorScheme.surfaceColorAtElevation(6.dp),
-                                    shape = RoundedCornerShape(ThumbnailCornerRadius)
-                                )
-                        ) {
-                            Icon(
-                                imageVector = thumbnail,
-                                contentDescription = null,
-                                tint = LocalContentColor.current.copy(alpha = 0.8f),
-                                modifier = Modifier
-                                    .size(AlbumThumbnailSize / 2 + 16.dp)
-                                    .align(Alignment.Center)
-                            )
-                        }
+                                .size(thumbSize / 2 + 12.dp)
+                                .align(Alignment.Center)
+                        )
+                    }
 
-                        Column(
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            AutoResizeText(
-                                text = playlist.name,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                fontSizeRange = FontSizeRange(16.sp, 22.sp)
-                            )
+                    Column(
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        AutoResizeText(
+                            text = playlist.name,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            fontSizeRange = FontSizeRange(15.sp, 22.sp)
+                        )
 
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (playlistType == PlaylistType.LIKE && downloadCount > 0) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.OfflinePin,
-                                        contentDescription = null,
-                                        modifier = Modifier
-                                            .size(18.dp)
-                                            .padding(end = 2.dp)
-                                    )
-                                }
-
-                                Text(
-                                    text = if (playlistType == PlaylistType.LIKE && downloadCount > 0)
-                                        getNSongsString(songs.size, downloadCount)
-                                    else
-                                        getNSongsString(songs.size),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Normal
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (playlistType == PlaylistType.LIKE && downloadCount > 0) {
+                                Icon(
+                                    imageVector = Icons.Rounded.OfflinePin,
+                                    contentDescription = null,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .padding(end = 2.dp)
                                 )
                             }
 
                             Text(
-                                text = makeTimeString(playlistLength * 1000L),
+                                text = if (playlistType == PlaylistType.LIKE && downloadCount > 0)
+                                    getNSongsString(songs.size, downloadCount)
+                                else
+                                    getNSongsString(songs.size),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Normal
                             )
+                        }
 
-                            Row {
-                                if (songs.isNotEmpty()) {
-                                    if (songs.any { com.dd3boh.outertune.source.SourceCapabilities.canDownload(it.song.source, it.song.isLocal) }) when (downloadState) {
-                                        Download.STATE_COMPLETED -> {
-                                            IconButton(
-                                                onClick = {
-                                                    showRemoveDownloadDialog = true
-                                                }
-                                            ) {
-                                                Icon(
-                                                    Icons.Rounded.OfflinePin,
-                                                    contentDescription = null
-                                                )
+                        Text(
+                            text = makeTimeString(playlistLength * 1000L),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Normal
+                        )
+
+                        Row {
+                            if (songs.isNotEmpty()) {
+                                if (songs.any { com.dd3boh.outertune.source.SourceCapabilities.canDownload(it.song.source, it.song.isLocal) }) when (downloadState) {
+                                    Download.STATE_COMPLETED -> {
+                                        IconButton(
+                                            onClick = {
+                                                showRemoveDownloadDialog = true
                                             }
-                                        }
-
-                                        Download.STATE_DOWNLOADING -> {
-                                            IconButton(
-                                                onClick = {
-                                                    songs.forEach { song ->
-                                                        downloadUtil.delete(song.song.id)
-                                                    }
-                                                }
-                                            ) {
-                                                CircularProgressIndicator(
-                                                    strokeWidth = 2.dp,
-                                                    modifier = Modifier.size(24.dp)
-                                                )
-                                            }
-                                        }
-
-                                        else -> {
-                                            IconButton(
-                                                onClick = {
-                                                    downloadUtil.download(songs.map { it.toMediaMetadata() })
-                                                }
-                                            ) {
-                                                Icon(
-                                                    Icons.Rounded.Download,
-                                                    contentDescription = null
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    IconButton(
-                                        onClick = {
-                                            playerConnection.enqueueEnd(
-                                                items = songs.map { it.toMediaItem() }
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.OfflinePin,
+                                                contentDescription = null
                                             )
                                         }
-                                    ) {
-                                        Icon(
-                                            Icons.AutoMirrored.Rounded.QueueMusic,
-                                            contentDescription = null
+                                    }
+
+                                    Download.STATE_DOWNLOADING -> {
+                                        IconButton(
+                                            onClick = {
+                                                songs.forEach { song ->
+                                                    downloadUtil.delete(song.song.id)
+                                                }
+                                            }
+                                        ) {
+                                            CircularProgressIndicator(
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        }
+                                    }
+
+                                    else -> {
+                                        IconButton(
+                                            onClick = {
+                                                downloadUtil.download(songs.map { it.toMediaMetadata() })
+                                            }
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Download,
+                                                contentDescription = null
+                                            )
+                                        }
+                                    }
+                                }
+
+                                IconButton(
+                                    onClick = {
+                                        playerConnection.enqueueEnd(
+                                            items = songs.map { it.toMediaItem() }
                                         )
                                     }
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.QueueMusic,
+                                        contentDescription = null
+                                    )
                                 }
                             }
                         }
                     }
+                }
+
+                if (songs.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(
+                            onClick = {
+                                playerConnection.playQueue(
+                                    ListQueue(
+                                        title = playlist.name,
+                                        items = songs.map { it.toMediaMetadata() },
+                                        playlistId = playlist.browseId
+                                    )
+                                )
+                            },
+                            contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(ButtonDefaults.IconSize)
+                            )
+                            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                            Text(stringResource(R.string.play))
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                playerConnection.playQueue(
+                                    ListQueue(
+                                        title = playlist.name,
+                                        items = songs.map { it.toMediaMetadata() },
+                                        startShuffled = true,
+                                        playlistId = playlist.browseId
+                                    )
+                                )
+                            },
+                            contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Shuffle,
+                                contentDescription = null,
+                                modifier = Modifier.size(ButtonDefaults.IconSize)
+                            )
+                            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+                            Text(stringResource(R.string.shuffle))
+                        }
+                    }
+                }
+            }
+        }
+
+        val autoSongsList: @Composable (PaddingValues, Boolean) -> Unit = { listPadding, includeHeader ->
+            Box(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = lazyListState,
+                    contentPadding = listPadding,
+                    modifier = Modifier.padding(bottom = if (inSelectMode) 64.dp else 0.dp)
+                ) {
+                    if (includeHeader) {
+                        item {
+                            autoHeaderBlock(AlbumThumbnailSize)
+                        }
+                    }
 
                     if (songs.isNotEmpty()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Button(
-                                onClick = {
-                                    playerConnection.playQueue(
-                                        ListQueue(
-                                            title = playlist.name,
-                                            items = songs.map { it.toMediaMetadata() },
-                                            playlistId = playlist.browseId
-                                        )
-                                    )
-                                },
-                                contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
-                                modifier = Modifier.weight(1f)
+                        stickyHeader(
+                            key = "header",
+                            contentType = CONTENT_TYPE_HEADER
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 16.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.PlayArrow,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(ButtonDefaults.IconSize)
+                                Text(
+                                    text = pluralStringResource(R.plurals.n_song, songs.size, songs.size),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.secondary
                                 )
-                                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                                Text(stringResource(R.string.play))
-                            }
-
-                            OutlinedButton(
-                                onClick = {
-                                    playerConnection.playQueue(
-                                        ListQueue(
-                                            title = playlist.name,
-                                            items = songs.map { it.toMediaMetadata() },
-                                            startShuffled = true,
-                                            playlistId = playlist.browseId
-                                        )
-                                    )
-                                },
-                                contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Shuffle,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(ButtonDefaults.IconSize)
-                                )
-                                Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                                Text(stringResource(R.string.shuffle))
                             }
                         }
-                    }
-                }
-            }
-
-            if (songs.isNotEmpty()) {
-                stickyHeader(
-                    key = "header",
-                    contentType = CONTENT_TYPE_HEADER
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    ) {
-                        Text(
-                            text = pluralStringResource(R.plurals.n_song, songs.size, songs.size),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
-                    }
-                }
-            } else {
-                item {
-                    EmptyPlaceholder(
-                        icon = Icons.Rounded.MusicNote,
-                        text = stringResource(R.string.playlist_is_empty)
-                    )
-                }
-            }
-
-
-            val thumbnailSize = (ListThumbnailSize.value * density.density).roundToInt()
-            itemsIndexed(
-                items = if (isSearching) filteredSongs else mutableSongs,
-                key = { _, song -> song.id }
-            ) { index, song ->
-                SongListItem(
-                    song = song,
-                    navController = navController,
-                    snackbarHostState = snackbarHostState,
-
-                    isActive = song.song.id == mediaMetadata?.id,
-                    isPlaying = isPlaying,
-                    onSelectedChange = {
-                        inSelectMode = true
-                        if (it) {
-                            selection.add(song.id)
-                        } else {
-                            selection.remove(song.id)
-                        }
-                    },
-                    inSelectMode = inSelectMode,
-                    isSelected = selection.contains(song.id),
-                    swipeEnabled = swipeEnabled,
-
-                    showLikedIcon = playlistType != PlaylistType.LIKE,
-                    showDownloadIcon = playlistType != PlaylistType.DOWNLOAD,
-
-                    thumbnailSize = thumbnailSize,
-                    onPlay = {
-                        val queueSongs = if (isSearching) filteredSongs else mutableSongs
-                        AppLogManager.crashTrail.play(SongListEntry.AUTO_PLAYLIST, queueSongs.size, index)
-                        playerConnection.playQueue(
-                            ListQueue(
-                                title = playlist.name,
-                                items = queueSongs.map { it.toMediaMetadata() },
-                                startIndex = index,
-                                playlistId = playlist.browseId
+                    } else {
+                        item {
+                            EmptyPlaceholder(
+                                icon = Icons.Rounded.MusicNote,
+                                text = stringResource(R.string.playlist_is_empty)
                             )
+                        }
+                    }
+
+                    val thumbnailSize = (ListThumbnailSize.value * density.density).roundToInt()
+                    itemsIndexed(
+                        items = if (isSearching) filteredSongs else mutableSongs,
+                        key = { _, song -> song.id }
+                    ) { index, song ->
+                        SongListItem(
+                            song = song,
+                            navController = navController,
+                            snackbarHostState = snackbarHostState,
+
+                            isActive = song.song.id == mediaMetadata?.id,
+                            isPlaying = isPlaying,
+                            onSelectedChange = {
+                                inSelectMode = true
+                                if (it) {
+                                    selection.add(song.id)
+                                } else {
+                                    selection.remove(song.id)
+                                }
+                            },
+                            inSelectMode = inSelectMode,
+                            isSelected = selection.contains(song.id),
+                            swipeEnabled = swipeEnabled,
+
+                            showLikedIcon = playlistType != PlaylistType.LIKE,
+                            showDownloadIcon = playlistType != PlaylistType.DOWNLOAD,
+
+                            thumbnailSize = thumbnailSize,
+                            onPlay = {
+                                val queueSongs = if (isSearching) filteredSongs else mutableSongs
+                                AppLogManager.crashTrail.play(SongListEntry.AUTO_PLAYLIST, queueSongs.size, index)
+                                playerConnection.playQueue(
+                                    ListQueue(
+                                        title = playlist.name,
+                                        items = queueSongs.map { it.toMediaMetadata() },
+                                        startIndex = index,
+                                        playlistId = playlist.browseId
+                                    )
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.background),
                         )
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.background),
+                    }
+                }
+                LazyColumnScrollbar(
+                    state = lazyListState,
                 )
             }
         }
-        LazyColumnScrollbar(
-            state = lazyListState,
-        )
+
+        ScrollToTopManager(navController, lazyListState)
+        val insetsPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues()
+        if (isLandscapeSplit) {
+            LandscapeDetailSplit(
+                insetsPadding = insetsPadding,
+                leftWeight = 0.36f,
+                leftContent = {
+                    autoHeaderBlock(104.dp)
+                },
+                rightContent = { listPadding ->
+                    autoSongsList(listPadding, false)
+                },
+            )
+        } else {
+            autoSongsList(insetsPadding, true)
+        }
 
         TopAppBar(
             title = {

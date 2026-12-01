@@ -3,6 +3,7 @@ package com.dd3boh.outertune.ui.screens.download
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudDone
@@ -60,6 +60,8 @@ import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.ui.component.EmptyPlaceholder
 import com.dd3boh.outertune.ui.component.items.SongListItem
+import com.dd3boh.outertune.ui.utils.adaptiveListColumns
+import com.dd3boh.outertune.ui.utils.itemsInGridRows
 import com.dd3boh.outertune.utils.rememberPreference
 import kotlin.math.roundToInt
 
@@ -94,123 +96,128 @@ fun DownloadScreen(
         bottom = insets.calculateBottomPadding() + 24.dp,
     )
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        item("stats_card") {
-            DownloadOverviewCard(
-                downloadCount = songs.size,
-                onManageStorage = {
-                    navController.navigate("settings/storage")
-                }
-            )
-        }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val columns = adaptiveListColumns()
+        val thumbnailSize = (ListThumbnailSize.value * density.density).roundToInt()
 
-        if (songs.isNotEmpty()) {
-            item("action_buttons") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            playerConnection?.playQueue(
-                                ListQueue(
-                                    title = "已下载歌曲",
-                                    items = songs.map { it.toMediaMetadata() },
-                                    startShuffled = false,
-                                )
-                            )
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                        Spacer(Modifier.width(6.dp))
-                        Text("播放全部")
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            playerConnection?.playQueue(
-                                ListQueue(
-                                    title = "已下载歌曲",
-                                    items = songs.map { it.toMediaMetadata() },
-                                    startShuffled = true,
-                                )
-                            )
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                        Spacer(Modifier.width(6.dp))
-                        Text(stringResource(R.string.shuffle))
-                    }
-                }
-            }
-
-            item("list_header") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp, bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = pluralStringResource(R.plurals.n_song, songs.size, songs.size),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.secondary,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-
-            itemsIndexed(
-                items = songs,
-                key = { _, song -> song.id }
-            ) { index, song ->
-                val thumbnailSize = (ListThumbnailSize.value * density.density).roundToInt()
-                SongListItem(
-                    song = song,
-                    navController = navController,
-                    snackbarHostState = snackbarHostState,
-                    isActive = song.song.id == mediaMetadata?.id,
-                    isPlaying = isPlaying,
-                    inSelectMode = false,
-                    isSelected = false,
-                    onSelectedChange = {},
-                    swipeEnabled = swipeEnabled,
-                    showLikedIcon = true,
-                    showDownloadIcon = false,
-                    thumbnailSize = thumbnailSize,
-                    onPlay = {
-                        playerConnection?.playQueue(
-                            ListQueue(
-                                title = "已下载歌曲",
-                                items = songs.map { it.toMediaMetadata() },
-                                startIndex = index,
-                            )
-                        )
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item("stats_card") {
+                DownloadOverviewCard(
+                    downloadCount = songs.size,
+                    onManageStorage = {
+                        navController.navigate("settings/storage")
                     }
                 )
             }
-        } else {
-            item("empty") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 40.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    EmptyPlaceholder(
-                        icon = Icons.Rounded.Download,
-                        text = "暂无已下载歌曲\n在歌曲菜单中点击下载即可离线畅听"
+
+            if (songs.isNotEmpty()) {
+                item("action_buttons") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                playerConnection?.playQueue(
+                                    ListQueue(
+                                        title = "已下载歌曲",
+                                        items = songs.map { it.toMediaMetadata() },
+                                        startShuffled = false,
+                                    )
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+                            Spacer(Modifier.width(6.dp))
+                            Text("播放全部")
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                playerConnection?.playQueue(
+                                    ListQueue(
+                                        title = "已下载歌曲",
+                                        items = songs.map { it.toMediaMetadata() },
+                                        startShuffled = true,
+                                    )
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
+                            Spacer(Modifier.width(6.dp))
+                            Text(stringResource(R.string.shuffle))
+                        }
+                    }
+                }
+
+                item("list_header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = pluralStringResource(R.plurals.n_song, songs.size, songs.size),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+
+                itemsInGridRows(
+                    items = songs,
+                    columns = columns,
+                    key = { _, song -> song.id }
+                ) { index, song ->
+                    SongListItem(
+                        song = song,
+                        navController = navController,
+                        snackbarHostState = snackbarHostState,
+                        isActive = song.song.id == mediaMetadata?.id,
+                        isPlaying = isPlaying,
+                        inSelectMode = false,
+                        isSelected = false,
+                        onSelectedChange = {},
+                        swipeEnabled = swipeEnabled,
+                        showLikedIcon = true,
+                        showDownloadIcon = false,
+                        thumbnailSize = thumbnailSize,
+                        onPlay = {
+                            playerConnection?.playQueue(
+                                ListQueue(
+                                    title = "已下载歌曲",
+                                    items = songs.map { it.toMediaMetadata() },
+                                    startIndex = index,
+                                )
+                            )
+                        }
                     )
+                }
+            } else {
+                item("empty") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 40.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        EmptyPlaceholder(
+                            icon = Icons.Rounded.Download,
+                            text = "暂无已下载歌曲\n在歌曲菜单中点击下载即可离线畅听"
+                        )
+                    }
                 }
             }
         }

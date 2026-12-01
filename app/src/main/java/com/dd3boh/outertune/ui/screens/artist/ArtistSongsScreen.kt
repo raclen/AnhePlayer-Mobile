@@ -2,6 +2,7 @@ package com.dd3boh.outertune.ui.screens.artist
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.asPaddingValues
@@ -62,7 +63,9 @@ import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.component.items.SongListItem
 import com.dd3boh.outertune.ui.menu.ActionDropdown
 import com.dd3boh.outertune.ui.menu.DropdownItem
+import com.dd3boh.outertune.ui.utils.adaptiveListColumns
 import com.dd3boh.outertune.ui.utils.backToMain
+import com.dd3boh.outertune.ui.utils.itemsInGridRows
 import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.utils.rememberPreference
 import com.dd3boh.outertune.viewmodels.ArtistSongsViewModel
@@ -107,11 +110,12 @@ fun ArtistSongsScreen(
 
     val snackbarHostState = LocalSnackbarHostState.current
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .padding(bottom = 32.dp)
     ) {
+        val columns = adaptiveListColumns()
         LazyColumn(
             state = lazyListState,
             contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues(),
@@ -172,7 +176,8 @@ fun ArtistSongsScreen(
             }
 
             val thumbnailSize = (ListThumbnailSize.value * density.density).roundToInt()
-            itemsIndexed(
+            itemsInGridRows(
+                columns = columns,
                 items = songs,
                 key = { _, item -> item.id }
             ) { index, song ->
@@ -207,7 +212,7 @@ fun ArtistSongsScreen(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .animateItem()
+                        // grid cell
                 )
             }
         }
