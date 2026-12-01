@@ -1,14 +1,13 @@
 package com.dd3boh.outertune.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.History
@@ -37,6 +36,8 @@ import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import com.dd3boh.outertune.ui.component.NavigationTitle
 import com.dd3boh.outertune.ui.component.ScrollToTopManager
 import com.dd3boh.outertune.ui.component.items.SongListItem
+import com.dd3boh.outertune.ui.utils.adaptiveListColumns
+import com.dd3boh.outertune.ui.utils.itemsInGridRows
 import com.dd3boh.outertune.utils.rememberPreference
 import com.dd3boh.outertune.viewmodels.HomeViewModel
 import kotlin.math.roundToInt
@@ -56,7 +57,8 @@ fun HomeScreen(
     val lazyListState = rememberLazyListState()
     val thumbnailSize = (ListThumbnailSize.value * density.density).roundToInt()
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val columns = adaptiveListColumns()
         ScrollToTopManager(navController, lazyListState)
         LazyColumn(
             state = lazyListState,
@@ -92,8 +94,9 @@ fun HomeScreen(
                     }
                 }
             } else {
-                itemsIndexed(
+                itemsInGridRows(
                     items = recentSongs,
+                    columns = columns,
                     key = { _, event -> event.song.id },
                 ) { index, event ->
                     SongListItem(

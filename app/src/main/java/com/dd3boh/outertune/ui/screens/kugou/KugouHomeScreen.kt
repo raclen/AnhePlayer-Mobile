@@ -76,6 +76,9 @@ import com.dd3boh.outertune.LocalSnackbarHostState
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.source.kugou.KugouAccountStatus
 import com.dd3boh.outertune.source.kugou.KugouRadioMode
+import com.dd3boh.outertune.ui.utils.adaptiveListColumns
+import com.dd3boh.outertune.ui.utils.isLandscapeTwoPane
+import com.dd3boh.outertune.ui.utils.itemsInGridRows
 import com.dd3boh.outertune.viewmodels.KugouHomeViewModel
 import kotlinx.coroutines.launch
 
@@ -165,68 +168,102 @@ fun KugouHomeScreen(
     // 主导航的标题栏由 MainActivity 提供，首页只绘制内容。
     KugouTheme {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            BoxWithConstraints(Modifier.widthIn(max = 800.dp).fillMaxWidth()) {
+            BoxWithConstraints(Modifier.widthIn(max = 1120.dp).fillMaxWidth()) {
+                val landscape = isLandscapeTwoPane()
                 val contentWidth = maxWidth - 32.dp
-                val columns = if (contentWidth >= 648.dp) 3 else if (contentWidth >= 300.dp && LocalDensity.current.fontScale < 1.3f) 2 else 1
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = kugouContentPadding()) {
-                    item("search") {
-                        Surface(
-                            onClick = { navController.navigate("kugou/search") },
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                            shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                        ) {
-                            Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.Search, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("搜索歌曲、歌手、歌单", Modifier.weight(1f).padding(start = 9.dp), fontSize = 14.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                val columns = when {
+                    contentWidth >= 820.dp -> 4
+                    contentWidth >= 600.dp -> 3
+                    contentWidth >= 300.dp && LocalDensity.current.fontScale < 1.3f -> 2
+                    else -> 1
+                }
+                val songColumns = adaptiveListColumns(minColumnWidth = 340.dp, maxColumns = 2)
+
+                val searchBarCard: @Composable () -> Unit = {
+                    Surface(
+                        onClick = { navController.navigate("kugou/search") },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Search, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("搜索歌曲、歌手、歌单", Modifier.weight(1f).padding(start = 9.dp), fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+
+                val radioSection: @Composable () -> Unit = {
+                    if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+                    state.error?.let { KugouMessage(it, viewModel::refresh, isError = true) }
+                    KugouRadioHero(
+                        song = radioSong, mode = state.radioMode, pendingMode = state.pendingRadioMode,
+                        loading = state.loading || state.radioLoading, isActive = radioActive,
+                        isPlaying = radioActive && isPlaying,
+                        onRefresh = ::refreshRadio, onPlay = ::toggleRadio,
+                        onCycleMode = {
+                            val next = KugouRadioMode.entries[(state.radioMode.ordinal + 1) % KugouRadioMode.entries.size]
+                            val continuePlayback = radioLoadedCallback()
+                            viewModel.selectRadioMode(next) { songs, loaded ->
+                                continuePlayback(songs, loaded)
+                                scope.launch { snackbar.showSnackbar("已切换至「${loaded.title}」", withDismissAction = true) }
                             }
-                        }
+                        },
+                    )
+                    (state.radioError ?: data.errors["radio"] ?: data.errors["radioSongs"])?.let { message ->
+                        KugouMessage(message, {
+                            val failedMode = state.radioErrorMode
+                            if (failedMode != null && failedMode != state.radioMode) viewModel.selectRadioMode(failedMode, radioLoadedCallback())
+                            else refreshRadio()
+                        }, isError = true)
                     }
-                    item("radio") {
-                        if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
-                        state.error?.let { KugouMessage(it, viewModel::refresh, isError = true) }
-                        KugouRadioHero(
-                            song = radioSong, mode = state.radioMode, pendingMode = state.pendingRadioMode,
-                            loading = state.loading || state.radioLoading, isActive = radioActive,
-                            isPlaying = radioActive && isPlaying,
-                            onRefresh = ::refreshRadio, onPlay = ::toggleRadio,
-                            onCycleMode = {
-                                val next = KugouRadioMode.entries[(state.radioMode.ordinal + 1) % KugouRadioMode.entries.size]
-                                val continuePlayback = radioLoadedCallback()
-                                viewModel.selectRadioMode(next) { songs, loaded ->
-                                    continuePlayback(songs, loaded)
-                                    scope.launch { snackbar.showSnackbar("已切换至「${loaded.title}」", withDismissAction = true) }
-                                }
-                            },
-                        )
-                        (state.radioError ?: data.errors["radio"] ?: data.errors["radioSongs"])?.let { message ->
-                            KugouMessage(message, {
-                                val failedMode = state.radioErrorMode
-                                if (failedMode != null && failedMode != state.radioMode) viewModel.selectRadioMode(failedMode, radioLoadedCallback())
-                                else refreshRadio()
-                            }, isError = true)
-                        }
-                        if (data.radioSongs.isEmpty() && !state.loading && !state.radioLoading) KugouMessage(if (account.status == KugouAccountStatus.SIGNED_IN) "暂无个人推荐，请稍后刷新。" else "登录酷狗账号，开启个人推荐。账号可在设置中管理。")
-                    }
-                    item("daily_title") {
-                        KugouSectionTitle("每日推荐", "播放全部", subtitle = "根据你的口味每天更新") { playSection(data.dailySongs, "每日推荐") }
-                        (data.errors["daily"] ?: data.errors["dailySongs"])?.let { KugouMessage(it, viewModel::refresh, isError = true) }
-                        if (data.dailySongs.isEmpty() && !state.loading) KugouMessage(if (account.status == KugouAccountStatus.SIGNED_IN) "今日暂无推荐，请稍后刷新。" else "每日推荐需要账号授权，可通过设置管理账号。")
-                    }
-                    item("daily") {
-                        // 仅布局分组；点选仍使用完整推荐队列和原始索引，不截断播放列表。
-                        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            itemsIndexed(data.dailySongs.chunked(6), key = { index, _ -> "daily_page_$index" }) { page, songs ->
-                                KugouCard(Modifier.width(contentWidth)) {
-                                    Column(Modifier.padding(horizontal = 4.dp, vertical = 6.dp)) {
-                                        songs.forEachIndexed { index, song ->
-                                            KugouSongRow(song, navController, onPlay = { playback(data.dailySongs, page * 6 + index, "每日推荐") })
-                                        }
+                    if (data.radioSongs.isEmpty() && !state.loading && !state.radioLoading) KugouMessage(if (account.status == KugouAccountStatus.SIGNED_IN) "暂无个人推荐，请稍后刷新。" else "登录酷狗账号，开启个人推荐。账号可在设置中管理。")
+                }
+
+                val dailyHeader: @Composable () -> Unit = {
+                    KugouSectionTitle("每日推荐", "播放全部", subtitle = "根据你的口味每天更新") { playSection(data.dailySongs, "每日推荐") }
+                    (data.errors["daily"] ?: data.errors["dailySongs"])?.let { KugouMessage(it, viewModel::refresh, isError = true) }
+                    if (data.dailySongs.isEmpty() && !state.loading) KugouMessage(if (account.status == KugouAccountStatus.SIGNED_IN) "今日暂无推荐，请稍后刷新。" else "每日推荐需要账号授权，可通过设置管理账号。")
+                }
+
+                val dailyRow: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { cardWidth ->
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        itemsIndexed(data.dailySongs.chunked(if (landscape) 4 else 6), key = { index, _ -> "daily_page_$index" }) { page, songs ->
+                            val pageSize = if (landscape) 4 else 6
+                            KugouCard(Modifier.width(cardWidth)) {
+                                Column(Modifier.padding(horizontal = 4.dp, vertical = 6.dp)) {
+                                    songs.forEachIndexed { index, song ->
+                                        KugouSongRow(song, navController, onPlay = { playback(data.dailySongs, page * pageSize + index, "每日推荐") })
                                     }
                                 }
                             }
                         }
+                    }
+                }
+
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = kugouContentPadding()) {
+                    if (landscape) {
+                        item("landscape_top_split") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Column(modifier = Modifier.weight(0.46f)) {
+                                    searchBarCard()
+                                    radioSection()
+                                }
+                                Column(modifier = Modifier.weight(0.54f)) {
+                                    dailyHeader()
+                                    dailyRow((contentWidth * 0.50f).coerceIn(280.dp, 460.dp))
+                                }
+                            }
+                        }
+                    } else {
+                        item("search") { searchBarCard() }
+                        item("radio") { radioSection() }
+                        item("daily_title") { dailyHeader() }
+                        item("daily") { dailyRow(contentWidth) }
                     }
                     item("playlists_title") {
                         KugouSectionTitle("推荐歌单", "更多", subtitle = "此刻大家都在收藏") { navController.navigate("kugou/browse/playlists") }
@@ -258,7 +295,11 @@ fun KugouHomeScreen(
                         (data.errors["new"] ?: data.errors["newSongs"])?.let { KugouMessage(it, viewModel::refresh, isError = true) }
                         if (data.newSongs.isEmpty() && !state.loading) KugouMessage("暂无新歌，请稍后刷新。")
                     }
-                    itemsIndexed(data.newSongs, key = { _, song -> "new_${song.id}" }) { index, song ->
+                    itemsInGridRows(
+                        items = data.newSongs,
+                        columns = songColumns,
+                        key = { _, song -> "new_${song.id}" },
+                    ) { index, song ->
                         KugouSongRow(song, navController, onPlay = { playback(data.newSongs, index, "新歌速递") })
                     }
                 }

@@ -114,7 +114,7 @@ internal fun KugouScreenFrame(
 ) {
     KugouTheme {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            Box(Modifier.widthIn(max = 800.dp).fillMaxWidth()) { content() }
+            Box(Modifier.widthIn(max = 1120.dp).fillMaxWidth()) { content() }
         }
         TopAppBar(
             title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },

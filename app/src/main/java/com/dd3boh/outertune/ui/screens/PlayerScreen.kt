@@ -62,9 +62,8 @@ fun PlayerScreen(
 
     val showLyrics by rememberPreference(ShowLyricsKey, defaultValue = false)
 
-    val tabMode = context.tabMode()
     val useLandscapeLayout = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE &&
-            !tabMode && context.supportsWideScreen()
+            context.supportsWideScreen()
 
     BoxWithConstraints(
         modifier = Modifier

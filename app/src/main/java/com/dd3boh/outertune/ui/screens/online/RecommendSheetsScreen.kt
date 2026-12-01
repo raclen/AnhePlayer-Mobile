@@ -71,6 +71,7 @@ import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.source.lx.LxPlaylistInfo
 import com.dd3boh.outertune.source.lx.LxRecommendTag
 import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
+import com.dd3boh.outertune.ui.utils.isLandscapeTwoPane
 import com.dd3boh.outertune.ui.utils.onlinePlaylistRoute
 import com.dd3boh.outertune.viewmodels.DEFAULT_RECOMMEND_TAG
 import com.dd3boh.outertune.viewmodels.RecommendSheetsViewModel
@@ -169,15 +170,22 @@ fun RecommendSheetsScreen(
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val columnCount = if (maxWidth >= 720.dp) 4 else if (maxWidth >= 480.dp) 3 else 2
+        val landscape = isLandscapeTwoPane()
+        val columnCount = when {
+            maxWidth >= 900.dp -> 6
+            landscape && maxWidth >= 700.dp -> 5
+            maxWidth >= 600.dp -> 4
+            maxWidth >= 480.dp -> 3
+            else -> 2
+        }
 
         LazyVerticalGrid(
             columns = GridCells.Fixed(columnCount),
             state = gridState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = contentPadding,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (landscape) 10.dp else 14.dp),
+            verticalArrangement = Arrangement.spacedBy(if (landscape) 10.dp else 14.dp),
         ) {
             item("platforms", span = { GridItemSpan(columnCount) }) {
                 LazyRow(

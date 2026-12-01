@@ -34,6 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
 import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
+import com.dd3boh.outertune.ui.utils.adaptiveListColumns
+import com.dd3boh.outertune.ui.utils.itemsInGridRows
 import com.dd3boh.outertune.viewmodels.KugouBrowseViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -55,7 +57,8 @@ fun KugouBrowseScreen(
     KugouScreenFrame(if (ranks) "全部榜单" else "推荐歌单", navController, scrollBehavior) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             // 大字体或窄屏退回单列，不把标题与操作挤进固定宽度卡片。
-            val columns = if (maxWidth >= 340.dp && LocalDensity.current.fontScale < 1.3f) 2 else 1
+            val columns = if (LocalDensity.current.fontScale < 1.3f) (maxWidth / 240.dp).toInt().coerceIn(1, 4) else 1
+            val rankColumns = adaptiveListColumns(minColumnWidth = 340.dp, maxColumns = 2)
             LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = kugouContentPadding()) {
                 item("refresh") {
                     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -81,18 +84,26 @@ fun KugouBrowseScreen(
                     }
                 }
                 if (ranks) {
-                    itemsIndexed(state.collections, key = { _, collection -> collection.id }) { index, collection ->
-                        if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                        KugouCollectionRow(collection, "rank", navController, preview = true)
+                    itemsInGridRows(
+                        items = state.collections,
+                        columns = rankColumns,
+                        key = { _, collection -> collection.id },
+                    ) { index, collection ->
+                        Column {
+                            if (rankColumns == 1 && index > 0) {
+                                HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                            }
+                            KugouCollectionRow(collection, "rank", navController, preview = true)
+                        }
                     }
                 } else {
                     items(state.collections.chunked(columns), key = { row -> row.first().id }) { row ->
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.Top,
                         ) {
                             row.forEach { collection -> KugouCollectionTile(collection, navController, Modifier.weight(1f)) }
-                            if (row.size < columns) Spacer(Modifier.weight(1f))
+                            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }

@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -84,7 +85,9 @@ import com.dd3boh.outertune.ui.component.ScrollToTopManager
 import com.dd3boh.outertune.ui.component.SelectHeader
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.component.items.SongListItem
+import com.dd3boh.outertune.ui.utils.adaptiveListColumns
 import com.dd3boh.outertune.ui.utils.backToMain
+import com.dd3boh.outertune.ui.utils.itemsInGridRows
 import com.dd3boh.outertune.utils.rememberPreference
 import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.viewmodels.DateAgo
@@ -193,7 +196,8 @@ fun HistoryScreen(
 
     val lazyListState = rememberLazyListState()
 
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val columns = adaptiveListColumns()
         ScrollToTopManager(navController, lazyListState)
         LazyColumn(
             state = lazyListState,
@@ -286,8 +290,10 @@ fun HistoryScreen(
                     }
 
                     val thumbnailSize = (ListThumbnailSize.value * density.density).roundToInt()
-                    itemsIndexed(
+                    itemsInGridRows(
                         items = eventsGroup,
+                        columns = columns,
+                        key = { _, event -> event.event.id },
                     ) { index, event ->
                         SongListItem(
                             song = event.song,
@@ -328,7 +334,7 @@ fun HistoryScreen(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .animateItem()
+                                // grid cell
                         )
                     }
             }

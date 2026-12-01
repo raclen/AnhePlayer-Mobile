@@ -21,12 +21,14 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,6 +41,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.add
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -50,37 +54,53 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Lyrics
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -98,9 +118,14 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEachIndexed
 import androidx.media3.common.C
 import androidx.media3.common.Player.REPEAT_MODE_ALL
@@ -120,6 +145,11 @@ import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.DEFAULT_PLAYER_BACKGROUND
 import com.dd3boh.outertune.constants.DarkMode
 import com.dd3boh.outertune.constants.DarkModeKey
+import com.dd3boh.outertune.constants.ListThumbnailSize
+import com.dd3boh.outertune.constants.LyricClickable
+import com.dd3boh.outertune.constants.LyricFontSizeKey
+import com.dd3boh.outertune.constants.LyricsPosition
+import com.dd3boh.outertune.constants.LyricsTextPositionKey
 import com.dd3boh.outertune.constants.PlayerBackgroundStyle
 import com.dd3boh.outertune.constants.PlayerBackgroundStyleKey
 import com.dd3boh.outertune.constants.PlayerHorizontalPadding
@@ -128,37 +158,51 @@ import com.dd3boh.outertune.constants.SeekIncrement
 import com.dd3boh.outertune.constants.SeekIncrementKey
 import com.dd3boh.outertune.constants.ShowLyricsKey
 import com.dd3boh.outertune.constants.SwipeToSkipKey
+import com.dd3boh.outertune.constants.ThumbnailCornerRadius
 import com.dd3boh.outertune.extensions.isPowerSaver
 import com.dd3boh.outertune.extensions.metadata
 import com.dd3boh.outertune.extensions.supportsWideScreen
-import com.dd3boh.outertune.extensions.tabMode
 import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.extensions.toggleRepeatMode
+import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.playback.PlayerConnection
 import com.dd3boh.outertune.playback.QueueBoard
-import com.dd3boh.outertune.utils.AppLogManager
-import com.dd3boh.outertune.utils.QueueOpenEntry
 import com.dd3boh.outertune.ui.component.BottomSheet
 import com.dd3boh.outertune.ui.component.BottomSheetState
+import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
+import com.dd3boh.outertune.ui.component.LyricsDisplay
+import com.dd3boh.outertune.ui.component.LyricsSourceBadge
+import com.dd3boh.outertune.ui.component.LyricsStyle
+import com.dd3boh.outertune.ui.component.LyricsView
 import com.dd3boh.outertune.ui.component.PlayerSliderTrack
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.component.button.ResizableIconButton
-import com.dd3boh.outertune.ui.component.collapsedAnchor
 import com.dd3boh.outertune.ui.component.dismissedAnchor
+import com.dd3boh.outertune.ui.component.items.MediaMetadataListItem
 import com.dd3boh.outertune.ui.component.rememberBottomSheetState
+import com.dd3boh.outertune.ui.component.rememberPlayerPosition
+import com.dd3boh.outertune.ui.component.showLyricsMenu
+import com.dd3boh.outertune.ui.component.toLyricsDisplay
 import com.dd3boh.outertune.ui.menu.PlayerMenu
+import com.dd3boh.outertune.ui.menu.SleepTimerDialog
 import com.dd3boh.outertune.ui.theme.extractGradientColors
 import com.dd3boh.outertune.ui.utils.SnapLayoutInfoProvider
 import com.dd3boh.outertune.ui.utils.albumBrowseRoute
 import com.dd3boh.outertune.ui.utils.artistBrowseRoute
+import com.dd3boh.outertune.ui.utils.fadingEdge
+import com.dd3boh.outertune.utils.AppLogManager
+import com.dd3boh.outertune.utils.QueueOpenEntry
 import com.dd3boh.outertune.utils.coilCoroutine
 import com.dd3boh.outertune.utils.makeTimeString
 import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.utils.rememberPreference
+import android.widget.Toast
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 @SuppressLint("UnusedBoxWithConstraintsScope")
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -191,7 +235,7 @@ fun BottomSheetPlayer(
     val qbInit by playerConnection.service.qbInit.collectAsState()
 
     val useLandscapeLayout = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE &&
-            !context.tabMode() && context.supportsWideScreen()
+            context.supportsWideScreen()
 
     LaunchedEffect(qbInit, queueBoard.masterQueues.toList()) {
         Log.d(TAG, "Queues changed. qbInit = $qbInit")
@@ -243,7 +287,10 @@ internal fun ObservePlayerExpansion(state: BottomSheetState) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+private const val LANDSCAPE_TAB_LYRICS = 0
+private const val LANDSCAPE_TAB_QUEUE = 1
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun LandscapePlayer(
     playerSheetState: BottomSheetState,
@@ -251,43 +298,84 @@ fun LandscapePlayer(
     queueBoard: QueueBoard,
     enableQueueSheet: Boolean = true,
 ) {
-    val TAG = "BottomSheetPlayer"
-
     val context = LocalContext.current
+    val currentView = LocalView.current
+    val haptic = LocalHapticFeedback.current
+    val menuState = LocalMenuState.current
     val playerConnection = LocalPlayerConnection.current ?: return
     ObservePlayerExpansion(playerSheetState)
 
     val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
-
-
+    val currentSong by playerConnection.currentSong.collectAsState(initial = null)
+    val error by playerConnection.error.collectAsState()
+    val isPlaying by playerConnection.isPlaying.collectAsState()
+    val playbackState by playerConnection.playbackState.collectAsState()
+    val repeatMode by playerConnection.repeatMode.collectAsState()
+    val shuffleModeEnabled by playerConnection.shuffleModeEnabled.collectAsState()
     val canSkipPrevious by playerConnection.canSkipPrevious.collectAsState()
     val canSkipNext by playerConnection.canSkipNext.collectAsState()
-
-    val swipeToSkip by rememberPreference(SwipeToSkipKey, defaultValue = false)
-    val previousMediaMetadata = if (swipeToSkip && playerConnection.player.hasPreviousMediaItem()) {
-        val previousIndex = playerConnection.player.previousMediaItemIndex
-        playerConnection.player.getMediaItemAt(previousIndex).metadata
-    } else null
-
-    val nextMediaMetadata = if (swipeToSkip && playerConnection.player.hasNextMediaItem()) {
-        val nextIndex = playerConnection.player.nextMediaItemIndex
-        playerConnection.player.getMediaItemAt(nextIndex).metadata
-    } else null
-
-    val mediaItems = listOfNotNull(previousMediaMetadata, mediaMetadata, nextMediaMetadata)
     val currentWindowIndex by playerConnection.currentWindowIndex.collectAsState()
-    // 封面对应上一首、当前、下一首三个位置；循环播放时多个位置可能是同一首歌。
-    val currentMediaIndex = when {
-        mediaMetadata == null -> -1
-        previousMediaMetadata == null -> 0
-        else -> 1
+    val queueWindows by playerConnection.queueWindows.collectAsState()
+    val playerLyrics by playerConnection.currentLyrics.collectAsState()
+    val lyricsDisplay = remember(playerLyrics) { playerLyrics.toLyricsDisplay() }
+
+    val darkTheme by rememberEnumPreference(DarkModeKey, defaultValue = DarkMode.AUTO)
+    val isSystemInDarkTheme = isSystemInDarkTheme()
+    val useDarkTheme = remember(darkTheme, isSystemInDarkTheme) {
+        if (darkTheme == DarkMode.AUTO) isSystemInDarkTheme else darkTheme == DarkMode.ON
+    }
+    val playerBackground by rememberEnumPreference(
+        key = PlayerBackgroundStyleKey,
+        defaultValue = DEFAULT_PLAYER_BACKGROUND
+    )
+    val onBackgroundColor = when (playerBackground) {
+        PlayerBackgroundStyle.FOLLOW_THEME -> MaterialTheme.colorScheme.secondary
+        else -> if (useDarkTheme) {
+            MaterialTheme.colorScheme.onSurface
+        } else {
+            val c = MaterialTheme.colorScheme.secondary
+            c.copy(
+                alpha = 1f,
+                red = (c.red - 0.2f).coerceAtLeast(0f),
+                green = (c.green - 0.2f).coerceAtLeast(0f),
+                blue = (c.blue - 0.2f).coerceAtLeast(0f),
+            )
+        }
     }
 
+    val seekIncrement by rememberEnumPreference(key = SeekIncrementKey, defaultValue = SeekIncrement.OFF)
+    val swipeToSkip by rememberPreference(SwipeToSkipKey, defaultValue = false)
+    var showLyrics by rememberPreference(ShowLyricsKey, defaultValue = false)
+    var rightTab by rememberSaveable { mutableIntStateOf(LANDSCAPE_TAB_LYRICS) }
 
-    val showLyrics by rememberPreference(ShowLyricsKey, defaultValue = false)
+    LaunchedEffect(showLyrics) {
+        if (showLyrics) rightTab = LANDSCAPE_TAB_LYRICS
+    }
 
-    var sliderPosition by remember {
-        mutableStateOf<Long?>(null)
+    DisposableEffect(rightTab, playerSheetState.isExpanded) {
+        currentView.keepScreenOn = playerSheetState.isExpanded && rightTab == LANDSCAPE_TAB_LYRICS
+        onDispose {
+            currentView.keepScreenOn = false
+        }
+    }
+
+    val playerPosition = rememberPlayerPosition(playerConnection)
+    var sliderPosition by remember { mutableStateOf<Long?>(null) }
+    var duration by rememberSaveable(playbackState, mediaMetadata) {
+        mutableLongStateOf(playerConnection.player.duration)
+    }
+    LaunchedEffect(playbackState, mediaMetadata) {
+        if (playbackState == STATE_READY) {
+            while (isActive) {
+                duration = playerConnection.player.duration
+                delay(500)
+            }
+        }
+    }
+
+    var showSleepTimerDialog by remember { mutableStateOf(false) }
+    if (showSleepTimerDialog) {
+        SleepTimerDialog(onDismiss = { showSleepTimerDialog = false })
     }
 
     val dismissedBound = WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
@@ -304,101 +392,473 @@ fun LandscapePlayer(
     )
     val vPaddingDp = with(LocalDensity.current) { vPadding.toDp() }
     val verticalInsets = WindowInsets(left = 0.dp, top = vPaddingDp, right = 0.dp, bottom = vPaddingDp)
+
     Row(
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier
             .windowInsetsPadding(
                 WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal).add(verticalInsets)
             )
+            .padding(horizontal = 16.dp, vertical = 8.dp)
             .fillMaxSize()
     ) {
+        // 左栏：自适应封面 + 歌曲信息 + 进度条 + 播控 + 快捷工具栏
         BoxWithConstraints(
-            contentAlignment = Alignment.Center,
             modifier = Modifier
-                .weight(1f)
+                .weight(0.45f)
+                .fillMaxHeight()
                 .nestedScroll(playerSheetState.preUpPostDownNestedScrollConnection)
         ) {
-            Log.v(TAG, "PLR-3.1a")
-            if (!swipeToSkip) {
-                Thumbnail(
-                    sliderPositionProvider = { sliderPosition },
-                    modifier = Modifier
-//                                .width(horizontalLazyGridItemWidth)
-                        .animateContentSize(),
-                    showLyricsOnClick = true,
-                    customMediaMetadata = mediaMetadata
-                )
-            } else {
-                val thumbnailLazyGridState = rememberLazyGridState()
-                val currentItem by remember { derivedStateOf { thumbnailLazyGridState.firstVisibleItemIndex } }
-                val itemScrollOffset by remember { derivedStateOf { thumbnailLazyGridState.firstVisibleItemScrollOffset } }
+            val paneMaxWidth = maxWidth
+            val paneMaxHeight = maxHeight
+            val isCompactHeight = paneMaxHeight < 460.dp
+            val playPauseRoundness by animateDpAsState(
+                targetValue = if (isPlaying) 20.dp else 32.dp,
+                animationSpec = tween(durationMillis = 100, easing = LinearEasing),
+                label = "landscapePlayPauseRoundness"
+            )
+            val sleepTimer = playerConnection.service.sleepTimer
 
-                LaunchedEffect(itemScrollOffset) {
-                    if (!thumbnailLazyGridState.isScrollInProgress || itemScrollOffset != 0) return@LaunchedEffect
-
-                    if (currentItem > currentMediaIndex)
-                        playerConnection.player.seekToNext()
-                    else if (currentItem < currentMediaIndex)
-                        playerConnection.player.seekToPreviousMediaItem()
+            val coverCard: @Composable (Modifier) -> Unit = { coverModifier ->
+                val previousMediaMetadata = if (swipeToSkip && playerConnection.player.hasPreviousMediaItem()) {
+                    playerConnection.player.getMediaItemAt(playerConnection.player.previousMediaItemIndex).metadata
+                } else null
+                val nextMediaMetadata = if (swipeToSkip && playerConnection.player.hasNextMediaItem()) {
+                    playerConnection.player.getMediaItemAt(playerConnection.player.nextMediaItemIndex).metadata
+                } else null
+                val mediaItems = listOfNotNull(previousMediaMetadata, mediaMetadata, nextMediaMetadata)
+                val currentMediaIndex = when {
+                    mediaMetadata == null -> -1
+                    previousMediaMetadata == null -> 0
+                    else -> 1
                 }
 
-                LaunchedEffect(mediaMetadata, currentWindowIndex, currentMediaIndex, canSkipPrevious, canSkipNext) {
-                    // When the media item changes, scroll to it
-                    val index = maxOf(0, currentMediaIndex)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = coverModifier
+                        .clip(RoundedCornerShape(ThumbnailCornerRadius * 2))
+                        .background(onBackgroundColor.copy(alpha = 0.08f))
+                ) {
+                    val playbackError = error
+                    if (playbackError != null) {
+                        ThumbnailPlaybackError(
+                            error = playbackError,
+                            retry = playerConnection.player::prepare
+                        )
+                    } else if (!swipeToSkip || mediaItems.size <= 1) {
+                        AsyncImage(
+                            model = mediaMetadata?.getThumbnailModel(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) {
+                                    rightTab = if (rightTab == LANDSCAPE_TAB_LYRICS) {
+                                        LANDSCAPE_TAB_QUEUE
+                                    } else {
+                                        LANDSCAPE_TAB_LYRICS
+                                    }
+                                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                }
+                        )
+                    } else {
+                        val thumbnailLazyGridState = rememberLazyGridState()
+                        val currentItem by remember { derivedStateOf { thumbnailLazyGridState.firstVisibleItemIndex } }
+                        val itemScrollOffset by remember { derivedStateOf { thumbnailLazyGridState.firstVisibleItemScrollOffset } }
 
-                    // Only animate scroll when player expanded, otherwise animated scroll won't work
-                    if (playerSheetState.isExpanded)
-                        thumbnailLazyGridState.animateScrollToItem(index)
-                    else
-                        thumbnailLazyGridState.scrollToItem(index)
+                        LaunchedEffect(itemScrollOffset) {
+                            if (!thumbnailLazyGridState.isScrollInProgress || itemScrollOffset != 0) return@LaunchedEffect
+                            if (currentItem > currentMediaIndex) {
+                                playerConnection.player.seekToNext()
+                            } else if (currentItem < currentMediaIndex) {
+                                playerConnection.player.seekToPreviousMediaItem()
+                            }
+                        }
+
+                        LaunchedEffect(mediaMetadata, currentWindowIndex, currentMediaIndex, canSkipPrevious, canSkipNext) {
+                            val index = maxOf(0, currentMediaIndex)
+                            if (playerSheetState.isExpanded) {
+                                thumbnailLazyGridState.animateScrollToItem(index)
+                            } else {
+                                thumbnailLazyGridState.scrollToItem(index)
+                            }
+                        }
+
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            val itemWidth = this.maxWidth
+                            val snapLayout = remember(thumbnailLazyGridState) {
+                                SnapLayoutInfoProvider(
+                                    lazyGridState = thumbnailLazyGridState,
+                                    positionInLayout = { layoutSize, itemSize ->
+                                        layoutSize / 2f - itemSize / 2f
+                                    }
+                                )
+                            }
+                            LazyHorizontalGrid(
+                                state = thumbnailLazyGridState,
+                                rows = GridCells.Fixed(1),
+                                flingBehavior = rememberSnapFlingBehavior(snapLayout),
+                                userScrollEnabled = playerSheetState.isExpanded,
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(mediaItems) { item ->
+                                    AsyncImage(
+                                        model = item.getThumbnailModel(),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .width(itemWidth)
+                                            .fillMaxHeight()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            val titleArtistColumn: @Composable (Modifier) -> Unit = { colModifier ->
+                Column(modifier = colModifier) {
+                    Text(
+                        text = mediaMetadata?.title.orEmpty(),
+                        style = if (isCompactHeight) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                        color = onBackgroundColor,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .basicMarquee(iterations = 1, initialDelayMillis = 3000)
+                            .clickable(enabled = mediaMetadata?.albumBrowseRoute() != null) {
+                                mediaMetadata?.albumBrowseRoute()?.let(navController::navigate)
+                                playerSheetState.collapseSoft()
+                            }
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Row(modifier = Modifier.basicMarquee(iterations = 1, initialDelayMillis = 5000)) {
+                        mediaMetadata?.artists?.fastForEachIndexed { index, artist ->
+                            Text(
+                                text = artist.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = onBackgroundColor.copy(alpha = 0.72f),
+                                maxLines = 1,
+                                modifier = Modifier.clickable(enabled = mediaMetadata?.artistBrowseRoute(artist) != null) {
+                                    mediaMetadata?.artistBrowseRoute(artist)?.let(navController::navigate)
+                                    playerSheetState.collapseSoft()
+                                }
+                            )
+                            if (index != mediaMetadata?.artists?.lastIndex) {
+                                Text(
+                                    text = ", ",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = onBackgroundColor.copy(alpha = 0.72f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 4.dp, vertical = 4.dp)
+            ) {
+                if (isCompactHeight) {
+                    val coverSize = (paneMaxHeight * 0.34f).coerceIn(72.dp, 124.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        coverCard(Modifier.size(coverSize))
+                        titleArtistColumn(Modifier.weight(1f))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = playerConnection::toggleLike) {
+                                Icon(
+                                    painter = painterResource(
+                                        if (currentSong?.song?.liked == true) R.drawable.favorite else R.drawable.favorite_border
+                                    ),
+                                    contentDescription = stringResource(R.string.action_like),
+                                    tint = if (currentSong?.song?.liked == true) MaterialTheme.colorScheme.error else onBackgroundColor,
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    menuState.show {
+                                        PlayerMenu(
+                                            mediaMetadata = mediaMetadata,
+                                            navController = navController,
+                                            playerBottomSheetState = playerSheetState,
+                                            onDismiss = menuState::dismiss
+                                        )
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreVert,
+                                    contentDescription = stringResource(R.string.more_options),
+                                    tint = onBackgroundColor,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    val coverSize = minOf(paneMaxWidth * 0.72f, paneMaxHeight * 0.42f).coerceIn(136.dp, 260.dp)
+                    Spacer(Modifier.weight(0.4f))
+                    coverCard(Modifier.size(coverSize))
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        titleArtistColumn(Modifier.weight(1f))
+                        ActionButtons(playerSheetState, navController)
+                    }
                 }
 
-                val horizontalLazyGridItemWidthFactor = 1f
-                val thumbnailSnapLayoutInfoProvider = remember(thumbnailLazyGridState) {
-                    SnapLayoutInfoProvider(
-                        lazyGridState = thumbnailLazyGridState,
-                        positionInLayout = { layoutSize, itemSize ->
-                            (layoutSize * horizontalLazyGridItemWidthFactor / 2f - itemSize / 2f)
+                // 进度条与时间
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Slider(
+                        value = (sliderPosition ?: playerPosition.longValue).toFloat(),
+                        valueRange = 0f..(if (duration == C.TIME_UNSET || duration <= 0L) 0f else duration.toFloat()),
+                        onValueChange = { sliderPosition = it.toLong() },
+                        onValueChangeFinished = {
+                            sliderPosition?.let {
+                                playerConnection.player.seekTo(it)
+                                playerPosition.longValue = it
+                            }
+                            sliderPosition = null
+                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                        },
+                        thumb = { Spacer(modifier = Modifier.size(0.dp)) },
+                        track = { sliderState ->
+                            PlayerSliderTrack(
+                                sliderState = sliderState,
+                                colors = SliderDefaults.colors()
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp)
+                    ) {
+                        Text(
+                            text = makeTimeString(sliderPosition ?: playerPosition.longValue),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = onBackgroundColor.copy(alpha = 0.75f),
+                        )
+                        Text(
+                            text = if (duration != C.TIME_UNSET && duration > 0L) makeTimeString(duration) else "",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = onBackgroundColor.copy(alpha = 0.75f),
+                        )
+                    }
+                }
+
+                // 主播控按钮行
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    ResizableIconButton(
+                        icon = if (shuffleModeEnabled) R.drawable.shuffle_on else R.drawable.shuffle_off,
+                        modifier = Modifier
+                            .size(30.dp)
+                            .padding(3.dp),
+                        color = onBackgroundColor,
+                        enabled = playerConnection.player.currentMediaItem != null,
+                        onClick = {
+                            playerConnection.triggerShuffle()
+                            haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                        }
+                    )
+                    ResizableIconButton(
+                        icon = Icons.Rounded.SkipPrevious,
+                        enabled = canSkipPrevious,
+                        modifier = Modifier.size(32.dp),
+                        color = onBackgroundColor,
+                        onClick = {
+                            if (playerConnection.player.currentMediaItem == null) {
+                                queueBoard.setCurrQueue()
+                            }
+                            playerConnection.player.seekToPrevious()
+                            haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                        }
+                    )
+                    if (seekIncrement != SeekIncrement.OFF) {
+                        ResizableIconButton(
+                            icon = Icons.Rounded.FastRewind,
+                            modifier = Modifier.size(30.dp),
+                            color = onBackgroundColor,
+                            enabled = playerConnection.player.currentMediaItem != null,
+                            onClick = {
+                                playerConnection.player.seekTo(
+                                    (playerConnection.player.currentPosition - seekIncrement.millisec).coerceAtLeast(0L)
+                                )
+                            }
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(if (isCompactHeight) 52.dp else 64.dp)
+                            .clip(RoundedCornerShape(playPauseRoundness))
+                            .background(MaterialTheme.colorScheme.primary)
+                            .clickable {
+                                if (playerConnection.player.currentMediaItem == null) {
+                                    queueBoard.setCurrQueue()
+                                    playerConnection.player.togglePlayPause()
+                                } else if (playbackState == STATE_ENDED) {
+                                    playerConnection.player.seekTo(0, 0)
+                                    playerConnection.player.playWhenReady = true
+                                } else {
+                                    playerConnection.player.togglePlayPause()
+                                }
+                                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                            }
+                    ) {
+                        Image(
+                            imageVector = when {
+                                playbackState == STATE_ENDED -> Icons.Rounded.Replay
+                                isPlaying -> Icons.Rounded.Pause
+                                else -> Icons.Rounded.PlayArrow
+                            },
+                            contentDescription = null,
+                            colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onPrimary),
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(if (isCompactHeight) 28.dp else 34.dp)
+                        )
+                    }
+                    if (seekIncrement != SeekIncrement.OFF) {
+                        ResizableIconButton(
+                            icon = Icons.Rounded.FastForward,
+                            modifier = Modifier.size(30.dp),
+                            color = onBackgroundColor,
+                            enabled = playerConnection.player.currentMediaItem != null,
+                            onClick = {
+                                playerConnection.player.seekTo(playerConnection.player.currentPosition + seekIncrement.millisec)
+                            }
+                        )
+                    }
+                    ResizableIconButton(
+                        icon = Icons.Rounded.SkipNext,
+                        enabled = canSkipNext,
+                        modifier = Modifier.size(32.dp),
+                        color = onBackgroundColor,
+                        onClick = {
+                            playerConnection.player.seekToNext()
+                            haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                        }
+                    )
+                    ResizableIconButton(
+                        icon = when (repeatMode) {
+                            REPEAT_MODE_OFF -> R.drawable.repeat_off
+                            REPEAT_MODE_ALL -> R.drawable.repeat_on
+                            REPEAT_MODE_ONE -> R.drawable.repeat_one
+                            else -> R.drawable.repeat_off
+                        },
+                        modifier = Modifier
+                            .size(30.dp)
+                            .padding(3.dp),
+                        color = onBackgroundColor,
+                        enabled = playerConnection.player.currentMediaItem != null,
+                        onClick = {
+                            playerConnection.player.toggleRepeatMode()
+                            haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
                         }
                     )
                 }
-                val horizontalLazyGridItemWidth = maxWidth * horizontalLazyGridItemWidthFactor
 
-
-                LazyHorizontalGrid(
-                    state = thumbnailLazyGridState,
-                    rows = GridCells.Fixed(1),
-                    contentPadding = PaddingValues(vertical = 16.dp),
-                    flingBehavior = rememberSnapFlingBehavior(thumbnailSnapLayoutInfoProvider),
-                    userScrollEnabled = playerSheetState.isExpanded && swipeToSkip
+                // 底部快捷工具栏（定时关闭、均衡器、完整多队列管理）
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    items(mediaItems) {
-                        Thumbnail(
-                            sliderPositionProvider = { sliderPosition },
-                            modifier = Modifier
-                                .width(horizontalLazyGridItemWidth)
-                                .animateContentSize(),
-                            showLyricsOnClick = true,
-                            customMediaMetadata = it
+                    IconButton(
+                        onClick = {
+                            if (sleepTimer.isActive) {
+                                sleepTimer.clear()
+                                Toast.makeText(context, R.string.sleep_timer_cancelled, Toast.LENGTH_SHORT).show()
+                            } else {
+                                showSleepTimerDialog = true
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Timer,
+                            contentDescription = stringResource(R.string.sleep_timer),
+                            tint = if (sleepTimer.isActive) MaterialTheme.colorScheme.primary else onBackgroundColor.copy(alpha = 0.78f),
                         )
                     }
+                    IconButton(
+                        onClick = {
+                            navController.navigate("settings/equalizer")
+                            playerSheetState.collapseSoft()
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.GraphicEq,
+                            contentDescription = stringResource(R.string.sound_effects),
+                            tint = onBackgroundColor.copy(alpha = 0.78f),
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            queueSheetState.openPlaybackQueue(QueueOpenEntry.LANDSCAPE, playerConnection)
+                            haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                            contentDescription = stringResource(R.string.queue),
+                            tint = onBackgroundColor.copy(alpha = 0.78f),
+                        )
+                    }
+                }
+
+                if (!isCompactHeight) {
+                    Spacer(Modifier.weight(0.2f))
                 }
             }
         }
 
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
+        // 右栏：常驻歌词 / 播放队列双分页卡片（业界标配横屏布局）
+        LandscapeRightPane(
+            playerConnection = playerConnection,
+            queueBoard = queueBoard,
+            queueSheetState = queueSheetState,
+            rightTab = rightTab,
+            onSelectTab = { tab ->
+                rightTab = tab
+                showLyrics = (tab == LANDSCAPE_TAB_LYRICS)
+            },
+            lyricsDisplay = lyricsDisplay,
+            lyricsSource = playerLyrics?.source,
+            mediaMetadata = mediaMetadata,
+            isPlaying = isPlaying,
+            currentWindowIndex = currentWindowIndex,
+            queueWindows = queueWindows,
+            positionProvider = { sliderPosition ?: playerPosition.longValue },
+            onSeek = { target ->
+                playerConnection.player.seekTo(target)
+                playerPosition.longValue = target
+            },
+            onBackgroundColor = onBackgroundColor,
+            useDarkTheme = useDarkTheme,
             modifier = Modifier
-                // "percentage to half width", not "percentage of width"
-                .weight(if (showLyrics) 0.65f else 1f, false)
-                .animateContentSize()
-                .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top))
-        ) {
-            Spacer(Modifier.weight(1f))
-
-            ControlsContent(playerSheetState, queueSheetState, navController, queueBoard, context.supportsWideScreen())
-
-            Spacer(Modifier.weight(1f))
-        }
+                .weight(0.55f)
+                .fillMaxHeight()
+        )
     }
 
     if (enableQueueSheet) {
@@ -411,6 +871,284 @@ fun LandscapePlayer(
             },
             navController = navController
         )
+    }
+}
+
+@Composable
+private fun LandscapeRightPane(
+    playerConnection: PlayerConnection,
+    queueBoard: QueueBoard,
+    queueSheetState: BottomSheetState,
+    rightTab: Int,
+    onSelectTab: (Int) -> Unit,
+    lyricsDisplay: LyricsDisplay,
+    lyricsSource: com.dd3boh.outertune.lyrics.LyricsSource?,
+    mediaMetadata: MediaMetadata?,
+    isPlaying: Boolean,
+    currentWindowIndex: Int,
+    queueWindows: List<androidx.media3.common.Timeline.Window>,
+    positionProvider: () -> Long,
+    onSeek: (Long) -> Unit,
+    onBackgroundColor: Color,
+    useDarkTheme: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val haptic = LocalHapticFeedback.current
+    val menuState = LocalMenuState.current
+    val density = LocalDensity.current
+    val coroutineScope = rememberCoroutineScope()
+
+    val lyricsTextPosition by rememberEnumPreference(LyricsTextPositionKey, LyricsPosition.CENTER)
+    val lyricsFontSize by rememberPreference(LyricFontSizeKey, 20)
+    val lyricsClickable by rememberPreference(LyricClickable, true)
+
+    val lyricsStyle = remember(onBackgroundColor, lyricsFontSize, lyricsTextPosition) {
+        LyricsStyle(
+            activeColor = onBackgroundColor,
+            inactiveColor = onBackgroundColor.copy(alpha = 0.45f),
+            fontSize = lyricsFontSize.sp,
+            lineHeight = (lyricsFontSize * 1.25f).sp,
+            fontWeight = FontWeight.Bold,
+            translationScale = 0.75f,
+            textAlign = when (lyricsTextPosition) {
+                LyricsPosition.LEFT -> TextAlign.Left
+                LyricsPosition.CENTER -> TextAlign.Center
+                LyricsPosition.RIGHT -> TextAlign.Right
+            },
+            startPadding = 16.dp,
+            endPadding = 16.dp,
+            lineSpacing = 8.dp,
+        )
+    }
+
+    val queueListState = rememberLazyListState()
+    val fallbackQueue = if (queueWindows.isEmpty()) queueBoard.getCurrentQueue() else null
+    val queueCount = if (queueWindows.isNotEmpty()) queueWindows.size else fallbackQueue?.getSize() ?: 0
+    val activeIndex = if (queueWindows.isNotEmpty()) currentWindowIndex else fallbackQueue?.getQueuePosShuffled() ?: -1
+
+    // 切换到队列页或切歌时自动滚到当前播放位置
+    LaunchedEffect(rightTab, activeIndex, queueCount) {
+        if (rightTab == LANDSCAPE_TAB_QUEUE && activeIndex in 0 until queueCount) {
+            queueListState.scrollToItem(activeIndex)
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = if (useDarkTheme) 0.36f else 0.58f),
+        border = BorderStroke(0.5.dp, onBackgroundColor.copy(alpha = 0.12f)),
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // 顶部胶囊分页栏 + contextual 快捷按钮
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(onBackgroundColor.copy(alpha = 0.08f))
+                        .padding(4.dp)
+                ) {
+                    LandscapePaneChip(
+                        selected = rightTab == LANDSCAPE_TAB_LYRICS,
+                        icon = Icons.Rounded.Lyrics,
+                        label = stringResource(R.string.lyrics_settings_title),
+                        onBackgroundColor = onBackgroundColor,
+                        onClick = { onSelectTab(LANDSCAPE_TAB_LYRICS) },
+                    )
+                    val queueLabel = if (queueCount > 0 && activeIndex >= 0) {
+                        "${stringResource(R.string.queue)} ${activeIndex + 1}/$queueCount"
+                    } else {
+                        stringResource(R.string.queue)
+                    }
+                    LandscapePaneChip(
+                        selected = rightTab == LANDSCAPE_TAB_QUEUE,
+                        icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                        label = queueLabel,
+                        onBackgroundColor = onBackgroundColor,
+                        onClick = { onSelectTab(LANDSCAPE_TAB_QUEUE) },
+                    )
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (rightTab == LANDSCAPE_TAB_LYRICS) {
+                        mediaMetadata?.let { metadata ->
+                            IconButton(
+                                onClick = { menuState.showLyricsMenu(playerConnection, metadata) }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreHoriz,
+                                    contentDescription = null,
+                                    tint = onBackgroundColor
+                                )
+                            }
+                        }
+                    } else {
+                        if (activeIndex in 0 until queueCount) {
+                            IconButton(
+                                onClick = {
+                                    coroutineScope.launch {
+                                        queueListState.animateScrollToItem(activeIndex)
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MyLocation,
+                                    contentDescription = null,
+                                    tint = onBackgroundColor
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                queueSheetState.openPlaybackQueue(QueueOpenEntry.LANDSCAPE, playerConnection)
+                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.OpenInFull,
+                                contentDescription = null,
+                                tint = onBackgroundColor
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 内容区：歌词 / 队列
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) {
+                if (rightTab == LANDSCAPE_TAB_LYRICS) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        LyricsView(
+                            display = lyricsDisplay,
+                            positionProvider = positionProvider,
+                            onSeek = {
+                                onSeek(it)
+                                haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                            },
+                            style = lyricsStyle,
+                            clickable = lyricsClickable,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .fadingEdge(vertical = 40.dp)
+                        )
+                        val metadata = mediaMetadata
+                        if (metadata != null && lyricsDisplay != LyricsDisplay.Loading) {
+                            LyricsSourceBadge(
+                                source = lyricsSource,
+                                color = onBackgroundColor.copy(alpha = 0.6f),
+                                onClick = { menuState.showLyricsMenu(playerConnection, metadata) },
+                                modifier = Modifier.padding(start = 16.dp, bottom = 8.dp)
+                            )
+                        }
+                    }
+                } else {
+                    val thumbnailSize = (ListThumbnailSize.value * density.density).roundToInt()
+                    val queueItems = remember(queueWindows, fallbackQueue) {
+                        if (queueWindows.isNotEmpty()) {
+                            queueWindows.mapIndexedNotNull { idx, w ->
+                                w.mediaItem.metadata?.let { meta -> Triple(w.uid, idx, meta) }
+                            }
+                        } else {
+                            fallbackQueue?.getCurrentQueueShuffled().orEmpty().mapIndexed { idx, meta ->
+                                Triple("snapshot_$idx", idx, meta)
+                            }
+                        }
+                    }
+
+                    if (queueItems.isEmpty()) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = stringResource(R.string.queues_empty),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = onBackgroundColor.copy(alpha = 0.65f)
+                            )
+                        }
+                    } else {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = queueListState,
+                                contentPadding = PaddingValues(bottom = 12.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                itemsIndexed(
+                                    items = queueItems,
+                                    key = { index, (uid, _, _) -> "${uid}_$index" }
+                                ) { _, (_, queueIndex, itemMeta) ->
+                                    val isCurrent = queueIndex == activeIndex
+                                    MediaMetadataListItem(
+                                        mediaMetadata = itemMeta,
+                                        isActive = isCurrent,
+                                        isPlaying = isCurrent && isPlaying,
+                                        preferredSize = thumbnailSize,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                if (queueWindows.isNotEmpty()) {
+                                                    if (isCurrent) {
+                                                        playerConnection.player.togglePlayPause()
+                                                    } else {
+                                                        playerConnection.player.seekToDefaultPosition(queueIndex)
+                                                        playerConnection.player.play()
+                                                    }
+                                                } else if (fallbackQueue != null) {
+                                                    queueBoard.setCurrQueue(fallbackQueue, true)
+                                                    playerConnection.player.seekToDefaultPosition(queueIndex)
+                                                    playerConnection.player.prepare()
+                                                    playerConnection.player.playWhenReady = true
+                                                }
+                                            }
+                                    )
+                                }
+                            }
+                            LazyColumnScrollbar(state = queueListState)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LandscapePaneChip(
+    selected: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onBackgroundColor: Color,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else onBackgroundColor.copy(alpha = 0.8f),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+        ) {
+            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(16.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+            )
+        }
     }
 }
 
