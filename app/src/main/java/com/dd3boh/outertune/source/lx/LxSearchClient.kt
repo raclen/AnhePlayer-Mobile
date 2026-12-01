@@ -54,10 +54,7 @@ object LxSearchClient {
 
     suspend fun loadCover(item: LxMusicInfo): String? {
         item.meta.picUrl?.let { return it }
-        return when (item.source) {
-            LxSearchSource.KUWO.sourceId -> KuwoSearchClient.loadCover(item.meta.songId)
-            else -> null
-        }
+        return LxMetadataClient.fetchCover(item)
     }
 
     private suspend fun searchKugou(query: String, page: Int): LxPage<LxMusicInfo> {

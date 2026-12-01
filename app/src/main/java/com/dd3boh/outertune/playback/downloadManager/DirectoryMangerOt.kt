@@ -109,11 +109,7 @@ class DownloadDirectoryManagerOt(private var context: Context, private var dir: 
         }
 
         val extension = fileExtension.removePrefix(".").ifBlank { "mka" }
-        val mimeType = when (extension) {
-            "flac" -> "audio/flac"
-            "mp3" -> "audio/mpeg"
-            else -> "audio/mka"
-        }
+        val mimeType = AudioFormatDetector.mimeTypeForExtension(extension)
         val fileName = "$displayName [$mediaId].$extension"
         val newFile = directory.createFile(mimeType, fileName)
 

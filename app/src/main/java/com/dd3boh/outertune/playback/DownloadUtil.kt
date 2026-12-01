@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -80,7 +81,11 @@ class DownloadUtil @Inject constructor(
         context.dataStore.get(DownloadPathKey, "").toUri(),
         uriListFromString(context.dataStore.get(DownloadExtraPathKey, "")),
     )
-    val downloadMgr = DownloadManagerOt(localMgr)
+    val downloadMgr = DownloadManagerOt(
+        local = localMgr,
+        stagingDir = File(context.cacheDir, "download_staging"),
+        prepareDownloadedFile = ::prepareDownloadedFile,
+    )
 
     fun getDownload(songId: String): Flow<LocalDateTime?> = downloads.map { it[songId] }
 
@@ -267,15 +272,16 @@ class DownloadUtil @Inject constructor(
         return deleted || wasPending
     }
 
-    private suspend fun handleDownloadSuccess(mediaId: String, uri: android.net.Uri) {
-        val downloadedAt = LocalDateTime.now()
+    private suspend fun prepareDownloadedFile(mediaId: String, file: File) {
         val song = pendingDownloadRequests[mediaId]?.song
             ?: database.song(mediaId).first()?.toMediaMetadata()
-        if (song != null) {
-            runCatching { metadataWriter.write(uri, song) }
-                .onFailure { reportException(it) }
-        }
-        // 标签写入后再取路径，确保登记的是最终文件
+            ?: return
+        runCatching { metadataWriter.write(file, song) }
+            .onFailure { reportException(it) }
+    }
+
+    private suspend fun handleDownloadSuccess(mediaId: String, uri: android.net.Uri) {
+        val downloadedAt = LocalDateTime.now()
         val file = fileFromUri(context, uri)
         pendingDownloadRequests.remove(mediaId)
         database.transaction {

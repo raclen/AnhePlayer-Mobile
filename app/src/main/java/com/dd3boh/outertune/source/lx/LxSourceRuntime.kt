@@ -212,6 +212,10 @@ object LxSourceRuntime {
         handler = Handler(thread!!.looper)
         val ready = CompletableDeferred<Unit>()
         var failure: Throwable? = null
+        // 部分音源会把脚本头部 @version 上报服务端做指纹校验，固定版本号会被判定为伪造脚本
+        // （如「独家音源 v8」返回 403 脚本指纹验证失败），这里按脚本头部真实版本传入
+        val scriptVersion = LxSourceNameResolver.parseMeta(script).version
+            ?.takeIf { it.isNotBlank() } ?: "1.0.0"
         handler!!.post {
             try {
                 val js = QuickJSContext.create()
@@ -225,7 +229,7 @@ object LxSourceRuntime {
                 createNativeBridge(js)
                 js.evaluate(appContext.assets.open("script/user-api-preload.js").bufferedReader().use { it.readText() })
                 js.getGlobalObject().getJSFunction("lx_setup").call(
-                    runtimeKey, "outertune_lx", "AnhePlayer 洛雪音源", "", "1.0.0", "", "", script
+                    runtimeKey, "outertune_lx", "AnhePlayer 洛雪音源", "", scriptVersion, "", "", script
                 )
                 js.evaluate(script)
                 loadedScriptHash = scriptHash

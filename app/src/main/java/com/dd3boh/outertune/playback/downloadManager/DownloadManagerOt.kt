@@ -2,16 +2,18 @@ package com.dd3boh.outertune.playback.downloadManager
 
 import android.net.Uri
 import com.dd3boh.outertune.utils.reportException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
@@ -27,6 +29,8 @@ class DownloadHttpException(val responseCode: Int) : IOException("HTTP $response
 
 class DownloadManagerOt(
     private val local: DownloadDirectoryManagerOt,
+    private val stagingDir: File,
+    private val prepareDownloadedFile: (suspend (mediaId: String, file: File) -> Unit)? = null,
     private val httpClient: OkHttpClient = OkHttpClient(),
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO)
 ) {
@@ -66,10 +70,12 @@ class DownloadManagerOt(
                 .header("User-Agent", DOWNLOAD_USER_AGENT)
                 .header("Accept", "*/*")
                 .build()
+            var rawTempFile: File? = null
+            var stagedFile: File? = null
             try {
                 val call = httpClient.newCall(request)
                 calls[mediaId] = call
-                call.execute().use { resp ->
+                val (contentType, finalUrl) = call.execute().use { resp ->
                     if (!resp.isSuccessful) {
                         throw DownloadHttpException(resp.code)
                     }
@@ -77,7 +83,9 @@ class DownloadManagerOt(
                     val total = body.contentLength()
                     var downloaded = 0L
 
-                    // wrap the source to track progress
+                    // 先落到应用私有缓存目录，探测真实格式并写完封面/歌词，再写入 MediaStore / SAF
+                    stagingDir.mkdirs()
+                    val tempFile = File.createTempFile("dl_", ".tmp", stagingDir).also { rawTempFile = it }
                     val source = body.byteStream()
                     val countingStream = object : InputStream() {
                         private var lastEmitAt = 0L
@@ -113,24 +121,52 @@ class DownloadManagerOt(
                         }
                     }
 
-
-                    // save to disk
-                    val saved = local.saveFile(
-                        mediaId,
-                        countingStream,
-                        displayName = displayName,
-                        fileExtension = fileExtension,
-                    )
-                    if (saved != null) {
-                        _events.tryEmit(DownloadEvent.Success(mediaId, saved))
-                    } else {
-                        throw IOException("Failed to save file")
+                    tempFile.outputStream().use { out ->
+                        countingStream.use { input -> input.copyTo(out) }
                     }
+                    resp.header("Content-Type") to resp.request.url.toString()
                 }
+
+                val tempFile = rawTempFile ?: throw IOException("Missing temporary download file")
+                val header = tempFile.inputStream().use { input ->
+                    val buf = ByteArray(16)
+                    val read = input.read(buf)
+                    if (read > 0) buf.copyOf(read) else ByteArray(0)
+                }
+                val realExtension = AudioFormatDetector.detectExtension(
+                    headerBytes = header,
+                    contentType = contentType,
+                    requestUrl = finalUrl,
+                    fallbackExtension = fileExtension,
+                )
+                val preparedFile = File(stagingDir, "${tempFile.nameWithoutExtension}$realExtension")
+                    .takeIf { tempFile.renameTo(it) }
+                    ?: tempFile
+                stagedFile = preparedFile
+
+                prepareDownloadedFile?.invoke(mediaId, preparedFile)
+
+                val saved = preparedFile.inputStream().use { input ->
+                    local.saveFile(
+                        mediaId,
+                        input,
+                        displayName = displayName,
+                        fileExtension = realExtension,
+                    )
+                }
+                if (saved != null) {
+                    _events.tryEmit(DownloadEvent.Success(mediaId, saved))
+                } else {
+                    throw IOException("Failed to save file")
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 reportException(e)
                 _events.tryEmit(DownloadEvent.Failure(mediaId, e))
             } finally {
+                rawTempFile?.delete()
+                stagedFile?.delete()
                 calls.remove(mediaId)
                 jobs.remove(mediaId)
             }

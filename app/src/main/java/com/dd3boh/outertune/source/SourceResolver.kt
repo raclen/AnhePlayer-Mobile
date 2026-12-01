@@ -2,6 +2,7 @@ package com.dd3boh.outertune.source
 
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.source.kugou.KugouConcept
+import com.dd3boh.outertune.source.lx.LxMetadataClient
 import com.dd3boh.outertune.source.lx.LxSourceRuntime
 
 object SourceResolver {
@@ -12,7 +13,8 @@ object SourceResolver {
     }
     suspend fun resolveLyric(song: MediaMetadata): String? = when {
         SourceCapabilities.isConcept(song.source) -> KugouConcept.resolveLyrics(song)
-        SourceCapabilities.isLx(song.source) -> LxSourceRuntime.resolveLyric(song)
+        SourceCapabilities.isLx(song.source) ->
+            LxSourceRuntime.resolveLyric(song) ?: LxMetadataClient.fetchLyrics(song)
         else -> null
     }
 }

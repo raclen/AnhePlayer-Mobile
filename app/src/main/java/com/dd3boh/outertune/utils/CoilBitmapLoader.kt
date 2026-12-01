@@ -95,9 +95,11 @@ class CoilBitmapLoader @Inject constructor(
                 var image: Bitmap = try {
                     mData.setDataSource(data.path)
                     val art = mData.embeddedPicture
-                    BitmapFactory.decodeByteArray(art, 0, art!!.size)
+                    if (art != null) BitmapFactory.decodeByteArray(art, 0, art.size) else null
                 } catch (e: Exception) {
-                    drawPlaceholder(context)
+                    null
+                } finally {
+                    runCatching { mData.release() }
                 } ?: drawPlaceholder(context)
 
                 if (data.x + data.y > 0) {

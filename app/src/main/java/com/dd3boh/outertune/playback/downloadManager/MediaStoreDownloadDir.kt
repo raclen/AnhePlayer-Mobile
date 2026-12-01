@@ -41,11 +41,7 @@ class MediaStoreDownloadDir(private val context: Context) {
         fileExtension: String = ".mka",
     ): Uri? {
         val extension = fileExtension.removePrefix(".").ifBlank { "mka" }
-        val mimeType = when (extension) {
-            "flac" -> "audio/flac"
-            "mp3" -> "audio/mpeg"
-            else -> "audio/mka"
-        }
+        val mimeType = AudioFormatDetector.mimeTypeForExtension(extension)
         val fileName = "${displayName ?: mediaId} [$mediaId].$extension"
 
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

@@ -228,6 +228,14 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
       let source = data.source
       const alias = source === 'qs' ? 'qishui' : source === 'qishui' ? 'qs' : null
       if (alias && !declaredSources[source] && declaredSources[alias]) source = alias
+      const declaredActions = declaredSources[source]?.actions
+      if (Array.isArray(declaredActions) && !declaredActions.includes(data.action)) {
+        return nativeCall(NATIVE_EVENTS_NAMES.response, {
+          requestKey,
+          status: false,
+          errorMessage: 'Action not supported: ' + data.action,
+        })
+      }
       let info = data.info
       if (alias) {
         info = data.action === 'musicUrl'

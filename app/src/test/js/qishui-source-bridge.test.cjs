@@ -63,6 +63,35 @@ async function verifyRoute(declaredKeys, requestedSource, action, expectedSource
   else assert.equal(result.result.data.url, 'https://cdn.example/resource')
 }
 
+async function verifyUnsupportedActionFailsFast() {
+  const responses = []
+  let called = false
+  const sandbox = {
+    console: { log() {} },
+    __lx_native_call__(key, event, data) { responses.push({ event, data: JSON.parse(data) }) },
+  }
+  for (const name of ['set_timeout', 'utils_str2b64', 'utils_b642buf', 'utils_str2md5', 'utils_aes_encrypt', 'utils_rsa_encrypt']) {
+    sandbox['__lx_native_call__' + name] = () => ''
+  }
+  const context = vm.createContext(sandbox)
+  vm.runInContext(preload, context)
+  vm.runInContext("lx_setup('test-key', 'test-id', '测试音源', '', '1', '', '', '')", context)
+  await sandbox.lx.send('inited', {
+    sources: {
+      kw: { type: 'music', actions: ['musicUrl'], qualitys: ['128k', '320k'] },
+    },
+  })
+  await sandbox.lx.on('request', () => new Promise(() => { called = true }))
+  sandbox.__lx_native__('test-key', 'request', JSON.stringify({
+    requestKey: 'unsupported-lyric',
+    data: { source: 'kw', action: 'lyric', info: { id: 'kw_1', source: 'kw' } },
+  }))
+  const result = responses.find(response => response.event === 'response').data
+  assert.equal(called, false)
+  assert.equal(result.status, false)
+  assert.equal(result.requestKey, 'unsupported-lyric')
+}
+
 ;(async () => {
   let count = 0
   for (const action of ['musicUrl', 'lyric', 'pic']) {
@@ -77,6 +106,8 @@ async function verifyRoute(declaredKeys, requestedSource, action, expectedSource
       count++
     }
   }
+  await verifyUnsupportedActionFailsFast()
+  count++
   console.log(`洛雪桥接协议验证通过：${count} 个汽水别名与原音源场景`)
 })().catch(error => {
   console.error(error)
