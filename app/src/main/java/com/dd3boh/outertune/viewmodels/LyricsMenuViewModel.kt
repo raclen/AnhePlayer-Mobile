@@ -55,6 +55,7 @@ class LyricsMenuViewModel @Inject constructor(
     fun refetchLyrics(mediaMetadata: MediaMetadata, onDone: (SemanticLyrics?) -> Unit) {
         CoroutineScope(Dispatchers.IO).launch {
             database.deleteLyricById(mediaMetadata.id)
+            lyricsHelper.clearNegativeCache(mediaMetadata.id)
             withTimeoutOrNull(LYRIC_FETCH_TIMEOUT) {
                 val lyrics = lyricsHelper.getLyrics(mediaMetadata)
                 onDone(lyrics)

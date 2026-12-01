@@ -1,0 +1,150 @@
+package com.dd3boh.outertune.source.lx
+
+import com.dd3boh.outertune.lyrics.LyricsResult
+import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.source.kugou.KUGOU_CONCEPT_SOURCE
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LxLyricMatcherTest {
+    private fun song(
+        id: String = "qs_123",
+        title: String = "巷口",
+        artist: String = "梓渝",
+        duration: Int = 220,
+        source: String? = "qs",
+    ) = MediaMetadata(
+        id = id,
+        title = title,
+        artists = listOf(MediaMetadata.Artist(id = null, name = artist)),
+        duration = duration,
+        genre = null,
+        source = source,
+    )
+
+    private fun info(
+        source: LxSearchSource,
+        songId: String,
+        title: String,
+        singer: String,
+        interval: String? = "03:40",
+    ) = LxMusicInfo(
+        id = "${source.sourceId}_$songId",
+        songmid = songId,
+        name = title,
+        singer = singer,
+        source = source.sourceId,
+        interval = interval,
+        meta = LxMusicMeta(songId = songId),
+    )
+
+    @Test
+    fun `skips own source and rejects unrelated titles before falling back to matching platform`() = runBlocking {
+        val searchedSources = mutableListOf<LxSearchSource>()
+        val client = LxLyricMatcherClient(
+            searchSongs = { _, source ->
+                searchedSources += source
+                when (source) {
+                    LxSearchSource.NETEASE -> listOf(
+                        info(LxSearchSource.NETEASE, "1", "阴天入口", "邵言", "03:53"),
+                    )
+                    LxSearchSource.KUGOU -> listOf(
+                        info(LxSearchSource.KUGOU, "h1", "巷口 (伴奏)", "梓渝", "03:40"),
+                        info(LxSearchSource.KUGOU, "h2", "巷口", "梓渝", "03:40"),
+                    )
+                    else -> emptyList()
+                }
+            },
+            fetchSongLyric = { item ->
+                when (item.songmid) {
+                    "1" -> "[00:00.00]错误歌词"
+                    "h1" -> "[00:00.00]伴奏"
+                    "h2" -> "[00:00.00]巷口 - 梓渝"
+                    else -> null
+                }
+            },
+        )
+
+        val matched = client.matchLyric(song(id = "tx_abc", source = "tx"))
+        assertEquals("[00:00.00]巷口 - 梓渝", matched)
+        assertFalse(LxSearchSource.QQ in searchedSources)
+        assertEquals(listOf(LxSearchSource.NETEASE, LxSearchSource.KUGOU), searchedSources)
+    }
+
+    @Test
+    fun `kugou concept skips public kugou search and matches via other public sources`() = runBlocking {
+        val searchedSources = mutableListOf<LxSearchSource>()
+        val client = LxLyricMatcherClient(
+            searchSongs = { _, source ->
+                searchedSources += source
+                if (source == LxSearchSource.QQ) {
+                    listOf(info(LxSearchSource.QQ, "004N1WI313yVZh", "巷口", "梓渝", "03:40"))
+                } else {
+                    emptyList()
+                }
+            },
+            fetchSongLyric = { item ->
+                if (item.source == "tx") "[00:18.05]窗外雨停 风带着柳" else null
+            },
+        )
+
+        val matched = client.matchLyric(song(id = "kgc_1", source = KUGOU_CONCEPT_SOURCE))
+        assertEquals("[00:18.05]窗外雨停 风带着柳", matched)
+        assertFalse(LxSearchSource.KUGOU in searchedSources)
+    }
+
+    @Test
+    fun `local song with unknown artist still matches exact title and returns null when none qualify`() = runBlocking {
+        val client = LxLyricMatcherClient(
+            searchSongs = { query, source ->
+                assertEquals("晴天", query)
+                if (source == LxSearchSource.QQ) {
+                    listOf(
+                        info(LxSearchSource.QQ, "bad", "晴天", "周杰伦", "00:15"),
+                        info(LxSearchSource.QQ, "good", "晴天", "周杰伦", "04:29"),
+                    )
+                } else {
+                    emptyList()
+                }
+            },
+            fetchSongLyric = { item ->
+                if (item.songmid == "good") "[00:00.00]晴天 - 周杰伦" else "[00:00.00]铃声版"
+            },
+        )
+
+        val matched = client.matchLyric(song(id = "local_1", title = "晴天", artist = "<unknown>", duration = 269, source = null))
+        assertEquals("[00:00.00]晴天 - 周杰伦", matched)
+
+        val noMatchClient = LxLyricMatcherClient(
+            searchSongs = { _, _ ->
+                listOf(info(LxSearchSource.NETEASE, "x", "完全不相关的歌", "别人", "03:40"))
+            },
+            fetchSongLyric = { "[00:00.00]不该返回" },
+        )
+        assertNull(noMatchClient.matchLyric(song()))
+    }
+
+    @Test
+    fun `manual searchAllLyrics emits labeled results across platforms`() = runBlocking {
+        val results = mutableListOf<LyricsResult>()
+        val client = LxLyricMatcherClient(
+            searchSongs = { _, source ->
+                when (source) {
+                    LxSearchSource.QQ -> listOf(info(LxSearchSource.QQ, "q1", "巷口", "梓渝"))
+                    LxSearchSource.KUWO -> listOf(info(LxSearchSource.KUWO, "k1", "巷口", "梓渝"))
+                    else -> emptyList()
+                }
+            },
+            fetchSongLyric = { item -> "[00:00.00]${item.source}歌词" },
+        )
+
+        client.searchAllLyrics("巷口", "梓渝", 220) { results += it }
+        assertEquals(2, results.size)
+        assertTrue(results.any { it.providerName == "QQ 音乐 · 巷口 - 梓渝" && it.lyrics == "[00:00.00]tx歌词" })
+        assertTrue(results.any { it.providerName == "酷我 · 巷口 - 梓渝" && it.lyrics == "[00:00.00]kw歌词" })
+    }
+}

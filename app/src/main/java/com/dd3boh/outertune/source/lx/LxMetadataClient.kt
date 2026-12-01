@@ -48,29 +48,59 @@ internal object LxMetadataClient {
     suspend fun fetchLyrics(song: MediaMetadata): String? {
         val info = song.decodeMusicInfo()
         val source = song.source ?: info?.source ?: return null
+        val keyword = buildString {
+            val artist = song.artists.joinToString(" ") { it.name }.trim()
+            if (artist.isNotBlank()) append(artist).append(" - ")
+            append(song.title.trim())
+        }.trim()
+        return fetchLyrics(
+            source = source,
+            info = info,
+            rawId = song.sourceId ?: song.id,
+            durationSeconds = song.duration,
+            keyword = keyword,
+        )
+    }
+
+    /** 根据 [LxMusicInfo] 查询公开歌词，失败或无结果返回 null。 */
+    suspend fun fetchLyrics(info: LxMusicInfo): String? {
+        val artist = info.singer.trim()
+        val title = info.name.trim()
+        val keyword = if (artist.isNotBlank()) "$artist - $title" else title
+        return fetchLyrics(
+            source = info.source,
+            info = info,
+            rawId = info.meta.songId.ifBlank { info.songmid },
+            durationSeconds = info.interval.toDurationSeconds(),
+            keyword = keyword,
+        )
+    }
+
+    private suspend fun fetchLyrics(
+        source: String,
+        info: LxMusicInfo?,
+        rawId: String,
+        durationSeconds: Int,
+        keyword: String,
+    ): String? {
         return try {
             when (source) {
                 LxSearchSource.KUWO.sourceId -> {
-                    val songId = resolveKuwoId(song, info) ?: return null
+                    val songId = resolveKuwoId(rawId, info) ?: return null
                     fetchKuwoSongInfo(songId)?.let(::parseKuwoLyrics)
                 }
                 LxSearchSource.NETEASE.sourceId -> {
-                    val songId = resolveNeteaseId(song, info) ?: return null
+                    val songId = resolveNeteaseId(rawId, info) ?: return null
                     fetchNeteaseLyrics(songId)
                 }
                 LxSearchSource.QQ.sourceId -> {
-                    val songMid = resolveQqMid(song, info) ?: return null
+                    val songMid = resolveQqMid(rawId, info) ?: return null
                     fetchQqLyrics(songMid)
                 }
                 LxSearchSource.KUGOU.sourceId -> {
-                    val hash = resolveKugouHash(song, info).orEmpty()
-                    val keyword = buildString {
-                        val artist = song.artists.joinToString(" ") { it.name }.trim()
-                        if (artist.isNotBlank()) append(artist).append(" - ")
-                        append(song.title.trim())
-                    }.trim()
+                    val hash = resolveKugouHash(rawId, info).orEmpty()
                     if (hash.isBlank() && keyword.isBlank()) return null
-                    fetchKugouLyrics(hash, song.duration, keyword)
+                    fetchKugouLyrics(hash, durationSeconds, keyword)
                 }
                 else -> null
             }
@@ -97,35 +127,20 @@ internal object LxMetadataClient {
         return try {
             when (source) {
                 LxSearchSource.KUWO.sourceId -> {
-                    val songId = info?.meta?.songId?.takeIf { it.isNotBlank() }
-                        ?: info?.songmid?.takeIf { it.isNotBlank() }
-                        ?: rawId.removePrefix("kw_").takeIf { it.isNotBlank() }
-                        ?: return null
+                    val songId = resolveKuwoId(rawId, info) ?: return null
                     KuwoSearchClient.loadCover(songId)
                         ?: fetchKuwoSongInfo(songId)?.let(::parseKuwoCover)
                 }
                 LxSearchSource.NETEASE.sourceId -> {
-                    val songId = info?.musicId?.takeIf { it.isNotBlank() }
-                        ?: info?.meta?.songId?.takeIf { it.isNotBlank() }
-                        ?: info?.songmid?.takeIf { it.isNotBlank() }
-                        ?: rawId.removePrefix("wy_").takeIf { it.isNotBlank() }
-                        ?: return null
+                    val songId = resolveNeteaseId(rawId, info) ?: return null
                     fetchNeteaseCover(songId)
                 }
                 LxSearchSource.QQ.sourceId -> {
-                    val songMid = info?.mid?.takeIf { it.isNotBlank() }
-                        ?: info?.songmid?.takeIf { it.isNotBlank() }
-                        ?: info?.meta?.songId?.takeIf { it.isNotBlank() }
-                        ?: rawId.removePrefix("tx_").takeIf { it.isNotBlank() }
-                        ?: return null
+                    val songMid = resolveQqMid(rawId, info) ?: return null
                     fetchQqCover(songMid)
                 }
                 LxSearchSource.KUGOU.sourceId -> {
-                    val hash = info?.hash?.takeIf { it.isNotBlank() }
-                        ?: info?.songmid?.takeIf { it.isNotBlank() }
-                        ?: info?.meta?.songId?.takeIf { it.isNotBlank() }
-                        ?: rawId.removePrefix("kg_").takeIf { it.isNotBlank() }
-                        ?: return null
+                    val hash = resolveKugouHash(rawId, info) ?: return null
                     fetchKugouCover(hash)
                 }
                 else -> null
@@ -195,15 +210,19 @@ internal object LxMetadataClient {
     }
 
     private suspend fun fetchKugouLyrics(hash: String, durationSeconds: Int, keyword: String): String? {
-        val searchResponse = client.get("https://lyrics.kugou.com/v1/search") {
-            parameter("album_audio_id", "0")
-            parameter("appid", "3116")
-            parameter("clientver", "11440")
-            parameter("duration", (durationSeconds.coerceAtLeast(0) * 1000L).toString())
-            parameter("hash", hash)
+        // 使用免签名的 PC 端公开歌词检索接口（/v1/search 未带客户端签名时会返回空响应）
+        val searchResponse = client.get("https://lyrics.kugou.com/search") {
+            parameter("ver", "1")
+            parameter("man", "yes")
+            parameter("client", "pc")
             parameter("keyword", keyword)
-            parameter("lrctxt", "1")
-            parameter("man", "no")
+            if (durationSeconds > 0) {
+                parameter("duration", (durationSeconds * 1000L).toString())
+            }
+            if (hash.isNotBlank()) {
+                parameter("hash", hash)
+            }
+            header("Referer", "https://www.kugou.com/")
         }
         if (!searchResponse.status.isSuccess()) return null
         val searchRoot = parseJsonObject(searchResponse.body<String>()) ?: return null
@@ -212,11 +231,12 @@ internal object LxMetadataClient {
         val accesskey = candidate.text("accesskey")
         val downloadResponse = client.get("https://lyrics.kugou.com/download") {
             parameter("ver", "1")
-            parameter("client", "android")
+            parameter("client", "pc")
             parameter("id", id)
             parameter("accesskey", accesskey)
             parameter("fmt", "lrc")
             parameter("charset", "utf8")
+            header("Referer", "https://www.kugou.com/")
         }
         if (!downloadResponse.status.isSuccess()) return null
         val downloadRoot = parseJsonObject(downloadResponse.body<String>()) ?: return null
@@ -319,32 +339,28 @@ internal object LxMetadataClient {
         return normalizeCoverUrl(raw.replace("{size}", "480"))
     }
 
-    private fun resolveKuwoId(song: MediaMetadata, info: LxMusicInfo?): String? =
+    private fun resolveKuwoId(rawId: String, info: LxMusicInfo?): String? =
         info?.meta?.songId?.takeIf { it.isNotBlank() }
             ?: info?.songmid?.takeIf { it.isNotBlank() }
-            ?: song.sourceId?.takeIf { it.isNotBlank() }
-            ?: song.id.removePrefix("kw_").takeIf { it.isNotBlank() }
+            ?: rawId.removePrefix("kw_").takeIf { it.isNotBlank() }
 
-    private fun resolveNeteaseId(song: MediaMetadata, info: LxMusicInfo?): String? =
+    private fun resolveNeteaseId(rawId: String, info: LxMusicInfo?): String? =
         info?.musicId?.takeIf { it.isNotBlank() }
             ?: info?.meta?.songId?.takeIf { it.isNotBlank() }
             ?: info?.songmid?.takeIf { it.isNotBlank() }
-            ?: song.sourceId?.takeIf { it.isNotBlank() }
-            ?: song.id.removePrefix("wy_").takeIf { it.isNotBlank() }
+            ?: rawId.removePrefix("wy_").takeIf { it.isNotBlank() }
 
-    private fun resolveQqMid(song: MediaMetadata, info: LxMusicInfo?): String? =
+    private fun resolveQqMid(rawId: String, info: LxMusicInfo?): String? =
         info?.mid?.takeIf { it.isNotBlank() }
             ?: info?.songmid?.takeIf { it.isNotBlank() }
             ?: info?.meta?.songId?.takeIf { it.isNotBlank() }
-            ?: song.sourceId?.takeIf { it.isNotBlank() }
-            ?: song.id.removePrefix("tx_").takeIf { it.isNotBlank() }
+            ?: rawId.removePrefix("tx_").takeIf { it.isNotBlank() }
 
-    private fun resolveKugouHash(song: MediaMetadata, info: LxMusicInfo?): String? =
+    private fun resolveKugouHash(rawId: String, info: LxMusicInfo?): String? =
         info?.hash?.takeIf { it.isNotBlank() }
             ?: info?.songmid?.takeIf { it.isNotBlank() }
             ?: info?.meta?.songId?.takeIf { it.isNotBlank() }
-            ?: song.sourceId?.takeIf { it.isNotBlank() }
-            ?: song.id.removePrefix("kg_").takeIf { it.isNotBlank() }
+            ?: rawId.removePrefix("kg_").takeIf { it.isNotBlank() }
 
     private fun MediaMetadata.decodeMusicInfo(): LxMusicInfo? =
         sourceData?.let { runCatching { lxJson.decodeFromString<LxMusicInfo>(it) }.getOrNull() }

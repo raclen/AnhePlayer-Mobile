@@ -99,12 +99,15 @@ class KugouLyricsProtocolTest {
         assertEquals("0", KugouLyricsProtocol.searchQuery("hash", "", -1, "title")["duration"])
     }
 
-    @Test fun `old failed concept lyrics are retried but valid lyrics and other sources remain unchanged`() {
+    @Test fun `old failed lyrics markers are retried across sources while valid lyrics remain cached`() {
         assertNull(LyricsCachePolicy.usable(KUGOU_CONCEPT_SOURCE, LYRICS_NOT_FOUND))
         assertNull(LyricsCachePolicy.usable(KUGOU_CONCEPT_SOURCE, null))
+        assertNull(LyricsCachePolicy.usable("tx", LYRICS_NOT_FOUND))
+        assertNull(LyricsCachePolicy.usable("kg", LYRICS_NOT_FOUND))
+        assertNull(LyricsCachePolicy.usable(null, LYRICS_NOT_FOUND))
+        assertNull(LyricsCachePolicy.usable("tx", "   "))
         val valid = "[00:01.00]有效歌词"
         assertEquals(valid, LyricsCachePolicy.usable(KUGOU_CONCEPT_SOURCE, valid))
-        assertEquals(LYRICS_NOT_FOUND, LyricsCachePolicy.usable("kg", LYRICS_NOT_FOUND))
-        assertEquals(LYRICS_NOT_FOUND, LyricsCachePolicy.usable(null, LYRICS_NOT_FOUND))
+        assertEquals(valid, LyricsCachePolicy.usable("tx", valid))
     }
 }

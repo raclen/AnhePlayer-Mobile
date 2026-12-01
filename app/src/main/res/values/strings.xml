@@ -240,6 +240,8 @@
     <string name="queue">播放队列</string>
     <string name="hide_explicit">隐藏不适宜内容</string>
     <string name="enable_lrclib">使用 LrcLib 提供歌词</string>
+    <string name="auto_match_lyrics_title">自动匹配歌词</string>
+    <string name="auto_match_lyrics_description">原平台缺少歌词时，自动从其他在线音乐平台搜索匹配</string>
     <string name="options">选项</string>
     <string name="preview">预览</string>
     <string name="login_failed">登录失败</string>

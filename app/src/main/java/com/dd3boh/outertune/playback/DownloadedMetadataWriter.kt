@@ -4,16 +4,20 @@ import android.content.Context
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import com.dd3boh.outertune.constants.AutoMatchLyricsKey
 import com.dd3boh.outertune.db.MusicDatabase
 import com.dd3boh.outertune.db.entities.LyricsEntity
 import com.dd3boh.outertune.lyrics.LrcLibLyricsProvider
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.source.SourceResolver
+import com.dd3boh.outertune.source.lx.LxLyricMatcher
 import com.dd3boh.outertune.source.lx.LxMetadataClient
 import com.dd3boh.outertune.source.lx.LxMusicInfo
 import com.dd3boh.outertune.source.lx.LxSearchClient
 import com.dd3boh.outertune.source.lx.LxSourceRuntime
 import com.dd3boh.outertune.source.lx.lxJson
+import com.dd3boh.outertune.utils.dataStore
+import com.dd3boh.outertune.utils.get
 import com.kyant.taglib.Picture
 import com.kyant.taglib.TagLib
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -174,6 +178,21 @@ class DownloadedMetadataWriter @Inject constructor(
         }
 
         if (dbLyrics != null) return dbLyrics
+
+        // 跨平台自动匹配歌词（按开关启用，与播放页逻辑一致）
+        if (context.dataStore.get(AutoMatchLyricsKey, true)) {
+            val matched = try {
+                LxLyricMatcher.matchLyric(song)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Throwable) {
+                null
+            }.validLyrics()
+            if (matched != null) {
+                runCatching { database.query { upsert(LyricsEntity(song.id, matched)) } }
+                return matched
+            }
+        }
 
         // 兜底查询 LrcLib（只读不写 LYRICS_NOT_FOUND，避免后续播放被误缓存挡住重试）
         if (LrcLibLyricsProvider.isEnabled(context)) {

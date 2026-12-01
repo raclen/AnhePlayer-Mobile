@@ -91,7 +91,7 @@ fun LxMusicInfo.toMediaMetadata(
     sourceData = sourceData,
 )
 
-private fun String?.toDurationSeconds(): Int {
+internal fun String?.toDurationSeconds(): Int {
     val parts = this?.split(':')?.mapNotNull(String::toIntOrNull).orEmpty()
     return when (parts.size) {
         2 -> parts[0] * 60 + parts[1]
