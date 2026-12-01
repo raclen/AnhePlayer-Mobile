@@ -10,7 +10,6 @@ package com.dd3boh.outertune.playback
 
 import android.util.Log
 import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.util.fastFirst
 import androidx.compose.ui.util.fastFirstOrNull
 import androidx.compose.ui.util.fastForEachIndexed
@@ -48,17 +47,17 @@ import kotlin.math.min
  */
 class QueueBoard(
     private val player: MusicService,
-    val masterQueues: SnapshotStateList<MultiQueueObject> = mutableStateListOf(),
-    queues: MutableList<MultiQueueObject> = ArrayList(),
+    queues: List<MultiQueueObject> = emptyList(),
     private var maxQueues: Int
 ) {
+    // 恢复完成后才发布新面板；并发恢复不能向同一份列表重复追加队列。
+    val masterQueues = mutableStateListOf<MultiQueueObject>()
     private val TAG = QueueBoard::class.simpleName.toString()
 
     private var masterIndex: Int // current queue index
     var detachedHead = false
 
     init {
-        masterQueues.clear()
         if (maxQueues < 0) {
             maxQueues = 1
         }
@@ -281,6 +280,7 @@ class QueueBoard(
         } else {
             // add entirely new queue
             // Precondition(s): radio queues never include local songs
+            val newId = generateSequence { QueueEntity.generateQueueId() }.first { id -> masterQueues.none { it.id == id } }
             if (masterQueues.size >= maxQueues) {
                 deleteQueue(masterQueues.first())
             }
@@ -290,7 +290,7 @@ class QueueBoard(
             }
 
             val newQueue = MultiQueueObject(
-                QueueEntity.generateQueueId(),
+                newId,
                 title,
                 q,
                 false,

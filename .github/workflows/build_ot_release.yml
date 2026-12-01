@@ -68,6 +68,15 @@ jobs:
       - name: Build core release APK
         run: ./gradlew assembleCoreRelease
 
+      # 只留在本次 Actions 构建中，供按堆栈里的 r8-map-id 核对后使用 retrace。
+      - name: Archive matching R8 mapping
+        uses: actions/upload-artifact@v4
+        with:
+          name: coreRelease-mapping-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: app/build/outputs/mapping/coreRelease/mapping.txt
+          if-no-files-found: error
+          retention-days: 90
+
       - name: Extract current version changelog
         id: changelog
         run: |

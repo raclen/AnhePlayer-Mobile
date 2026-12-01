@@ -649,11 +649,8 @@ class MusicService : MediaLibraryService(),
         Log.i(TAG, "+initQueue()")
         val persistQueue = dataStore.get(PersistentQueueKey, true)
         val maxQueues = dataStore.get(MaxQueuesKey, 19)
-        if (persistQueue) {
-            queueBoard.value = QueueBoard(this, queueBoard.value.masterQueues, database.readQueue().toMutableList(), maxQueues)
-        } else {
-            queueBoard.value = QueueBoard(this, queueBoard.value.masterQueues, maxQueues = maxQueues)
-        }
+        val queues = if (persistQueue) database.readQueue() else emptyList()
+        queueBoard.value = QueueBoard(this, queues, maxQueues)
         Log.d(TAG, "Queue with $maxQueues queue limit. Persist queue = $persistQueue. Queues loaded = ${queueBoard.value.masterQueues.size}")
         qbInit.value = true
         Log.i(TAG, "-initQueue()")

@@ -124,6 +124,8 @@ import com.dd3boh.outertune.ui.dialog.DefaultDialog
 import com.dd3boh.outertune.ui.dialog.TextFieldDialog
 import com.dd3boh.outertune.ui.utils.backToMain
 import com.dd3boh.outertune.ui.utils.getNSongsString
+import com.dd3boh.outertune.utils.AppLogManager
+import com.dd3boh.outertune.utils.SongListEntry
 import com.dd3boh.outertune.utils.makeTimeString
 import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.utils.rememberPreference
@@ -482,6 +484,7 @@ fun LocalPlaylistScreen(
                         isSelected = selection.contains(song.song.id),
 
                         onPlay = {
+                            AppLogManager.crashTrail.play(SongListEntry.PLAYLIST, mutableSongs.size, index)
                             playerConnection.playQueue(
                                 ListQueue(
                                     title =  playlistWithSongs.first!!.playlist.name,

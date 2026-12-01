@@ -23,7 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Input
@@ -184,12 +184,9 @@ fun ImportM3uDialog(
                         .heightIn(max = 150.dp)
                         .padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 20.dp)
                 ) {
-                    itemsIndexed(
-                        items = importedSongs.map { it.title },
-                        key = { _, song -> song.hashCode() }
-                    ) { index, item ->
+                    items(importedSongs) { song ->
                         Text(
-                            text = item,
+                            text = song.title,
                             fontSize = 14.sp,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -219,10 +216,7 @@ fun ImportM3uDialog(
                         .heightIn(max = 150.dp)
                         .padding(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 20.dp)
                 ) {
-                    itemsIndexed(
-                        items = rejectedSongs,
-                        key = { _, song -> song.hashCode() }
-                    ) { index, item ->
+                    items(rejectedSongs) { item ->
                         Text(
                             text = item,
                             fontSize = 14.sp,

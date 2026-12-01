@@ -136,6 +136,8 @@ import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.extensions.toggleRepeatMode
 import com.dd3boh.outertune.playback.PlayerConnection
 import com.dd3boh.outertune.playback.QueueBoard
+import com.dd3boh.outertune.utils.AppLogManager
+import com.dd3boh.outertune.utils.QueueOpenEntry
 import com.dd3boh.outertune.ui.component.BottomSheet
 import com.dd3boh.outertune.ui.component.BottomSheetState
 import com.dd3boh.outertune.ui.component.PlayerSliderTrack
@@ -233,6 +235,14 @@ fun BottomSheetPlayer(
     }
 }
 
+@Composable
+internal fun ObservePlayerExpansion(state: BottomSheetState) {
+    val expanded = state.isExpanded
+    LaunchedEffect(expanded) {
+        if (expanded) AppLogManager.crashTrail.playerExpanded()
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LandscapePlayer(
@@ -245,6 +255,7 @@ fun LandscapePlayer(
 
     val context = LocalContext.current
     val playerConnection = LocalPlayerConnection.current ?: return
+    ObservePlayerExpansion(playerSheetState)
 
     val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
 
@@ -264,7 +275,13 @@ fun LandscapePlayer(
     } else null
 
     val mediaItems = listOfNotNull(previousMediaMetadata, mediaMetadata, nextMediaMetadata)
-    val currentMediaIndex = mediaItems.indexOf(mediaMetadata)
+    val currentWindowIndex by playerConnection.currentWindowIndex.collectAsState()
+    // 封面对应上一首、当前、下一首三个位置；循环播放时多个位置可能是同一首歌。
+    val currentMediaIndex = when {
+        mediaMetadata == null -> -1
+        previousMediaMetadata == null -> 0
+        else -> 1
+    }
 
 
     val showLyrics by rememberPreference(ShowLyricsKey, defaultValue = false)
@@ -324,7 +341,7 @@ fun LandscapePlayer(
                         playerConnection.player.seekToPreviousMediaItem()
                 }
 
-                LaunchedEffect(mediaMetadata, canSkipPrevious, canSkipNext) {
+                LaunchedEffect(mediaMetadata, currentWindowIndex, currentMediaIndex, canSkipPrevious, canSkipNext) {
                     // When the media item changes, scroll to it
                     val index = maxOf(0, currentMediaIndex)
 
@@ -354,10 +371,7 @@ fun LandscapePlayer(
                     flingBehavior = rememberSnapFlingBehavior(thumbnailSnapLayoutInfoProvider),
                     userScrollEnabled = playerSheetState.isExpanded && swipeToSkip
                 ) {
-                    items(
-                        items = mediaItems,
-                        key = { it.id }
-                    ) {
+                    items(mediaItems) {
                         Thumbnail(
                             sliderPositionProvider = { sliderPosition },
                             modifier = Modifier
@@ -847,13 +861,13 @@ fun ControlsContent(
                         .fillMaxWidth()
                         .clickable(
                             onClick = {
-                                queueSheetState.expandSoft()
+                                queueSheetState.openPlaybackQueue(QueueOpenEntry.LANDSCAPE, playerConnection)
                                 haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                             }
                         )
                 ) {
                     IconButton(onClick = {
-                        queueSheetState.expandSoft()
+                        queueSheetState.openPlaybackQueue(QueueOpenEntry.LANDSCAPE, playerConnection)
                         haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                     }) {
                         Icon(

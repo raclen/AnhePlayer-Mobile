@@ -81,6 +81,8 @@ import com.dd3boh.outertune.ui.component.items.SongListItem
 import com.dd3boh.outertune.ui.menu.ActionDropdown
 import com.dd3boh.outertune.ui.menu.DropdownItem
 import com.dd3boh.outertune.ui.utils.MEDIA_PERMISSION_LEVEL
+import com.dd3boh.outertune.utils.AppLogManager
+import com.dd3boh.outertune.utils.SongListEntry
 import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.utils.rememberPreference
 import com.dd3boh.outertune.viewmodels.LibrarySongsViewModel
@@ -320,6 +322,7 @@ fun LibrarySongsScreen(
 
                         thumbnailSize = thumbnailSize,
                         onPlay = {
+                            AppLogManager.crashTrail.play(SongListEntry.LIBRARY, songs.size, index)
                             playerConnection.playQueue(
                                 ListQueue(
                                     title = context.getString(R.string.queue_all_songs),

@@ -75,6 +75,7 @@ fun LogSettingsScreen(
     val crashLog = remember(refreshTrigger) { AppLogManager.getCrashLog() }
     val runtimeLog = remember(refreshTrigger) { AppLogManager.getRuntimeLog() }
     val diagnosticSummary = remember { AppLogManager.getDiagnosticSummary() }
+    fun runtimeReport() = "$diagnosticSummary\n${AppLogManager.crashTrail.describe()}\n--- 近期运行日志 ---\n$runtimeLog"
 
     ColumnWithContentPadding(
         modifier = Modifier.fillMaxHeight(),
@@ -110,7 +111,7 @@ fun LogSettingsScreen(
 
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "建议复制该日志并直接粘贴给开发者，即可精准定位闪退原因并快速修复。",
+                        text = "请复制这份崩溃日志反馈给开发者。新版报告包含闪退前的操作、队列状态和异常堆栈，无需重新制造闪退。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -229,7 +230,7 @@ fun LogSettingsScreen(
 
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "记录近期音源加载、电台请求、酷狗专区登录/播放/领取及错误异常（仅保留最近 20 条），排查偶发播放故障时可复制发给开发者。",
+                    text = "复制或分享时会附上本次打开应用后最近 20 条操作与队列状态。无需等到闪退，也可以反馈刚刚遇到的播放问题。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -241,11 +242,10 @@ fun LogSettingsScreen(
                 ) {
                     FilledTonalButton(
                         onClick = {
-                            val fullLog = "$diagnosticSummary\n--- 近期运行日志 ---\n$runtimeLog"
                             AppLogManager.copyToClipboard(
                                 appContext,
                                 "OuterTune Runtime Log",
-                                fullLog,
+                                runtimeReport(),
                                 "运行日志已复制到剪贴板，请直接粘贴发给风宝"
                             )
                         },
@@ -258,8 +258,7 @@ fun LogSettingsScreen(
 
                     OutlinedButton(
                         onClick = {
-                            val fullLog = "$diagnosticSummary\n--- 近期运行日志 ---\n$runtimeLog"
-                            AppLogManager.shareLog(appContext, "OuterTune 运行日志", fullLog)
+                            AppLogManager.shareLog(appContext, "OuterTune 运行日志", runtimeReport())
                         }
                     ) {
                         Icon(Icons.Rounded.Share, null, modifier = Modifier.size(18.dp))

@@ -34,6 +34,7 @@ object AppLogManager {
 
     private var appContext: Context? = null
     private val memoryLogs = ConcurrentLinkedQueue<String>()
+    internal val crashTrail = CrashTrail()
 
     /** 将日志文本按条目（[时间][级别][标签] 开头）切分，多行堆栈跟随所属条目。 */
     private fun splitEntries(text: String): List<String> = buildList {
@@ -61,8 +62,9 @@ object AppLogManager {
                 recordCrash(app, thread, throwable)
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to record uncaught exception", e)
+            } finally {
+                defaultHandler?.uncaughtException(thread, throwable)
             }
-            defaultHandler?.uncaughtException(thread, throwable)
         }
 
         i(TAG, "AppLogManager installed. Version: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
@@ -80,18 +82,21 @@ object AppLogManager {
     private fun recordCrash(context: Context, thread: Thread, throwable: Throwable) {
         val crashFile = getCrashFile(context)
         val timeStr = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.getDefault()).format(Date())
+        val (message, stack, mappingId) = describeFailure(throwable)
         val crashReport = buildString {
             appendLine("=================== 崩溃报告 (Crash Report) ===================")
             appendLine("崩溃时间: $timeStr")
-            appendLine("应用版本: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) | ${BuildConfig.BUILD_TYPE}")
+            appendLine("应用版本: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) | ${BuildConfig.FLAVOR}/${BuildConfig.BUILD_TYPE}")
+            if (mappingId != null) appendLine("R8 映射 ID: $mappingId")
             appendLine("设备型号: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.BRAND} ${Build.DEVICE})")
             appendLine("系统版本: Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}, Build ${Build.ID})")
             appendLine("支持架构: ${Build.SUPPORTED_ABIS.joinToString(", ")}")
             appendLine("崩溃线程: ${thread.name} (id: ${thread.id}, priority: ${thread.priority})")
             appendLine("异常类型: ${throwable.javaClass.name}")
-            appendLine("异常描述: ${throwable.message}")
+            appendLine("异常描述: $message")
+            appendLine(crashTrail.describe())
             appendLine("------------------- 详细调用栈 (Stack Trace) -------------------")
-            appendLine(throwable.stackTraceToString())
+            appendLine(stack)
             appendLine("================================================================")
         }
 
@@ -102,7 +107,7 @@ object AppLogManager {
         }
 
         // 同时推入内存日志
-        log("CRASH", TAG, "FATAL: ${throwable.message}", throwable)
+        log("CRASH", TAG, "FATAL: $message\n$stack")
     }
 
     /** 记录已知捕获但异常的事件（如 reportException） */
@@ -209,6 +214,7 @@ object AppLogManager {
     }
 
     fun clearRuntimeLog() {
+        crashTrail.clear()
         memoryLogs.clear()
         val ctx = appContext ?: return
         try {

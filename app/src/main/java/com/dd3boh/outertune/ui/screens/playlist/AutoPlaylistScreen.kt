@@ -114,6 +114,8 @@ import com.dd3boh.outertune.ui.dialog.DefaultDialog
 import com.dd3boh.outertune.ui.utils.backToMain
 import com.dd3boh.outertune.ui.utils.getNSongsString
 import com.dd3boh.outertune.utils.getDownloadState
+import com.dd3boh.outertune.utils.AppLogManager
+import com.dd3boh.outertune.utils.SongListEntry
 import com.dd3boh.outertune.utils.makeTimeString
 import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.utils.rememberPreference
@@ -539,10 +541,12 @@ fun AutoPlaylistScreen(
 
                     thumbnailSize = thumbnailSize,
                     onPlay = {
+                        val queueSongs = if (isSearching) filteredSongs else mutableSongs
+                        AppLogManager.crashTrail.play(SongListEntry.AUTO_PLAYLIST, queueSongs.size, index)
                         playerConnection.playQueue(
                             ListQueue(
                                 title = playlist.name,
-                                items = (if (isSearching) filteredSongs else mutableSongs).map { it.toMediaMetadata() },
+                                items = queueSongs.map { it.toMediaMetadata() },
                                 startIndex = index,
                                 playlistId = playlist.browseId
                             )

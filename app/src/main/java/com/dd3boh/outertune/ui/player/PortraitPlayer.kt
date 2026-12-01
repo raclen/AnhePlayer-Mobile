@@ -113,6 +113,7 @@ import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.lyrics.LyricsSource
 import com.dd3boh.outertune.playback.PlayerConnection
 import com.dd3boh.outertune.playback.QueueBoard
+import com.dd3boh.outertune.utils.QueueOpenEntry
 import com.dd3boh.outertune.ui.component.BottomSheetState
 import com.dd3boh.outertune.ui.component.LyricsDisplay
 import com.dd3boh.outertune.ui.component.LyricsPreview
@@ -149,6 +150,7 @@ fun PortraitPlayer(
     enableQueueSheet: Boolean = true,
 ) {
     val playerConnection = LocalPlayerConnection.current ?: return
+    ObservePlayerExpansion(playerSheetState)
     val view = LocalView.current
     val coroutineScope = rememberCoroutineScope()
 
@@ -712,7 +714,7 @@ private fun PlayerToolbar(
                 painter = rememberVectorPainter(Icons.AutoMirrored.Rounded.FormatListBulleted),
                 contentDescription = stringResource(R.string.queue),
                 onClick = {
-                    queueSheetState.expandSoft()
+                    queueSheetState.openPlaybackQueue(QueueOpenEntry.TOOLBAR, playerConnection)
                     haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                 },
             )
