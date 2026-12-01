@@ -2,15 +2,15 @@
 
 <img src="./assets/outertune.webp" height="88" alt="AnhePlayer 应用图标">
 
-AnhePlayer 是基于 OuterTune/InnerTune 的 Android 音乐播放器。可以播放手机里的音乐、导入洛雪歌单、浏览免登录的排行榜，也能通过网易云推荐、酷狗专区或在线电台发现音乐。桌面端请看 [AnhePlayer Windows 版](https://github.com/raclen/AnhePlayer)。
+AnhePlayer 可以播放手机里的音乐、导入洛雪歌单、浏览免登录的排行榜，也能通过网易云推荐、酷狗专区或在线电台发现音乐。桌面端请看 [AnhePlayer Windows 版](https://github.com/raclen/AnhePlayer)。
 
 ## 下载与系统要求
-
-当前代码版本：**v2.0.47**（versionCode **247**）。版本变更见 [CHANGELOG.md](./CHANGELOG.md)。
 
 - [下载最新正式版](https://github.com/raclen/AnhePlayer-Mobile/releases/latest)
 - [全部版本](https://github.com/raclen/AnhePlayer-Mobile/releases)
 - [GitHub Actions](https://github.com/raclen/AnhePlayer-Mobile/actions)
+
+具体的版本号与更新内容以 [Releases 页面](https://github.com/raclen/AnhePlayer-Mobile/releases/latest) 和 [CHANGELOG.md](./CHANGELOG.md) 为准；安装后也可以在应用内 **关于** 页查看当前版本。
 
 支持 **Android 7.0（API 24）及以上**。正式发布仅提供两份 core APK，请按设备架构安装：
 
