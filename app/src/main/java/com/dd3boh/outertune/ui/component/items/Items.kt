@@ -345,7 +345,9 @@ fun MediaMetadataListItem(
     },
     thumbnailContent = {
         ItemThumbnail(
-            thumbnailUrl = mediaMetadata.localPath ?: mediaMetadata.thumbnailUrl,
+            thumbnailUrl = mediaMetadata.thumbnailUrl?.takeIf {
+                it.startsWith("http://") || it.startsWith("https://")
+            } ?: mediaMetadata.localPath ?: mediaMetadata.thumbnailUrl,
             preferredSize = preferredSize,
             isActive = isActive,
             isPlaying = isPlaying,

@@ -102,6 +102,7 @@ val LyricClickable = booleanPreferencesKey("lyricClickable")
 val LyricKaraokeEnable = booleanPreferencesKey("lyricKaraokeEnable")
 val LyricUpdateSpeed = stringPreferencesKey("lyricUpdateSpeed")
 val AutoMatchLyricsKey = booleanPreferencesKey("autoMatchLyrics")
+val AutoMatchCoversKey = booleanPreferencesKey("autoMatchCovers")
 
 
 /**

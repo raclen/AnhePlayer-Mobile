@@ -17,6 +17,7 @@ class LxLyricMatcherTest {
         artist: String = "梓渝",
         duration: Int = 220,
         source: String? = "qs",
+        localPath: String? = null,
     ) = MediaMetadata(
         id = id,
         title = title,
@@ -24,6 +25,8 @@ class LxLyricMatcherTest {
         duration = duration,
         genre = null,
         source = source,
+        localPath = localPath,
+        isLocal = source == null,
     )
 
     private fun info(
@@ -32,6 +35,7 @@ class LxLyricMatcherTest {
         title: String,
         singer: String,
         interval: String? = "03:40",
+        picUrl: String? = "https://example.com/$songId.jpg",
     ) = LxMusicInfo(
         id = "${source.sourceId}_$songId",
         songmid = songId,
@@ -39,13 +43,13 @@ class LxLyricMatcherTest {
         singer = singer,
         source = source.sourceId,
         interval = interval,
-        meta = LxMusicMeta(songId = songId),
+        meta = LxMusicMeta(songId = songId, picUrl = picUrl),
     )
 
     @Test
     fun `skips own source and rejects unrelated titles before falling back to matching platform`() = runBlocking {
         val searchedSources = mutableListOf<LxSearchSource>()
-        val client = LxLyricMatcherClient(
+        val client = LxTrackMatcherClient(
             searchSongs = { _, source ->
                 searchedSources += source
                 when (source) {
@@ -78,7 +82,7 @@ class LxLyricMatcherTest {
     @Test
     fun `kugou concept skips public kugou search and matches via other public sources`() = runBlocking {
         val searchedSources = mutableListOf<LxSearchSource>()
-        val client = LxLyricMatcherClient(
+        val client = LxTrackMatcherClient(
             searchSongs = { _, source ->
                 searchedSources += source
                 if (source == LxSearchSource.QQ) {
@@ -98,40 +102,69 @@ class LxLyricMatcherTest {
     }
 
     @Test
-    fun `local song with unknown artist still matches exact title and returns null when none qualify`() = runBlocking {
-        val client = LxLyricMatcherClient(
+    fun `local song with dash title or unknown artist matches cover and lyric accurately`() = runBlocking {
+        val queriesSeen = mutableListOf<String>()
+        val client = LxTrackMatcherClient(
             searchSongs = { query, source ->
-                assertEquals("晴天", query)
-                if (source == LxSearchSource.QQ) {
+                queriesSeen += query
+                if (source == LxSearchSource.QQ && query == "晴天 周杰伦") {
                     listOf(
-                        info(LxSearchSource.QQ, "bad", "晴天", "周杰伦", "00:15"),
-                        info(LxSearchSource.QQ, "good", "晴天", "周杰伦", "04:29"),
+                        info(LxSearchSource.QQ, "bad", "晴天", "周杰伦", "00:15", picUrl = "https://bad.jpg"),
+                        info(LxSearchSource.QQ, "good", "晴天", "周杰伦", "04:29", picUrl = "https://good.jpg"),
                     )
                 } else {
                     emptyList()
                 }
             },
+            fetchSongCover = { it.meta.picUrl },
             fetchSongLyric = { item ->
                 if (item.songmid == "good") "[00:00.00]晴天 - 周杰伦" else "[00:00.00]铃声版"
             },
         )
 
-        val matched = client.matchLyric(song(id = "local_1", title = "晴天", artist = "<unknown>", duration = 269, source = null))
-        assertEquals("[00:00.00]晴天 - 周杰伦", matched)
+        val dashedLocal = song(
+            id = "local_1",
+            title = "周杰伦 - 晴天",
+            artist = "<unknown>",
+            duration = 269,
+            source = null,
+            localPath = "/storage/emulated/0/Music/周杰伦 - 晴天.mp3",
+        )
+        assertEquals("https://good.jpg", client.matchCover(dashedLocal))
+        assertEquals("[00:00.00]晴天 - 周杰伦", client.matchLyric(dashedLocal))
+        assertTrue(queriesSeen.contains("晴天 周杰伦"))
 
-        val noMatchClient = LxLyricMatcherClient(
+        val noMatchClient = LxTrackMatcherClient(
             searchSongs = { _, _ ->
                 listOf(info(LxSearchSource.NETEASE, "x", "完全不相关的歌", "别人", "03:40"))
             },
+            fetchSongCover = { it.meta.picUrl },
             fetchSongLyric = { "[00:00.00]不该返回" },
         )
         assertNull(noMatchClient.matchLyric(song()))
+        assertNull(noMatchClient.matchCover(song()))
+    }
+
+    @Test
+    fun `multi-artist order normalization scores matching track highest`() {
+        val client = LxTrackMatcherClient(searchSongs = { _, _ -> emptyList() })
+        val ranked = client.rankCandidates(
+            items = listOf(
+                info(LxSearchSource.QQ, "1", "珊瑚海", "周杰伦 / 别人", "04:15"),
+                info(LxSearchSource.QQ, "2", "珊瑚海", "梁心颐 / 周杰伦", "04:15"),
+            ),
+            targetTitle = "珊瑚海",
+            targetArtist = "周杰伦、梁心颐",
+            targetDurationSec = 255,
+            strict = true,
+        )
+        assertEquals("2", ranked.first().songmid)
     }
 
     @Test
     fun `manual searchAllLyrics emits labeled results across platforms`() = runBlocking {
         val results = mutableListOf<LyricsResult>()
-        val client = LxLyricMatcherClient(
+        val client = LxTrackMatcherClient(
             searchSongs = { _, source ->
                 when (source) {
                     LxSearchSource.QQ -> listOf(info(LxSearchSource.QQ, "q1", "巷口", "梓渝"))

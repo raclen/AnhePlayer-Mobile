@@ -96,6 +96,8 @@ data class SongEntity(
     fun getDateModifiedLong(): Long? = dateModified?.toEpochSecond(ZoneOffset.UTC)
 
     fun getThumbnailModel(sizeX: Int = -1, sizeY: Int = -1): Any? {
+        val remoteCover = thumbnailUrl?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+        if (remoteCover != null) return remoteCover
         return if (isLocal || localPath != null) {
             LocalArtworkPath(localPath ?: thumbnailUrl, sizeX, sizeY)
         } else {

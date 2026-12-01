@@ -1,0 +1,59 @@
+package com.dd3boh.outertune.utils
+
+import android.media.MediaMetadataRetriever
+import java.io.File
+
+/**
+ * 本地音频封面辅助工具：
+ * - 优先检测音频文件自身的内嵌封面（`embeddedPicture`）；
+ * - 其次查找同目录同名图片（`歌名.jpg/.png/...`）或专辑通用封面（`cover.jpg/.png/...`）。
+ */
+object LocalArtworkHelper {
+    private val IMAGE_EXTENSIONS = listOf("jpg", "jpeg", "png", "webp", "JPG", "JPEG", "PNG", "WEBP")
+    private val COMMON_COVER_NAMES = listOf("cover", "Cover", "folder", "Folder")
+
+    /** 查找音频文件同目录下的同名图片或通用 `cover.*` / `folder.*` 图片。 */
+    fun findSidecarCoverFile(audioPath: String): File? {
+        val audioFile = File(audioPath)
+        val parent = audioFile.parentFile ?: return null
+        if (!parent.isDirectory) return null
+
+        val baseName = audioFile.nameWithoutExtension
+        if (baseName.isNotBlank()) {
+            for (ext in IMAGE_EXTENSIONS) {
+                val candidate = File(parent, "$baseName.$ext")
+                if (candidate.isFile && candidate.canRead() && candidate.length() > 0L) {
+                    return candidate
+                }
+            }
+        }
+
+        for (coverName in COMMON_COVER_NAMES) {
+            for (ext in IMAGE_EXTENSIONS) {
+                val candidate = File(parent, "$coverName.$ext")
+                if (candidate.isFile && candidate.canRead() && candidate.length() > 0L) {
+                    return candidate
+                }
+            }
+        }
+        return null
+    }
+
+    /** 判断音频文件自身是否包含可读取的内嵌封面。 */
+    fun hasEmbeddedPicture(audioPath: String): Boolean {
+        if (audioPath.isBlank()) return false
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(audioPath)
+            retriever.embeddedPicture?.isNotEmpty() == true
+        } catch (_: Exception) {
+            false
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    /** 判断本地歌曲是否已有内嵌封面或同目录本地封面图。 */
+    fun hasLocalArtwork(audioPath: String): Boolean =
+        hasEmbeddedPicture(audioPath) || findSidecarCoverFile(audioPath) != null
+}

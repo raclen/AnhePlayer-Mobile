@@ -31,6 +31,7 @@ import com.dd3boh.outertune.constants.ScannerImplKey
 import com.dd3boh.outertune.constants.ScannerM3uMatchCriteria
 import com.dd3boh.outertune.constants.ScannerMatchCriteria
 import com.dd3boh.outertune.db.MusicDatabase
+import com.dd3boh.outertune.utils.LocalArtworkHelper
 import com.dd3boh.outertune.db.entities.AlbumEntity
 import com.dd3boh.outertune.db.entities.Artist
 import com.dd3boh.outertune.db.entities.ArtistEntity
@@ -324,9 +325,24 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                         albumToDo = Pair(closestAlbumMatch(it.title, dbQuery), it)
                     }
 
+                    val preservedThumbnailUrl = if (
+                        oldSong.thumbnailUrl?.startsWith("http://") == true ||
+                        oldSong.thumbnailUrl?.startsWith("https://") == true
+                    ) {
+                        val localPath = songToUpdate.localPath.orEmpty()
+                        if (localPath.isNotBlank() && LocalArtworkHelper.hasLocalArtwork(localPath)) {
+                            songToUpdate.thumbnailUrl
+                        } else {
+                            oldSong.thumbnailUrl
+                        }
+                    } else {
+                        songToUpdate.thumbnailUrl
+                    }
+
                     // update song
                     update(
                         songToUpdate.copy(
+                            thumbnailUrl = preservedThumbnailUrl,
                             albumId = albumToDo?.first?.id ?: albumToDo?.second?.id,
                             albumName = albumToDo?.first?.title ?: albumToDo?.second?.title
                         )

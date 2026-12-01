@@ -20,6 +20,7 @@ import androidx.media3.common.Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
 import androidx.media3.common.Player.REPEAT_MODE_OFF
 import androidx.media3.common.Player.STATE_ENDED
 import androidx.media3.common.Timeline
+import com.dd3boh.outertune.constants.AutoMatchCoversKey
 import com.dd3boh.outertune.db.MusicDatabase
 import com.dd3boh.outertune.db.entities.LyricsEntity.Companion.uninitializedLyric
 import com.dd3boh.outertune.extensions.currentMetadata
@@ -30,6 +31,10 @@ import com.dd3boh.outertune.lyrics.PlayerLyrics
 import com.dd3boh.outertune.playback.queues.Queue
 import com.dd3boh.outertune.radio.RadioPlaybackState
 import com.dd3boh.outertune.radio.RadioPlayerManager
+import com.dd3boh.outertune.source.lx.LxTrackMatcher
+import com.dd3boh.outertune.utils.LocalArtworkHelper
+import com.dd3boh.outertune.utils.dataStore
+import com.dd3boh.outertune.utils.get
 import com.dd3boh.outertune.utils.reportException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -37,13 +42,18 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Collections
 import org.akanework.gramophone.logic.utils.SemanticLyrics
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -142,6 +152,14 @@ class PlayerConnection(
 
     val error = MutableStateFlow<PlaybackException?>(null)
 
+    // 本地缺封面曲目的内存负缓存，避免切歌反复联网
+    private val missedCoverCache = Collections.synchronizedMap(
+        object : LinkedHashMap<String, Long>(64, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean =
+                size > 64
+        }
+    )
+
     init {
         player.addListener(this)
 
@@ -156,6 +174,53 @@ class PlayerConnection(
 
         scope.launch {
             mediaMetadata.value = player.currentMetadata ?: database.getResumptionQueue()?.getCurrentSong()
+        }
+
+        scope.launch {
+            mediaMetadata
+                .distinctUntilChangedBy { it?.id }
+                .collectLatest { metadata ->
+                    if (metadata == null || !metadata.isLocal) return@collectLatest
+                    val localPath = metadata.localPath ?: return@collectLatest
+                    if (metadata.thumbnailUrl?.startsWith("http") == true) return@collectLatest
+
+                    withContext(Dispatchers.IO) {
+                        val dbCover = runCatching {
+                            database.song(metadata.id).first()?.song?.thumbnailUrl
+                        }.getOrNull()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                        if (dbCover != null) {
+                            mediaMetadata.update { current ->
+                                if (current?.id == metadata.id) current.copy(thumbnailUrl = dbCover) else current
+                            }
+                            return@withContext
+                        }
+
+                        if (LocalArtworkHelper.hasLocalArtwork(localPath)) return@withContext
+                        if (!service.dataStore.get(AutoMatchCoversKey, true)) return@withContext
+
+                        val missedAt = synchronized(missedCoverCache) { missedCoverCache[metadata.id] }
+                        if (missedAt != null && System.currentTimeMillis() - missedAt < COVER_MISS_TTL_MS) {
+                            return@withContext
+                        }
+
+                        val matchedCover = runCatching { LxTrackMatcher.matchCover(metadata) }
+                            .onFailure { if (it is CancellationException) throw it }
+                            .getOrNull()
+                        if (matchedCover != null) {
+                            synchronized(missedCoverCache) { missedCoverCache.remove(metadata.id) }
+                            runCatching {
+                                database.query { updateThumbnailUrl(metadata.id, matchedCover) }
+                            }
+                            mediaMetadata.update { current ->
+                                if (current?.id == metadata.id) current.copy(thumbnailUrl = matchedCover) else current
+                            }
+                        } else {
+                            synchronized(missedCoverCache) {
+                                missedCoverCache[metadata.id] = System.currentTimeMillis()
+                            }
+                        }
+                    }
+                }
         }
     }
 
@@ -294,5 +359,9 @@ class PlayerConnection(
         // 清空播放器会重置播放位置，必须先保存断点。
         service.deInitQueue()
         player.clearMediaItems()
+    }
+
+    private companion object {
+        const val COVER_MISS_TTL_MS = 5 * 60 * 1000L
     }
 }

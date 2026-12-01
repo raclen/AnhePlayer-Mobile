@@ -92,7 +92,7 @@ class CoilBitmapLoader @Inject constructor(
         return try {
             if (data.path?.startsWith("/storage/") == true) {
                 val mData = MediaMetadataRetriever()
-                var image: Bitmap = try {
+                val embedded = try {
                     mData.setDataSource(data.path)
                     val art = mData.embeddedPicture
                     if (art != null) BitmapFactory.decodeByteArray(art, 0, art.size) else null
@@ -100,7 +100,11 @@ class CoilBitmapLoader @Inject constructor(
                     null
                 } finally {
                     runCatching { mData.release() }
-                } ?: drawPlaceholder(context)
+                }
+                var image: Bitmap = embedded
+                    ?: LocalArtworkHelper.findSidecarCoverFile(data.path)
+                        ?.let { runCatching { BitmapFactory.decodeFile(it.absolutePath) }.getOrNull() }
+                    ?: drawPlaceholder(context)
 
                 if (data.x + data.y > 0) {
                     var realX = data.x

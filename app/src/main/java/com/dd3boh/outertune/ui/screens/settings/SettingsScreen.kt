@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MusicNote
@@ -47,6 +48,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.navigation.NavController
 import com.dd3boh.outertune.BuildConfig
 import com.dd3boh.outertune.R
+import com.dd3boh.outertune.constants.AutoMatchCoversKey
 import com.dd3boh.outertune.constants.AutoMatchLyricsKey
 import com.dd3boh.outertune.constants.ShowKugouKey
 import com.dd3boh.outertune.constants.ShowNeteaseRecommendKey
@@ -173,6 +175,14 @@ fun SettingsScreen(
                 icon = { Icon(Icons.Rounded.Lyrics, null) },
                 checked = autoMatchLyrics,
                 onCheckedChange = onAutoMatchLyricsChange,
+            )
+            val (autoMatchCovers, onAutoMatchCoversChange) = rememberPreference(AutoMatchCoversKey, defaultValue = true)
+            SwitchPreference(
+                title = { Text(stringResource(R.string.auto_match_covers_title)) },
+                description = stringResource(R.string.auto_match_covers_description),
+                icon = { Icon(Icons.Rounded.Image, null) },
+                checked = autoMatchCovers,
+                onCheckedChange = onAutoMatchCoversChange,
             )
             PreferenceEntry(
                 title = { Text(stringResource(R.string.appearance)) },
