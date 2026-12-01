@@ -168,13 +168,14 @@ class NeteaseRecommendViewModel @Inject constructor(
 
     fun openLoginDialog() {
         _uiState.update { it.copy(isLoginDialogOpen = true) }
-        startQrLogin()
     }
 
     fun closeLoginDialog() {
-        qrPollingJob?.cancel()
+        stopQrLogin()
         _uiState.update { it.copy(isLoginDialogOpen = false) }
     }
+
+    fun stopQrLogin() { qrPollingJob?.cancel() }
 
     fun startQrLogin() {
         qrPollingJob?.cancel()
@@ -285,17 +286,13 @@ class NeteaseRecommendViewModel @Inject constructor(
         }
     }
 
-    fun loginWithCookie(rawCookie: String, onComplete: (Boolean, String?) -> Unit) {
-        viewModelScope.launch {
-            val res = accountStore.saveLogin(rawCookie)
-            if (res.isSuccess) {
-                closeLoginDialog()
-                refreshCurrentTab()
-                onComplete(true, null)
-            } else {
-                onComplete(false, res.exceptionOrNull()?.message ?: "Cookie 无效或已过期")
-            }
-        }
+    // 验证任务由当前登录标签持有；切换标签或关闭弹窗时取消，旧结果不会关闭新弹窗。
+    suspend fun loginWithCookie(rawCookie: String): String? {
+        val result = accountStore.saveLogin(rawCookie)
+        if (result.isFailure) return result.exceptionOrNull()?.message ?: "账号验证失败，请重试"
+        closeLoginDialog()
+        refreshCurrentTab()
+        return null
     }
 
     fun logout() {

@@ -1,7 +1,6 @@
 package com.dd3boh.outertune.ui.screens.online
 
 import android.annotation.SuppressLint
-import android.graphics.Bitmap
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebSettings
@@ -20,11 +19,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
@@ -43,11 +40,14 @@ import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,23 +58,26 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.dd3boh.outertune.viewmodels.QrUiState
+import kotlinx.coroutines.launch
+
+private const val NETEASE_WEB_ORIGIN = "https://music.163.com"
+private const val NETEASE_LOGIN_URL = "$NETEASE_WEB_ORIGIN/#/login"
 
 @Composable
 fun NeteaseLoginDialog(
     qrState: QrUiState,
     onDismiss: () -> Unit,
     onRefreshQr: () -> Unit,
-    onSubmitCookie: (String, (Boolean, String?) -> Unit) -> Unit
+    onStopQr: () -> Unit,
+    onSubmitCookie: suspend (String) -> String?,
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var cookieInput by remember { mutableStateOf("") }
     var cookieError by remember { mutableStateOf<String?>(null) }
-    var isSubmittingCookie by remember { mutableStateOf(false) }
     val clipboardManager = LocalClipboardManager.current
 
     Dialog(
@@ -140,44 +143,45 @@ fun NeteaseLoginDialog(
                 Spacer(Modifier.height(16.dp))
 
                 when (selectedTab) {
-                    0 -> QrLoginTabContent(
-                        qrState = qrState,
-                        onRefreshQr = onRefreshQr
-                    )
-                    1 -> WebLoginTabContent(
-                        onCookieCaptured = { capturedCookie ->
-                            onSubmitCookie(capturedCookie) { _, _ -> }
+                    0 -> {
+                        DisposableEffect(Unit) {
+                            onRefreshQr()
+                            onDispose { onStopQr() }
                         }
-                    )
-                    2 -> CookieLoginTabContent(
-                        cookieInput = cookieInput,
-                        onCookieChange = {
-                            cookieInput = it
-                            cookieError = null
-                        },
-                        cookieError = cookieError,
-                        isSubmitting = isSubmittingCookie,
-                        onPaste = {
-                            clipboardManager.getText()?.text?.let {
+                        QrLoginTabContent(qrState, onRefreshQr)
+                    }
+                    1 -> WebLoginTabContent(onSubmitCookie)
+                    2 -> {
+                        val scope = rememberCoroutineScope()
+                        var isSubmittingCookie by remember { mutableStateOf(false) }
+                        CookieLoginTabContent(
+                            cookieInput = cookieInput,
+                            onCookieChange = {
                                 cookieInput = it
                                 cookieError = null
-                            }
-                        },
-                        onSubmit = {
-                            if (cookieInput.isBlank()) {
-                                cookieError = "请输入 Cookie 或 MUSIC_U 凭证"
-                                return@CookieLoginTabContent
-                            }
-                            isSubmittingCookie = true
-                            cookieError = null
-                            onSubmitCookie(cookieInput) { success, err ->
-                                isSubmittingCookie = false
-                                if (!success) {
-                                    cookieError = err ?: "凭据验证失败，请检查是否完整"
+                            },
+                            cookieError = cookieError,
+                            isSubmitting = isSubmittingCookie,
+                            onPaste = {
+                                clipboardManager.getText()?.text?.let {
+                                    cookieInput = it
+                                    cookieError = null
+                                }
+                            },
+                            onSubmit = {
+                                if (cookieInput.isBlank()) {
+                                    cookieError = "请输入 Cookie 或 MUSIC_U 凭证"
+                                    return@CookieLoginTabContent
+                                }
+                                isSubmittingCookie = true
+                                cookieError = null
+                                scope.launch {
+                                    cookieError = onSubmitCookie(cookieInput)
+                                    isSubmittingCookie = false
                                 }
                             }
-                        }
-                    )
+                        )
+                    }
                 }
             }
         }
@@ -279,12 +283,35 @@ private fun QrLoginTabContent(
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun WebLoginTabContent(
-    onCookieCaptured: (String) -> Unit
+    onSubmitCookie: suspend (String) -> String?,
 ) {
-    var isCaptured by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var verifying by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var lastToken by remember { mutableStateOf<String?>(null) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     val configuration = LocalConfiguration.current
     val webViewHeight = (configuration.screenHeightDp.dp * 0.62f).coerceIn(400.dp, 600.dp)
+
+    fun verify(manual: Boolean) {
+        if (verifying || (!manual && error != null)) return
+        // 只读取网易云音乐站点的凭证，不读取重定向页面的 Cookie。
+        val cookie = CookieManager.getInstance().getCookie(NETEASE_WEB_ORIGIN).orEmpty()
+        val token = cookie.splitToSequence(';').map { it.trim() }
+            .firstOrNull { it.startsWith("MUSIC_U=") }?.substringAfter('=')
+        if (token.isNullOrBlank()) {
+            if (manual) error = "网页中没有有效登录凭证，请返回网页重新登录"
+            return
+        }
+        if (!manual && token == lastToken) return
+        lastToken = token
+        error = null
+        verifying = true
+        scope.launch {
+            error = onSubmitCookie(cookie)
+            verifying = false
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -299,12 +326,17 @@ private fun WebLoginTabContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "支持双指缩放拖动；登录后自动提取凭证",
+                text = "请在网易云网页完成登录",
+                modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+            TextButton(onClick = { verify(manual = true) }, enabled = !verifying && error == null) {
+                Text("验证当前登录")
+            }
             IconButton(
                 onClick = { webViewRef?.reload() },
+                enabled = !verifying && error == null,
                 modifier = Modifier.size(26.dp)
             ) {
                 Icon(
@@ -324,6 +356,13 @@ private fun WebLoginTabContent(
         ) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
+                onRelease = { view ->
+                    webViewRef = null
+                    view.stopLoading()
+                    view.webViewClient = WebViewClient()
+                    view.destroy()
+                },
+                update = { it.visibility = if (verifying || error != null) View.INVISIBLE else View.VISIBLE },
                 factory = { context ->
                     WebView(context).apply {
                         webViewRef = this
@@ -355,35 +394,43 @@ private fun WebLoginTabContent(
                         webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
-                                if (url != null && !isCaptured) {
-                                    val cookie = CookieManager.getInstance().getCookie(url).orEmpty()
-                                    if (cookie.contains("MUSIC_U=")) {
-                                        isCaptured = true
-                                        onCookieCaptured(cookie)
-                                    }
+                                if (view === webViewRef && url?.startsWith("$NETEASE_WEB_ORIGIN/") == true) {
+                                    verify(manual = false)
                                 }
                             }
                         }
-                        loadUrl("https://music.163.com/#/login")
+                        loadUrl(NETEASE_LOGIN_URL)
                     }
                 }
             )
 
-            if (isCaptured) {
+            val failure = error
+            if (verifying || failure != null) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator()
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            text = "检测到登录凭证，正在完成同步…",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium
-                        )
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (failure == null) {
+                            CircularProgressIndicator()
+                            Text("检测到登录凭证，正在验证账号…")
+                        } else {
+                            Text(failure, textAlign = TextAlign.Center)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { verify(manual = true) }) { Text("重试验证") }
+                                Button(onClick = {
+                                    // 保留上次尝试的标记，避免返回网页后同一旧凭证再次盖住页面。
+                                    error = null
+                                    webViewRef?.loadUrl(NETEASE_LOGIN_URL)
+                                }) { Text("返回网页登录") }
+                            }
+                        }
                     }
                 }
             }

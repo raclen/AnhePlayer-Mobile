@@ -331,9 +331,8 @@ fun NeteaseRecommendScreen(
                 qrState = uiState.qrState,
                 onDismiss = { viewModel.closeLoginDialog() },
                 onRefreshQr = { viewModel.startQrLogin() },
-                onSubmitCookie = { cookie, cb ->
-                    viewModel.loginWithCookie(cookie, cb)
-                }
+                onStopQr = viewModel::stopQrLogin,
+                onSubmitCookie = viewModel::loginWithCookie,
             )
         }
 

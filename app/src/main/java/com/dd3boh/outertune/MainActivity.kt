@@ -71,6 +71,7 @@ import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.contentColorFor
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -106,6 +107,7 @@ import androidx.compose.ui.util.fastForEach
 import androidx.core.net.toUri
 import androidx.core.util.Consumer
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
 import androidx.navigation.NavController
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavType
@@ -447,8 +449,12 @@ class MainActivity : ComponentActivity() {
 
                 val navController = rememberNavController()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
-                DisposableEffect(navController) {
+                val appBarState = rememberTopAppBarState()
+                DisposableEffect(navController, appBarState) {
                     val listener = NavController.OnDestinationChangedListener { _, destination, _ ->
+                        // 切页只展开顶栏，不改变目标页面的列表位置。
+                        appBarState.heightOffset = 0f
+                        appBarState.contentOffset = 0f
                         AppLogManager.crashTrail.navigate(destination.route)
                     }
                     navController.addOnDestinationChangedListener(listener)
@@ -511,9 +517,16 @@ class MainActivity : ComponentActivity() {
                         }
 
                     val scrollBehavior = appBarScrollBehavior(
+                        state = appBarState,
                         canScroll = {
-                            navBackStackEntry?.destination?.route?.startsWith("search/") == false &&
-                                    (playerBottomSheetState.isCollapsed || playerBottomSheetState.isDismissed)
+                            val entry = navController.currentBackStackEntry
+                            val route = entry?.destination?.route
+                            // 转场中旧页面可能还在惯性滚动，不能让它收起新页面的顶栏。
+                            entry?.lifecycle?.currentState == Lifecycle.State.RESUMED &&
+                                route != null && !route.startsWith("search/") &&
+                                // 设置主页及其子页只滚动内容，保留左上角菜单或返回按钮。
+                                route.substringBefore('/') != Screens.Settings.route &&
+                                (playerBottomSheetState.isCollapsed || playerBottomSheetState.isDismissed)
                         }
                     )
 

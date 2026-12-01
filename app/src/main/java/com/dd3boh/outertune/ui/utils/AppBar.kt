@@ -16,7 +16,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun appBarScrollBehavior(
-    state: TopAppBarState = TopAppBarState(-Float.MAX_VALUE, 0f, 0f),
+    state: TopAppBarState,
     canScroll: () -> Boolean = { true },
     snapAnimationSpec: AnimationSpec<Float>? = spring(stiffness = Spring.StiffnessMediumLow),
     flingAnimationSpec: DecayAnimationSpec<Float>? = rememberSplineBasedDecay(),

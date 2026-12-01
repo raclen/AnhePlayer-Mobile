@@ -88,7 +88,7 @@ class NeteaseAccountStore private constructor(context: Context) {
             return Result.success(p)
         } else {
             // 令牌失效时清除本地资料
-            if (profileResult.exceptionOrNull()?.message?.contains("未能识别") == true) {
+            if (profileResult.exceptionOrNull() is NeteaseLoginExpired && _cookie.value == currentCookie) {
                 logout()
             }
             return Result.failure(profileResult.exceptionOrNull() ?: Exception("刷新失败"))

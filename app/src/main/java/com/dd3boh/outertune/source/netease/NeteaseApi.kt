@@ -1,15 +1,20 @@
 package com.dd3boh.outertune.source.netease
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resumeWithException
 
 /**
  * 网易云音乐 API 客户端
@@ -27,7 +32,7 @@ object NeteaseApi {
         .followRedirects(true)
         .build()
 
-    private fun postWeapi(path: String, data: JSONObject, cookie: String = ""): Pair<JSONObject, List<String>> {
+    private fun weapiRequest(path: String, data: JSONObject, cookie: String): Request {
         // 自动注入 csrf_token
         if (!data.has("csrf_token")) {
             val csrf = extractCookieValue(cookie, "__csrf")
@@ -48,7 +53,11 @@ object NeteaseApi {
             reqBuilder.header("Cookie", cookie)
         }
 
-        httpClient.newCall(reqBuilder.build()).execute().use { response ->
+        return reqBuilder.build()
+    }
+
+    private fun postWeapi(path: String, data: JSONObject, cookie: String = ""): Pair<JSONObject, List<String>> {
+        httpClient.newCall(weapiRequest(path, data, cookie)).execute().use { response ->
             val setCookies = response.headers("Set-Cookie")
             val respBody = response.body?.string().orEmpty()
             if (!response.isSuccessful && response.code != 301) {
@@ -120,22 +129,25 @@ object NeteaseApi {
      * 获取当前账号资料
      */
     suspend fun getProfile(cookie: String): Result<NeteaseAccountProfile> = withContext(Dispatchers.IO) {
-        runCatching {
-            if (cookie.isBlank()) throw IOException("未登录")
-            val (json, _) = postWeapi("/weapi/w/nuser/account/get", JSONObject(), cookie)
-            val profile = json.optJSONObject("profile")
-            val account = json.optJSONObject("account")
-            val userId = profile?.optString("userId")?.takeIf { it.isNotBlank() }
-                ?: account?.optString("id")
-                ?: throw IOException("未能识别网易云账号 UID，请重新登录")
-
-            NeteaseAccountProfile(
-                userId = userId,
-                nickname = profile?.optString("nickname").orEmpty().trim(),
-                avatarUrl = profile?.optString("avatarUrl").orEmpty().replace("http://", "https://"),
-                vipType = profile?.optInt("vipType", 0) ?: 0,
-                signature = profile?.optString("signature").orEmpty().trim()
-            )
+        verifyNeteaseProfile {
+            if (cookie.isBlank()) throw NeteaseLoginExpired()
+            val call = httpClient.newCall(weapiRequest("/weapi/w/nuser/account/get", JSONObject(), cookie))
+            suspendCancellableCoroutine { continuation ->
+                continuation.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
+                    override fun onResponse(call: Call, response: Response) {
+                        response.use {
+                            if (!continuation.isActive) return
+                            continuation.resumeWith(runCatching {
+                                if (it.code == 401) throw NeteaseLoginExpired()
+                                if (!it.isSuccessful) throw IOException()
+                                it.body?.string().orEmpty()
+                            })
+                        }
+                    }
+                })
+            }
         }
     }
 
