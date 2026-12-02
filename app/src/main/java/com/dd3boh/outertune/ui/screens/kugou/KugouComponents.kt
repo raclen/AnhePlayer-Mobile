@@ -29,7 +29,6 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.SkipNext
@@ -69,7 +68,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavController
-import coil3.compose.AsyncImage
 import com.dd3boh.outertune.LocalDatabase
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.LocalPlayerConnection
@@ -82,6 +80,7 @@ import com.dd3boh.outertune.source.kugou.KUGOU_CONCEPT_SOURCE
 import com.dd3boh.outertune.source.kugou.KugouAccountStatus
 import com.dd3boh.outertune.source.kugou.KugouCollection
 import com.dd3boh.outertune.source.kugou.KugouConcept
+import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -255,8 +254,7 @@ internal fun KugouCover(url: Any?, modifier: Modifier = Modifier, cornerRadius: 
         modifier.clip(RoundedCornerShape(cornerRadius)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Rounded.MusicNote, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(28.dp))
-        AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        CoverImage(model = url, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
     }
 }
 

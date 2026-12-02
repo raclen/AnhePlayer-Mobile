@@ -12,12 +12,12 @@ package com.dd3boh.outertune.utils
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.drawable.Drawable
+import android.graphics.drawable.BitmapDrawable
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.scale
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.util.BitmapLoader
 import coil3.ImageLoader
 import coil3.asImage
@@ -39,7 +39,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.guava.future
 import java.util.concurrent.ExecutionException
 import javax.inject.Inject
-import kotlin.math.min
 
 class CoilBitmapLoader @Inject constructor(
     private val context: Context,
@@ -53,8 +52,16 @@ class CoilBitmapLoader @Inject constructor(
 
     override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> =
         scope.future {
-            BitmapFactory.decodeByteArray(data, 0, data.size) ?: drawPlaceholder(context)
+            BitmapFactory.decodeByteArray(data, 0, data.size) ?: defaultCover(context)
         }
+
+    override fun loadBitmapFromMetadata(metadata: MediaMetadata): ListenableFuture<Bitmap>? =
+        super<BitmapLoader>.loadBitmapFromMetadata(metadata)
+            ?: if (metadata.mediaType == MediaMetadata.MEDIA_TYPE_MUSIC) {
+                scope.future { defaultCover(context) }
+            } else {
+                null
+            }
 
     override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> =
         scope.future {
@@ -78,13 +85,13 @@ class CoilBitmapLoader @Inject constructor(
                 }
                 if (result is ErrorResult) {
                     reportException(ExecutionException(result.throwable))
-                    return@future drawPlaceholder(context)
+                    return@future defaultCover(context)
                 }
 
                 result.image!!.toBitmap()
             } catch (e: Exception) {
                 reportException(ExecutionException(e))
-                return@future drawPlaceholder(context)
+                return@future defaultCover(context)
             }
         }
 
@@ -101,12 +108,11 @@ class CoilBitmapLoader @Inject constructor(
                 } finally {
                     runCatching { mData.release() }
                 }
-                var image: Bitmap = embedded
+                var image = embedded
                     ?: LocalArtworkHelper.findSidecarCoverFile(data.path)
                         ?.let { runCatching { BitmapFactory.decodeFile(it.absolutePath) }.getOrNull() }
-                    ?: drawPlaceholder(context)
 
-                if (data.x + data.y > 0) {
+                if (image != null && data.x + data.y > 0) {
                     var realX = data.x
                     var realY = data.y
 
@@ -129,7 +135,7 @@ class CoilBitmapLoader @Inject constructor(
                 }
 
                 ImageFetchResult(
-                    image = image.asImage(),
+                    image = (image ?: defaultCover(context)).asImage(),
                     isSampled = false,
                     dataSource = DataSource.DISK
                 )
@@ -139,7 +145,7 @@ class CoilBitmapLoader @Inject constructor(
         } catch (e: Exception) {
             reportException(e)
             ImageFetchResult(
-                image = drawPlaceholder(context).asImage(),
+                image = defaultCover(context).asImage(),
                 isSampled = false,
                 dataSource = DataSource.MEMORY
             )
@@ -147,33 +153,8 @@ class CoilBitmapLoader @Inject constructor(
     }
 
     companion object {
-        // TODO: re eval dimens after a few months
-        /**
-         * Draw a centered square app icon with the maximum possible size while maintaining aspect ratio.
-         *
-         * @param context
-         * @param x Desired final x dimension
-         * @param y Desired final y dimension
-         * @param size Percentage size of valid draw frame. Must be a value between 0.0 and 1.0. For example, 0.8
-         *      means that inner frame should be 80% of the size of the final frame, and centered within that frame.
-         */
-        fun drawPlaceholder(context: Context, x: Int = 2000, y: Int = 2000, size: Float = 0.8f): Bitmap {
-            val padding = size.coerceIn(0f, 1f)
-            val innerRecWidth = x * padding
-            val innerRecHeight = y * padding
-
-            val squareLength = min(innerRecWidth, innerRecHeight).toInt()
-            val squareLeft = ((x - squareLength) / 2)
-            val squareTop = ((y - squareLength) / 2)
-
-            val drawable: Drawable? = ContextCompat.getDrawable(context, R.drawable.placeholder_icon)
-            val bitmap = Bitmap.createBitmap(x, y, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bitmap)
-
-            drawable?.setBounds(squareLeft, squareTop, squareLeft + squareLength, squareTop + squareLength)
-            drawable?.draw(canvas)
-            return bitmap
-        }
+        private fun defaultCover(context: Context): Bitmap =
+            (ContextCompat.getDrawable(context, R.drawable.default_album_cover) as BitmapDrawable).bitmap
     }
 
     class Factory(

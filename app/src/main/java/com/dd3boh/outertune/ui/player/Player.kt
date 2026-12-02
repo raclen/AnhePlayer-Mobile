@@ -169,6 +169,7 @@ import com.dd3boh.outertune.playback.PlayerConnection
 import com.dd3boh.outertune.playback.QueueBoard
 import com.dd3boh.outertune.ui.component.BottomSheet
 import com.dd3boh.outertune.ui.component.BottomSheetState
+import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import com.dd3boh.outertune.ui.component.LyricsDisplay
 import com.dd3boh.outertune.ui.component.LyricsSourceBadge
@@ -446,7 +447,7 @@ fun LandscapePlayer(
                             retry = playerConnection.player::prepare
                         )
                     } else if (!swipeToSkip || mediaItems.size <= 1) {
-                        AsyncImage(
+                        CoverImage(
                             model = mediaMetadata?.getThumbnailModel(),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
@@ -505,7 +506,7 @@ fun LandscapePlayer(
                                 modifier = Modifier.fillMaxSize()
                             ) {
                                 items(mediaItems) { item ->
-                                    AsyncImage(
+                                    CoverImage(
                                         model = item.getThumbnailModel(),
                                         contentDescription = null,
                                         contentScale = ContentScale.Crop,

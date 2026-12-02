@@ -45,7 +45,6 @@ import androidx.compose.material.icons.rounded.Explicit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FolderCopy
 import androidx.compose.material.icons.rounded.LibraryAddCheck
-import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -63,9 +62,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -75,8 +72,6 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.exoplayer.offline.Download.STATE_COMPLETED
 import androidx.media3.exoplayer.offline.Download.STATE_DOWNLOADING
 import androidx.media3.exoplayer.offline.Download.STATE_QUEUED
-import coil3.compose.AsyncImage
-import coil3.imageLoader
 import com.dd3boh.outertune.LocalDatabase
 import com.dd3boh.outertune.LocalDownloadUtil
 import com.dd3boh.outertune.LocalPlayerConnection
@@ -91,6 +86,7 @@ import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.models.MultiQueueObject
 import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
+import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.component.PlayingIndicator
 import com.dd3boh.outertune.ui.component.PlayingIndicatorBox
 import com.dd3boh.outertune.utils.LocalArtworkPath
@@ -391,28 +387,22 @@ fun QueueListItem(
 fun ItemThumbnail(
     thumbnailUrl: String?,
     preferredSize: Int = -1,
-    placeholderIcon: ImageVector = Icons.Rounded.MusicNote,
     isActive: Boolean,
     isPlaying: Boolean,
     shape: Shape,
     modifier: Modifier = Modifier,
     albumIndex: Int? = null,
 ) {
-    val context = LocalContext.current
-
     BoxWithConstraints(
         contentAlignment = Alignment.Center,
         modifier = modifier
     ) {
-        AsyncImage(
-            imageLoader = context.imageLoader,
+        CoverImage(
             model = if (thumbnailUrl?.startsWith("/storage") == true) {
                 LocalArtworkPath(thumbnailUrl, preferredSize, preferredSize)
             } else {
                 thumbnailUrl
             },
-//            placeholder = rememberVectorPainter(placeholderIcon),
-            contentDescription = null,
             modifier = Modifier
                 .fillMaxSize()
                 .clip(shape)

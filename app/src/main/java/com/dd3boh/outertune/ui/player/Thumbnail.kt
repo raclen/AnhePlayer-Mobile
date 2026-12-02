@@ -34,15 +34,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
-import coil3.compose.AsyncImage
 import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.constants.PlayerHorizontalPadding
 import com.dd3boh.outertune.constants.ShowLyricsKey
 import com.dd3boh.outertune.constants.ThumbnailCornerRadius
 import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.component.Lyrics
 import com.dd3boh.outertune.utils.rememberPreference
 
@@ -54,7 +53,6 @@ fun Thumbnail(
     showLyricsOnClick: Boolean = false,
     customMediaMetadata: MediaMetadata? = null
 ) {
-    val context = LocalContext.current
     val currentView = LocalView.current
     val haptic = LocalHapticFeedback.current
     val playerConnection = LocalPlayerConnection.current ?: return
@@ -93,7 +91,7 @@ fun Thumbnail(
                     modifier = Modifier
                         .weight(1f, false)
                 ) {
-                    AsyncImage(
+                    CoverImage(
                         model = mediaMetadata?.getThumbnailModel(),
                         contentDescription = null,
                         modifier = Modifier

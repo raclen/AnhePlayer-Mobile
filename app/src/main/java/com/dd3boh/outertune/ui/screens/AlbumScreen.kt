@@ -27,7 +27,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material3.Button
@@ -76,7 +75,6 @@ import androidx.compose.ui.util.fastForEachIndexed
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.media3.exoplayer.offline.Download
 import androidx.navigation.NavController
-import coil3.compose.AsyncImage
 import com.dd3boh.outertune.LocalDatabase
 import com.dd3boh.outertune.LocalDownloadUtil
 import com.dd3boh.outertune.LocalMenuState
@@ -92,8 +90,8 @@ import com.dd3boh.outertune.constants.TopBarInsets
 import com.dd3boh.outertune.db.entities.Album
 import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
-import com.dd3boh.outertune.ui.component.AsyncImageLocal
 import com.dd3boh.outertune.ui.component.AutoResizeText
+import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.component.FloatingFooter
 import com.dd3boh.outertune.ui.component.FontSizeRange
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
@@ -180,28 +178,17 @@ fun AlbumScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val thumbnailUrl = albumWithSongsLocal.album.thumbnailUrl
-                if (thumbnailUrl != null) {
-                    val px = (thumbSize.value * density.density).roundToInt()
-                    AsyncImage(
-                        model = if (thumbnailUrl.startsWith("/storage")) LocalArtworkPath(
-                            thumbnailUrl,
-                            px,
-                            px
-                        ) else thumbnailUrl,
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(thumbSize)
-                            .clip(RoundedCornerShape(ThumbnailCornerRadius))
-                    )
-                } else {
-                    AsyncImageLocal(
-                        image = { null },
-                        placeholderIcon = Icons.Rounded.Album,
-                        modifier = Modifier
-                            .size(thumbSize)
-                            .clip(RoundedCornerShape(ThumbnailCornerRadius))
-                    )
-                }
+                val px = (thumbSize.value * density.density).roundToInt()
+                CoverImage(
+                    model = if (thumbnailUrl?.startsWith("/storage") == true) {
+                        LocalArtworkPath(thumbnailUrl, px, px)
+                    } else {
+                        thumbnailUrl
+                    },
+                    modifier = Modifier
+                        .size(thumbSize)
+                        .clip(RoundedCornerShape(ThumbnailCornerRadius))
+                )
 
                 Spacer(Modifier.width(14.dp))
 

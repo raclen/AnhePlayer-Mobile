@@ -434,7 +434,7 @@ private fun KugouRadioArtwork(
                 .border(2.dp, Color.White.copy(alpha = 0.3f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            // 封面只使用真实返回的歌曲图；播放时唱片缓慢旋转，暂停后保留角度。
+            // 播放时唱片缓慢旋转，暂停后保留角度。
             KugouCover(song?.getThumbnailModel(),
                 Modifier.fillMaxSize().graphicsLayer { rotationZ = rotation.value % 360f }, cornerRadius = 39.dp)
             Box(

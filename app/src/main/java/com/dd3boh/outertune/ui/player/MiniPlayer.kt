@@ -60,7 +60,6 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Player.STATE_READY
-import coil3.compose.AsyncImage
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.R
@@ -69,6 +68,7 @@ import com.dd3boh.outertune.constants.MiniPlayerHeight
 import com.dd3boh.outertune.constants.ThumbnailCornerRadius
 import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.utils.makeTimeString
 import kotlinx.coroutines.delay
@@ -230,7 +230,7 @@ fun MiniMediaInfo(
                 .padding(6.dp)
                 .size(48.dp)
         ) {
-            AsyncImage(
+            CoverImage(
                 model = mediaMetadata.getThumbnailModel(px, px),
                 contentDescription = null,
                 modifier = Modifier

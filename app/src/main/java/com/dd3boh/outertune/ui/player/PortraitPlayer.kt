@@ -96,7 +96,6 @@ import androidx.media3.common.Player.REPEAT_MODE_OFF
 import androidx.media3.common.Player.REPEAT_MODE_ONE
 import androidx.media3.common.Player.STATE_ENDED
 import androidx.navigation.NavController
-import coil3.compose.AsyncImage
 import com.dd3boh.outertune.LocalMenuState
 import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.R
@@ -115,6 +114,7 @@ import com.dd3boh.outertune.playback.PlayerConnection
 import com.dd3boh.outertune.playback.QueueBoard
 import com.dd3boh.outertune.utils.QueueOpenEntry
 import com.dd3boh.outertune.ui.component.BottomSheetState
+import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.component.LyricsDisplay
 import com.dd3boh.outertune.ui.component.LyricsPreview
 import com.dd3boh.outertune.ui.component.LyricsSourceBadge
@@ -407,7 +407,7 @@ private fun CoverPage(
                 if (playbackError != null) {
                     ThumbnailPlaybackError(error = playbackError, retry = playerConnection.player::prepare)
                 } else {
-                    AsyncImage(
+                    CoverImage(
                         model = mediaMetadata?.getThumbnailModel(),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
