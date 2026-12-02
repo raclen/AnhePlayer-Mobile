@@ -26,8 +26,8 @@ internal object RadioFavorites {
     }
 
     fun playbackQueue(stations: List<RadioStation>, current: RadioStation?): List<RadioStation> {
-        val playable = stations.filter { it.playUrl.isNotBlank() }
-        return if (current != null && current.playUrl.isNotBlank() && playable.none { it.stationUuid == current.stationUuid }) {
+        val playable = stations.filter { it.canAttemptPlayback }
+        return if (current != null && current.canAttemptPlayback && playable.none { it.stationUuid == current.stationUuid }) {
             listOf(current) + playable
         } else playable
     }

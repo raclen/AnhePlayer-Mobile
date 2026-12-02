@@ -195,3 +195,11 @@ val AppUpdateLastAttemptKey = longPreferencesKey("appUpdateLastAttempt")
 val AppUpdateLastSuccessKey = longPreferencesKey("appUpdateLastSuccess")
 val AppUpdatePromptedVersionKey = stringPreferencesKey("appUpdatePromptedVersion")
 val AppUpdateViewedVersionKey = stringPreferencesKey("appUpdateViewedVersion")
+
+/**
+ * WebDAV 备份与歌单同步
+ */
+val WebDavUrlKey = stringPreferencesKey("webdavUrl")
+val WebDavUsernameKey = stringPreferencesKey("webdavUsername")
+val WebDavAutoSyncKey = booleanPreferencesKey("webdavAutoSync")
+val WebDavResumeModeKey = stringPreferencesKey("webdavResumeMode")

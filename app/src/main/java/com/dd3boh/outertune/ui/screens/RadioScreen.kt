@@ -64,7 +64,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -97,6 +96,8 @@ import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
 import com.dd3boh.outertune.ui.utils.isLandscapeTwoPane
 import kotlinx.coroutines.launch
+import java.text.DateFormat
+import java.util.Date
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -115,6 +116,8 @@ fun RadioScreen(
     val isLoadingMore by viewModel.isLoadingMore.collectAsState()
     val hasMore by viewModel.hasMore.collectAsState()
     val loadError by viewModel.loadError.collectAsState()
+    val cachedAt by viewModel.cachedAt.collectAsState()
+    val hasDirectory by viewModel.hasDirectory.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val favorites by viewModel.favorites.collectAsState()
     val currentStation by RadioPlayerManager.currentStation.collectAsState()
@@ -130,10 +133,14 @@ fun RadioScreen(
     // 搜索只改变候选列表，正在收听的电台仍是播放器卡片的唯一优先来源。
     val activeStation: RadioStation? = currentStation ?: playbackStations.getOrNull(currentIndex)
 
-    LaunchedEffect(Unit) {
-        if (stations.isEmpty()) {
-            viewModel.refreshStations()
-        }
+    val cacheTime = remember(cachedAt) {
+        cachedAt?.let { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it)) }
+    }
+    val directoryStatus = when {
+        loadError != null && hasDirectory -> "更新失败，已保留目录 · 直播需联网"
+        isLoading && hasDirectory -> "正在更新电台目录…"
+        cacheTime != null -> "含缓存频道 · $cacheTime"
+        else -> null
     }
 
     Box(
@@ -149,6 +156,7 @@ fun RadioScreen(
             isFavorite = activeStation?.let { favorites.contains(it.stationUuid) } ?: false,
             isLoading = isLoading,
             errorMessage = errorMessage,
+            directoryStatus = directoryStatus,
             onRefresh = {
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 viewModel.refreshStations(shuffleOrder = true)
@@ -203,7 +211,7 @@ fun RadioScreen(
                 if (activeStation != null) {
                     viewModel.retryCurrentStation()
                 } else {
-                    viewModel.refreshStations()
+                    viewModel.retryDirectory()
                 }
             }
         )
@@ -233,13 +241,13 @@ fun RadioScreen(
                     isLoading = isLoading,
                     isLoadingMore = isLoadingMore,
                     hasMore = hasMore,
+                    hasDirectory = hasDirectory,
+                    directoryStatus = directoryStatus,
                     loadError = loadError,
+                    onRefreshDirectory = { viewModel.refreshStations() },
                     onSearchQueryChange = viewModel::onSearchQueryChange,
                     onLoadMore = viewModel::loadMoreStations,
-                    onRetry = {
-                        if (stations.isEmpty() && !hasMore) viewModel.refreshStations()
-                        else viewModel.loadMoreStations()
-                    },
+                    onRetry = viewModel::retryDirectory,
                     onOpenSettings = {
                         showStationSheet = false
                         navController.navigate("settings/radio")
@@ -277,6 +285,7 @@ fun RadioContent(
     onOpenList: () -> Unit,
     onRetry: () -> Unit = {},
     modifier: Modifier = Modifier,
+    directoryStatus: String? = null,
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val landscape = isLandscapeTwoPane()
@@ -299,6 +308,7 @@ fun RadioContent(
                         playbackState = playbackState,
                         isLoading = isLoading,
                         errorMessage = errorMessage,
+                        directoryStatus = directoryStatus,
                         onRetry = onRetry,
                         compact = true,
                     )
@@ -424,6 +434,7 @@ fun RadioContent(
                     playbackState = playbackState,
                     isLoading = isLoading,
                     errorMessage = errorMessage,
+                    directoryStatus = directoryStatus,
                     onRetry = onRetry,
                     modifier = Modifier.weight(1f)
                 )
@@ -530,6 +541,7 @@ private fun RadioHeroCard(
     playbackState: RadioPlaybackState,
     isLoading: Boolean,
     errorMessage: String?,
+    directoryStatus: String?,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
@@ -671,6 +683,15 @@ private fun RadioHeroCard(
                 text = "可尝试在设置中放宽码率或地区限制",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.outline
+            )
+        }
+        directoryStatus?.let { status ->
+            Text(
+                text = status,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 8.dp),
             )
         }
     }
@@ -885,7 +906,10 @@ private fun RadioStationListSheet(
     isLoading: Boolean,
     isLoadingMore: Boolean,
     hasMore: Boolean,
+    hasDirectory: Boolean,
+    directoryStatus: String?,
     loadError: String?,
+    onRefreshDirectory: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
@@ -901,7 +925,7 @@ private fun RadioStationListSheet(
             else favoriteStations.filter { it.displayTitle.contains(filter, ignoreCase = true) }
         }
     } else stations
-    val listLoading = if (showFavorites) favoriteStations.isEmpty() && isLoadingFavorites else isLoading
+    val listLoading = if (showFavorites) favoriteStations.isEmpty() && isLoadingFavorites else isLoading && !hasDirectory
     val listError = if (showFavorites) favoritesError else loadError
     val listState = rememberLazyListState()
     LoadMoreOnScroll(
@@ -971,7 +995,7 @@ private fun RadioStationListSheet(
         OutlinedTextField(
             value = query,
             onValueChange = { if (showFavorites) favoriteQuery = it else onSearchQueryChange(it) },
-            placeholder = { Text(if (showFavorites) "搜索收藏电台…" else "联网搜索电台名称…") },
+            placeholder = { Text(if (showFavorites) "搜索收藏电台…" else "搜索电台名称…") },
             leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
             trailingIcon = {
                 if (query.isNotEmpty()) {
@@ -994,7 +1018,7 @@ private fun RadioStationListSheet(
                 Spacer(Modifier.width(8.dp))
             }
             Text(
-                text = if (showFavorites) "收藏不受筛选限制" else "按当前筛选联网搜索",
+                text = if (showFavorites) "收藏不受筛选限制" else directoryStatus ?: "按当前筛选搜索",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
@@ -1002,6 +1026,7 @@ private fun RadioStationListSheet(
             if (showFavorites) {
                 TextButton(onClick = onRefreshFavorites, enabled = !isLoadingFavorites) { Text("刷新") }
             } else {
+                TextButton(onClick = onRefreshDirectory, enabled = !isLoading && !isLoadingMore) { Text("刷新") }
                 TextButton(onClick = onOpenSettings) { Text("筛选设置") }
             }
         }
@@ -1058,7 +1083,7 @@ private fun RadioStationListSheet(
                             if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
                             else Color.Transparent
                         )
-                        .clickable(enabled = station.playUrl.isNotBlank()) { onSelect(station) }
+                        .clickable(enabled = station.canAttemptPlayback) { onSelect(station) }
                         .padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
                     Box(
@@ -1096,7 +1121,7 @@ private fun RadioStationListSheet(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (station.playUrl.isBlank()) "信息暂不可用，请联网刷新收藏"
+                            text = if (!station.canAttemptPlayback) "信息暂不可用，请联网刷新收藏"
                             else listOfNotNull(
                                 station.displaySubtitle,
                                 station.displayCodecAndBitrate
@@ -1128,7 +1153,7 @@ private fun RadioStationListSheet(
                     }
                 }
             }
-            if (!listLoading && (!showFavorites || listError != null)) {
+            if (!listLoading && (!showFavorites || listError != null) && (showFavorites || !isLoading)) {
                 item(key = "pagination") {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1146,6 +1171,9 @@ private fun RadioStationListSheet(
                                     onClick = if (showFavorites) onRefreshFavorites else onRetry,
                                     enabled = !showFavorites || !isLoadingFavorites,
                                 ) { Text("重试") }
+                                if (!showFavorites && hasMore) {
+                                    TextButton(onClick = onLoadMore) { Text("加载更多电台") }
+                                }
                             }
                             !showFavorites && isLoadingMore -> CircularProgressIndicator(
                                 modifier = Modifier.size(24.dp),

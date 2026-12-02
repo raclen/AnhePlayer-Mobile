@@ -208,12 +208,8 @@ fun SelectionMediaMetadataMenu(
             }
         }
 
-        if (selection.any { com.dd3boh.outertune.source.SourceCapabilities.canDownload(it) }) DownloadGridMenu(
+        if (selection.any { com.dd3boh.outertune.source.SourceCapabilities.canDownload(it) }) RemoveDownloadsGridMenu(
             state = downloadState,
-            onDownload = {
-                val songs = selection.filterNot { it.isLocal }
-                downloadUtil.download(songs)
-            },
             onRemoveDownload = {
                 showRemoveDownloadDialog = true
             }

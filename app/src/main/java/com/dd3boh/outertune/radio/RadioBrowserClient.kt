@@ -11,6 +11,7 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -48,6 +49,8 @@ object RadioBrowserClient {
     @Serializable
     private data class ServerItem(val name: String = "", val ip: String? = null)
 
+    private data class DirectoryResponse(val body: String, val canCache: Boolean)
+
     suspend fun discoverServers(): List<String> = withContext(Dispatchers.IO) {
         try {
             val request = Request.Builder()
@@ -56,7 +59,7 @@ object RadioBrowserClient {
                 .header("Accept", "application/json")
                 .build()
 
-            val list = json.decodeFromString<List<ServerItem>>(requestBody(request))
+            val list = json.decodeFromString<List<ServerItem>>(requestBody(request).body)
             val discovered = list.map { it.name.trim() }.filter { it.isNotBlank() }
             if (discovered.isNotEmpty()) {
                 preferredBaseUrl = "https://${discovered.first()}"
@@ -65,7 +68,7 @@ object RadioBrowserClient {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Server discovery failed, using fallback servers", e)
+            Log.w(TAG, "Server discovery failed: ${e.javaClass.simpleName}")
         }
         defaultServers
     }
@@ -80,7 +83,7 @@ object RadioBrowserClient {
         offset: Int = 0,
     ): RadioStationPage = requestStations(
         url = { baseUrl -> stationSearchUrl(baseUrl, countryCode, language, bitrateKey, query, limit, order, offset) },
-        parse = { body -> parseStationPage(body, offset, limit) },
+        parse = { response -> parseStationPage(response.body, offset, limit).copy(canCache = response.canCache) },
     )
 
     suspend fun fetchStationsByUuid(uuids: Set<String>): List<RadioStation> = withContext(Dispatchers.IO) {
@@ -90,11 +93,34 @@ object RadioBrowserClient {
             val ids = batch.toSet()
             stations += requestStations(
                 url = { baseUrl -> stationsByUuidUrl(baseUrl, ids) },
-                parse = { body -> parseFavoriteStations(body, ids) },
+                parse = { response -> parseFavoriteStations(response.body, ids) },
             )
         }
         stations.distinctBy { it.stationUuid }
     }
+
+    internal suspend fun resolveStationStream(uuid: String): RadioStation = requestStations(
+        url = { baseUrl -> stationByUuidUrl(baseUrl, uuid) },
+        parse = { response ->
+            parseStationStream(response.body, uuid) ?: throw IOException("No playable radio stream")
+        },
+    )
+
+    internal fun stationByUuidUrl(baseUrl: String, uuid: String): HttpUrl {
+        require(uuid.isRadioStationUuid())
+        return "$baseUrl/json/stations/byuuid/${uuid.lowercase()}".toHttpUrl()
+    }
+
+    internal fun parseStationStream(body: String, uuid: String): RadioStation? =
+        json.decodeFromString<List<RadioStation>>(body).firstNotNullOfOrNull { station ->
+            if (!station.stationUuid.equals(uuid, ignoreCase = true) || station.lastCheckOk != 1) {
+                return@firstNotNullOfOrNull null
+            }
+            val url = sequenceOf(station.urlResolved, station.url)
+                .mapNotNull { it.trim().toHttpUrlOrNull() }
+                .firstOrNull { it.username.isEmpty() && it.password.isEmpty() }
+            url?.let { station.copy(url = "", urlResolved = it.toString()) }
+        }
 
     internal fun stationsByUuidUrl(baseUrl: String, uuids: Set<String>): HttpUrl =
         "$baseUrl/json/stations/byuuid".toHttpUrl().newBuilder()
@@ -109,7 +135,7 @@ object RadioBrowserClient {
 
     private suspend fun <T> requestStations(
         url: (String) -> HttpUrl,
-        parse: (String) -> T,
+        parse: (DirectoryResponse) -> T,
     ): T = withContext(Dispatchers.IO) {
         val candidates = listOf(preferredBaseUrl) + defaultServers.map { "https://$it" }.filter { it != preferredBaseUrl }
 
@@ -129,11 +155,12 @@ object RadioBrowserClient {
                 throw e
             } catch (e: Exception) {
                 lastException = e
-                Log.w(TAG, "Failed requesting stations from $baseUrl", e)
+                // 异常正文可能包含检索词或 URL，只记录错误类型。
+                Log.w(TAG, "Station request failed: ${e.javaClass.simpleName}")
             }
         }
 
-        Log.e(TAG, "All radio-browser mirrors failed", lastException)
+        Log.e(TAG, "All radio-browser mirrors failed")
         // 网络失败不能冒充空结果，否则分页会被误判为已经到底。
         throw IOException("暂时无法连接电台目录，请稍后重试", lastException)
     }
@@ -171,24 +198,30 @@ object RadioBrowserClient {
             urlBuilder.addQueryParameter("bitrateMax", bitrateMax.toString())
         }
         if (!query.isNullOrBlank()) {
-            urlBuilder.addQueryParameter("name", query.trim())
+            urlBuilder.addQueryParameter("name", query.trim().take(120))
         }
         return urlBuilder.build()
     }
 
     internal fun parseStationPage(body: String, offset: Int, limit: Int): RadioStationPage {
         val rawStations = json.decodeFromString<List<RadioStation>>(body)
+        require(rawStations.isEmpty() || rawStations.any { it.stationUuid.isNotBlank() })
         return RadioStationPage(
             stations = rawStations
+                .take(limit)
                 .filter { it.stationUuid.isNotBlank() && it.lastCheckOk == 1 && it.playUrl.isNotBlank() }
                 .distinctBy { it.stationUuid },
             // 偏移量和末页判定必须依据原始条数，不能使用过滤、去重后的数量。
-            nextOffset = offset + rawStations.size,
+            nextOffset = offset + rawStations.size.coerceAtMost(limit),
             hasMore = rawStations.size >= limit,
         )
     }
 
-    private suspend fun requestBody(request: Request): String = suspendCancellableCoroutine { continuation ->
+    internal fun canCacheDirectory(response: Response): Boolean = with(response.cacheControl) {
+        !noStore && !noCache && !mustRevalidate
+    }
+
+    private suspend fun requestBody(request: Request): DirectoryResponse = suspendCancellableCoroutine { continuation ->
         val call = httpClient.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
@@ -200,7 +233,7 @@ object RadioBrowserClient {
                 try {
                     val body = response.use {
                         if (!it.isSuccessful) throw IOException("HTTP error ${it.code}")
-                        it.body.string()
+                        DirectoryResponse(it.body.string(), canCacheDirectory(it))
                     }
                     if (continuation.isActive) continuation.resume(body)
                 } catch (e: Exception) {

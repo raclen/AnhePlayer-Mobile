@@ -1,5 +1,8 @@
 package com.dd3boh.outertune.radio
 
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -97,6 +100,38 @@ class RadioBrowserClientTest {
     @Test(expected = IllegalArgumentException::class)
     fun invalidResponseIsNotTreatedAsAnEmptyFinalPage() {
         RadioBrowserClient.parseStationPage("not-json", 80, 80)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun listWithNoStationRecordsIsNotTreatedAsAnEmptyPage() {
+        RadioBrowserClient.parseStationPage("""[{"message":"unexpected"}]""", 0, 80)
+    }
+
+    @Test
+    fun streamLookupUsesOnlyTheMatchedUuidAndRetainsHls() {
+        val id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        val lookup = RadioBrowserClient.stationByUuidUrl("https://de1.api.radio-browser.info", id.uppercase())
+        assertEquals("/json/stations/byuuid/$id", lookup.encodedPath)
+        assertNull(lookup.query)
+        val data = """[${station("other", "https://example.com/wrong")},
+            ${station(id, "https://example.com/offline", 0)},
+            {"stationuuid":"$id","url":"http://example.com/live","url_resolved":"file:///tmp/wrong","hls":1}]"""
+        val stream = RadioBrowserClient.parseStationStream(data, id)!!
+        assertEquals("http://example.com/live", stream.playUrl)
+        assertTrue(stream.isHlsStream)
+        assertNull(RadioBrowserClient.parseStationStream(data, ""))
+    }
+
+    @Test
+    fun httpCacheRestrictionsIncludeRepeatedHeadersAndPragma() {
+        fun response(vararg headers: Pair<String, String>): Response = Response.Builder()
+            .request(Request.Builder().url("https://de1.api.radio-browser.info").build())
+            .protocol(Protocol.HTTP_1_1).code(200).message("OK")
+            .apply { headers.forEach { (name, value) -> addHeader(name, value) } }.build()
+        assertTrue(RadioBrowserClient.canCacheDirectory(response("Cache-Control" to "max-age=900")))
+        assertFalse(RadioBrowserClient.canCacheDirectory(response("Cache-Control" to "no-store", "Cache-Control" to "public")))
+        assertFalse(RadioBrowserClient.canCacheDirectory(response("Cache-Control" to "must-revalidate")))
+        assertFalse(RadioBrowserClient.canCacheDirectory(response("Pragma" to "no-cache")))
     }
 
     @Test

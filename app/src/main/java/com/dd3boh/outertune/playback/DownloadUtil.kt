@@ -27,12 +27,12 @@ import com.dd3boh.outertune.utils.scanners.fileFromUri
 import com.dd3boh.outertune.utils.scanners.uriListFromString
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -71,10 +71,11 @@ class DownloadUtil @Inject constructor(
     /** 失败歌曲的歌信息缓存，供「重试」使用（不依赖数据库里一定存在） */
     private val failedDownloadRequests = ConcurrentHashMap<String, MediaMetadata>()
 
-    /** 下载失败提示事件：短时间内的多首失败会被合并成一批 */
-    val downloadFailures = MutableSharedFlow<List<DownloadFailure>>(extraBufferCapacity = 8)
-    private val failureBuffer = mutableListOf<DownloadFailure>()
-    private var failureFlushJob: Job? = null
+    private val _downloadFailures = MutableSharedFlow<DownloadFailure>(
+        extraBufferCapacity = 8,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val downloadFailures = _downloadFailures.asSharedFlow()
 
     var localMgr = DownloadDirectoryManagerOt(
         context,
@@ -88,10 +89,6 @@ class DownloadUtil @Inject constructor(
     )
 
     fun getDownload(songId: String): Flow<LocalDateTime?> = downloads.map { it[songId] }
-
-    fun download(songs: List<MediaMetadata>) {
-        songs.forEach(::download)
-    }
 
     fun download(song: MediaMetadata) {
         enqueueDownload(song)
@@ -357,23 +354,9 @@ class DownloadUtil @Inject constructor(
             ?: context.getString(R.string.download_error_unknown)
     }
 
-    /** 记录一次下载失败，并在短暂延迟后合并成一条提示事件 */
     private fun reportDownloadFailure(mediaId: String, title: String, reason: String, retryable: Boolean = true) {
         Log.w(tag, "下载失败：$title ($mediaId) - $reason")
-        synchronized(failureBuffer) {
-            failureBuffer.removeAll { it.songId == mediaId }
-            failureBuffer.add(DownloadFailure(mediaId, title, reason, retryable))
-        }
-        failureFlushJob?.cancel()
-        failureFlushJob = CoroutineScope(dlCoroutine).launch {
-            delay(FAILURE_FLUSH_DELAY_MS)
-            val batch = synchronized(failureBuffer) {
-                val snapshot = failureBuffer.toList()
-                failureBuffer.clear()
-                snapshot
-            }
-            if (batch.isNotEmpty()) downloadFailures.emit(batch)
-        }
+        _downloadFailures.tryEmit(DownloadFailure(mediaId, title, reason, retryable))
     }
 
     /**
@@ -427,9 +410,6 @@ class DownloadUtil @Inject constructor(
     companion object {
         val STATE_DOWNLOADING: LocalDateTime = Instant.ofEpochMilli(1).atZone(ZoneOffset.UTC).toLocalDateTime()
         private const val HTTP_NOT_FOUND = 404
-
-        /** 下载失败提示的合井窗口 */
-        private const val FAILURE_FLUSH_DELAY_MS = 800L
     }
 }
 

@@ -232,10 +232,6 @@ class DownloadManagerOt(
         }
     }
 
-    fun enqueueAll(pairs: List<Pair<String, String>>) {
-        pairs.forEach { (id, url) -> enqueue(id, url) }
-    }
-
     fun cancel(mediaId: String) {
         calls.remove(mediaId)?.cancel()
         jobs.remove(mediaId)?.cancel()

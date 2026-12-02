@@ -25,7 +25,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -403,18 +402,7 @@ fun AutoPlaylistScreen(
                                         }
                                     }
 
-                                    else -> {
-                                        IconButton(
-                                            onClick = {
-                                                downloadUtil.download(songs.map { it.toMediaMetadata() })
-                                            }
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.Download,
-                                                contentDescription = null
-                                            )
-                                        }
-                                    }
+                                    else -> Unit
                                 }
 
                                 IconButton(

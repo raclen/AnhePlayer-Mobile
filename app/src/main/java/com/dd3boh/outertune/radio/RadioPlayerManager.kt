@@ -28,14 +28,17 @@ import com.dd3boh.outertune.utils.AppLogManager
 import com.dd3boh.outertune.utils.CoilBitmapLoader
 import com.dd3boh.outertune.utils.dataStore
 import com.dd3boh.outertune.utils.get
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -85,6 +88,7 @@ object RadioPlayerManager {
     private const val MAX_RETRIES = 5
     private var retryJob: Job? = null
     private var stallWatchdogJob: Job? = null
+    private var streamLookupJob: Job? = null
 
     fun updateStationList(list: List<RadioStation>, index: Int) {
         stationList = list
@@ -202,8 +206,7 @@ object RadioPlayerManager {
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
-                    Log.e(TAG, "Radio player error: ${error.errorCodeName}", error)
-                    AppLogManager.e(TAG, "Radio player error: ${error.errorCodeName} - ${error.message}", error)
+                    AppLogManager.e(TAG, "Radio player error: ${error.errorCodeName}")
                     handlePlaybackError(error)
                 }
             })
@@ -277,22 +280,55 @@ object RadioPlayerManager {
     }
 
     fun play(station: RadioStation, isRetry: Boolean = false) {
+        val player = exoPlayer ?: return
+        streamLookupJob?.cancel()
+        streamLookupJob = null
         if (!isRetry) {
             retryCount = 0
             retryJob?.cancel()
             stopStallWatchdog()
-            AppLogManager.i(TAG, "Play station: ${station.name} (${station.playUrl})")
-        } else {
-            AppLogManager.i(TAG, "Reconnecting station: ${station.name} (${station.playUrl}), attempt: $retryCount")
         }
-        val player = exoPlayer ?: return
-        val url = station.playUrl
-        if (url.isBlank()) {
+        if (station.playUrl.isNotBlank()) {
+            playResolved(player, station, isRetry)
+            return
+        }
+        if (!station.canAttemptPlayback) {
             _playbackState.value = RadioPlaybackState.ERROR
             _errorMessage.value = "该电台没有可用的播放地址"
             return
         }
 
+        // 缓存快照没有直播 URL，选台时才按 UUID 联网解析。停止或换台会取消旧请求。
+        player.stop()
+        player.clearMediaItems()
+        _currentStation.value = station
+        _playbackState.value = RadioPlaybackState.BUFFERING
+        _errorMessage.value = null
+        streamLookupJob = CoroutineScope(Dispatchers.Main).launch {
+            try {
+                val resolved = withTimeoutOrNull(20_000L) {
+                    RadioBrowserClient.resolveStationStream(station.stationUuid)
+                }
+                ensureActive()
+                if (resolved == null) {
+                    _playbackState.value = RadioPlaybackState.ERROR
+                    _errorMessage.value = "电台连接超时，直播需要联网，请稍后重试"
+                } else {
+                    playResolved(player, station.copy(
+                        urlResolved = resolved.playUrl, hls = resolved.hls, favicon = resolved.favicon ?: station.favicon,
+                    ), isRetry)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _playbackState.value = RadioPlaybackState.ERROR
+                _errorMessage.value = "无法获取直播地址，请检查网络或切换电台"
+            }
+        }
+    }
+
+    private fun playResolved(player: ExoPlayer, station: RadioStation, isRetry: Boolean) {
+        AppLogManager.i(TAG, if (isRetry) "Reconnecting radio, attempt: $retryCount" else "Starting radio playback")
         _currentStation.value = station
         _playbackState.value = RadioPlaybackState.BUFFERING
         if (!isRetry) {
@@ -320,7 +356,7 @@ object RadioPlayerManager {
                 .setArtworkUri(station.favicon?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) })
                 .build()
 
-            val uri = Uri.parse(url)
+            val uri = Uri.parse(station.playUrl)
             val builder = MediaItem.Builder()
                 .setUri(uri)
                 .setMediaId(station.stationUuid)
@@ -336,7 +372,7 @@ object RadioPlayerManager {
             player.prepare()
             player.playWhenReady = true
         } catch (e: Exception) {
-            Log.e(TAG, "Error starting playback for ${station.name}", e)
+            Log.e(TAG, "Error starting radio playback: ${e.javaClass.simpleName}")
             _playbackState.value = RadioPlaybackState.ERROR
             _errorMessage.value = e.toFriendlyMessage()
         }
@@ -344,6 +380,7 @@ object RadioPlayerManager {
 
     fun togglePlay() {
         val player = exoPlayer ?: return
+        if (streamLookupJob?.isActive == true) return
         if (player.isPlaying) {
             player.pause()
         } else {
@@ -369,12 +406,18 @@ object RadioPlayerManager {
     }
 
     fun pause() {
+        val resolving = streamLookupJob?.isActive == true
+        streamLookupJob?.cancel()
+        streamLookupJob = null
         retryJob?.cancel()
         stopStallWatchdog()
         exoPlayer?.pause()
+        if (resolving) _playbackState.value = RadioPlaybackState.PAUSED
     }
 
     fun stop() {
+        streamLookupJob?.cancel()
+        streamLookupJob = null
         retryJob?.cancel()
         stopStallWatchdog()
         retryCount = 0

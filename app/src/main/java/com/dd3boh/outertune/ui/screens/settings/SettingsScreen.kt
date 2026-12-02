@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
@@ -158,6 +159,12 @@ fun SettingsScreen(
                 description = stringResource(R.string.grp_download_storage_description),
                 icon = { Icon(Icons.Rounded.Download, null) },
                 onClick = { navController.navigate("settings/storage") }
+            )
+            PreferenceEntry(
+                title = { Text("备份与同步") },
+                description = "WebDAV 云端备份与多端歌单同步",
+                icon = { Icon(Icons.Rounded.CloudSync, null) },
+                onClick = { navController.navigate("settings/backup") }
             )
         }
         Spacer(modifier = Modifier.height(16.dp))

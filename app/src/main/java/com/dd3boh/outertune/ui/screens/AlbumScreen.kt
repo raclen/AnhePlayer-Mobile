@@ -28,7 +28,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material3.Button
@@ -305,20 +304,7 @@ fun AlbumScreen(
                                     }
                                 }
 
-                                else -> {
-                                    IconButton(
-                                        onClick = {
-                                            val songs =
-                                                albumWithSongsLocal.songs.map { it.toMediaMetadata() }
-                                            downloadUtil.download(songs)
-                                        }
-                                    ) {
-                                        Icon(
-                                            Icons.Rounded.Download,
-                                            contentDescription = null
-                                        )
-                                    }
-                                }
+                                else -> Unit
                             }
                         }
 

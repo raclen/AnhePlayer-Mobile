@@ -27,7 +27,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
@@ -39,7 +38,6 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -58,7 +56,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -87,10 +84,8 @@ import androidx.compose.ui.util.fastAny
 import androidx.compose.ui.util.fastSumBy
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.media3.exoplayer.offline.Download
 import androidx.navigation.NavController
 import com.dd3boh.outertune.LocalDatabase
-import com.dd3boh.outertune.LocalDownloadUtil
 import com.dd3boh.outertune.LocalMenuState
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.LocalPlayerConnection
@@ -158,7 +153,6 @@ fun LocalPlaylistScreen(
     val database = LocalDatabase.current
     val playerConnection = LocalPlayerConnection.current ?: return
     val snackbarHostState = LocalSnackbarHostState.current
-    val downloadUtil = LocalDownloadUtil.current
     val playlistWithSongs by viewModel.playlistWithSongs.collectAsState()
 
     val isPlaying by playerConnection.isPlaying.collectAsState()
@@ -255,47 +249,6 @@ fun LocalPlaylistScreen(
                 }
             )
         }
-    }
-
-    var showRemoveDownloadDialog by remember {
-        mutableStateOf(false)
-    }
-
-    if (showRemoveDownloadDialog) {
-        DefaultDialog(
-            onDismiss = { showRemoveDownloadDialog = false },
-            content = {
-                Text(
-                    text = stringResource(R.string.remove_download_playlist_confirm, playlistWithSongs.first?.playlist!!.name),
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.padding(horizontal = 18.dp)
-                )
-            },
-            buttons = {
-                TextButton(
-                    onClick = { showRemoveDownloadDialog = false }
-                ) {
-                    Text(text = stringResource(android.R.string.cancel))
-                }
-
-                TextButton(
-                    onClick = {
-                        showRemoveDownloadDialog = false
-                        if (!editable) {
-                            database.transaction {
-                                playlistWithSongs.first?.id?.let { clearPlaylist(it) }
-                            }
-                        }
-
-                        playlistWithSongs.second.forEach { song ->
-                            downloadUtil.delete(song.song.id)
-                        }
-                    }
-                ) {
-                    Text(text = stringResource(android.R.string.ok))
-                }
-            }
-        )
     }
 
     var showDeletePlaylistDialog by remember {
@@ -407,7 +360,6 @@ fun LocalPlaylistScreen(
                                         playlist = playlist,
                                         songs = playlistWithSongs.second,
                                         onShowEditDialog = { showEditDialog = true },
-                                        onShowRemoveDownloadDialog = { showRemoveDownloadDialog = true },
                                         snackbarHostState = snackbarHostState,
                                         modifier = Modifier
                                     )
@@ -530,7 +482,6 @@ fun LocalPlaylistScreen(
                         playlist = playlist,
                         songs = playlistWithSongs.second,
                         onShowEditDialog = { showEditDialog = true },
-                        onShowRemoveDownloadDialog = { showRemoveDownloadDialog = true },
                         snackbarHostState = snackbarHostState,
                         modifier = Modifier,
                         thumbnailSizeDp = 104.dp,
@@ -645,7 +596,6 @@ fun LocalPlaylistHeader(
     playlist: Playlist,
     songs: List<PlaylistSong>,
     onShowEditDialog: () -> Unit,
-    onShowRemoveDownloadDialog: () -> Unit,
     snackbarHostState: SnackbarHostState,
     modifier: Modifier,
     thumbnailSizeDp: Dp = AlbumThumbnailSize,
@@ -658,19 +608,6 @@ fun LocalPlaylistHeader(
     val playlistLength = remember(songs) {
         songs.fastSumBy { it.song.song.duration }
     }
-
-    val downloadUtil = LocalDownloadUtil.current
-    var downloadState by remember {
-        mutableIntStateOf(Download.STATE_STOPPED)
-    }
-
-//    LaunchedEffect(songs) {
-//        val songs = songs.filterNot { it.song.song.isLocal }
-//        if (songs.isEmpty()) return@LaunchedEffect
-//        downloadUtil.downloads.collect { downloads ->
-//            downloadState = getDownloadState(songs.map { downloads[it.song.id] })
-//        }
-//    }
 
     Column(
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -736,47 +673,6 @@ fun LocalPlaylistHeader(
                     }
 
                     if (songs.any { !it.song.song.isLocal }) {
-                        if (songs.any { com.dd3boh.outertune.source.SourceCapabilities.canDownload(it.song.song.source, it.song.song.isLocal) }) when (downloadState) {
-                            Download.STATE_COMPLETED -> {
-                                IconButton(
-                                    onClick = onShowRemoveDownloadDialog
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.OfflinePin,
-                                        contentDescription = null
-                                    )
-                                }
-                            }
-
-                            Download.STATE_DOWNLOADING -> {
-                                IconButton(
-                                    onClick = {
-                                        songs.forEach { song ->
-                                            downloadUtil.delete(song.song.id)
-                                        }
-                                    }
-                                ) {
-                                    CircularProgressIndicator(
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                }
-                            }
-
-                            else -> {
-                                IconButton(
-                                    onClick = {
-                                        downloadUtil.download(songs.map { it.song.toMediaMetadata() })
-                                    }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Download,
-                                        contentDescription = null
-                                    )
-                                }
-                            }
-                        }
-
                         IconButton(
                             onClick = {
                                 playerConnection.enqueueEnd(

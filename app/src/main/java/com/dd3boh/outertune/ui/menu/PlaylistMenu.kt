@@ -234,12 +234,8 @@ fun PlaylistMenu(
         }
 
         if (songs.fastAny { com.dd3boh.outertune.source.SourceCapabilities.canDownload(it.song.source, it.song.isLocal) }) {
-            DownloadGridMenu(
+            RemoveDownloadsGridMenu(
                 state = downloadState,
-                onDownload = {
-                    val _songs = songs.filterNot { it.song.isLocal }.map { it.toMediaMetadata() }
-                    downloadUtil.download(_songs)
-                },
                 onRemoveDownload = {
                     showRemoveDownloadDialog = true
                 }

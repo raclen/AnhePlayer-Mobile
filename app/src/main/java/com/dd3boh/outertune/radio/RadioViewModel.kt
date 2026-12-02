@@ -61,6 +61,15 @@ class RadioViewModel @Inject constructor(
     private val _loadError = MutableStateFlow<String?>(null)
     val loadError: StateFlow<String?> = _loadError.asStateFlow()
 
+    private val _cachedAt = MutableStateFlow<Long?>(null)
+    val cachedAt: StateFlow<Long?> = _cachedAt.asStateFlow()
+
+    private val _hasDirectory = MutableStateFlow(false)
+    val hasDirectory: StateFlow<Boolean> = _hasDirectory.asStateFlow()
+
+    private val directoryCache = RadioDirectoryCache.inDirectory(context.cacheDir)
+    private val directoryPages = linkedMapOf<DirectoryRequest, RadioDirectoryCache.Result>()
+    private var failedRequest: DirectoryRequest? = null
     private var loadJob: Job? = null
     private var stationSearch: StationSearch? = null
     private var nextOffset = 0
@@ -90,7 +99,27 @@ class RadioViewModel @Inject constructor(
             order = order,
             offset = offset,
         )
+
+        fun key(offset: Int, order: String) = RadioDirectoryCache.key(
+            RadioBrowserClient.stationSearchUrl(
+                baseUrl = "https://de1.api.radio-browser.info",
+                countryCode = country,
+                language = language,
+                bitrateKey = bitrate,
+                query = query,
+                limit = PAGE_SIZE,
+                order = order,
+                offset = offset,
+            ),
+        )
     }
+
+    private data class DirectoryRequest(
+        val search: StationSearch,
+        val order: String = "clickcount",
+        val offset: Int = 0,
+        val append: Boolean = false,
+    )
 
     /**
      * 自动跳过计数：某些电台已停播或流地址失效，连续切台失败时跳过它们，
@@ -158,25 +187,32 @@ class RadioViewModel @Inject constructor(
         viewModelScope.launch {
             // 合并筛选配置，避免初始化时三个监听各自发起一次网络请求。
             combine(bitratePref, countryPref, languagePref) { _, _, _ -> Unit }
-                .collect { refreshStations() }
+                .collect { loadStations() }
         }
     }
 
     fun refreshStations(shuffleOrder: Boolean = false) {
-        loadStations(shuffleOrder = shuffleOrder)
+        loadStations(shuffleOrder = shuffleOrder, force = true)
     }
 
-    private fun loadStations(shuffleOrder: Boolean = false, searchDelayMillis: Long = 0) {
-        loadJob?.cancel()
-        val query = _searchQuery.value.trim().ifBlank { null }
-        _isLoading.value = true
-        _isLoadingMore.value = false
+    private fun clearDirectory() {
+        directoryPages.clear()
+        _hasDirectory.value = false
+        _cachedAt.value = null
         _hasMore.value = false
-        _loadError.value = null
         _stations.value = emptyList()
         stationSearch = null
         nextOffset = 0
-        // 候选列表独立加载，不清空正在使用的播放队列。
+    }
+
+    private fun loadStations(shuffleOrder: Boolean = false, searchDelayMillis: Long = 0, force: Boolean = false) {
+        loadJob?.cancel()
+        val query = _searchQuery.value.trim().take(120).ifBlank { null }
+        _isLoading.value = true
+        _isLoadingMore.value = false
+        _loadError.value = null
+        failedRequest = null
+        if (!force) clearDirectory()
 
         loadJob = viewModelScope.launch {
             try {
@@ -188,21 +224,8 @@ class RadioViewModel @Inject constructor(
                     query = query,
                 )
                 val order = if (shuffleOrder) "random" else "clickcount"
-                val page = search.fetch(order = order)
-                val lastUuid = context.dataStore.get(RadioLastStationUuidKey, "")
-                currentCoroutineContext().ensureActive()
-
-                stationSearch = search
-                currentOrder = order
-                nextOffset = page.nextOffset
-                _hasMore.value = page.hasMore
-                _stations.value = page.stations
-                if (!isFavoriteQueue && (queueSearch == search || RadioPlayerManager.currentStation.value == null)) {
-                    queueSearch = search
-                    val playingUuid = RadioPlayerManager.currentStation.value?.stationUuid ?: lastUuid
-                    val index = page.stations.indexOfFirst { it.stationUuid == playingUuid }.coerceAtLeast(0)
-                    updateStationQueue(page.stations, index)
-                }
+                if (stationSearch != search) clearDirectory()
+                loadDirectoryPage(DirectoryRequest(search, order), force)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -219,34 +242,88 @@ class RadioViewModel @Inject constructor(
         val search = stationSearch ?: return
         // 随机首批没有稳定的分页顺序，继续浏览时从热门目录起点补齐并去重。
         val offset = if (currentOrder == "random") 0 else nextOffset
-        _isLoadingMore.value = true
+        launchDirectoryPage(DirectoryRequest(search, offset = offset, append = true), force = false)
+    }
+
+    fun retryDirectory() {
+        if (_isLoading.value || _isLoadingMore.value) return
+        val request = failedRequest
+        if (request == null) refreshStations()
+        else launchDirectoryPage(request, force = true)
+    }
+
+    private fun launchDirectoryPage(request: DirectoryRequest, force: Boolean) {
+        _isLoading.value = !request.append
+        _isLoadingMore.value = request.append
         _loadError.value = null
+        failedRequest = null
         loadJob = viewModelScope.launch {
             try {
-                val page = search.fetch(offset = offset)
-                currentCoroutineContext().ensureActive()
-                val result = (_stations.value + page.stations).distinctBy { it.stationUuid }
-                _stations.value = result
-                nextOffset = page.nextOffset
-                currentOrder = "clickcount"
-                _hasMore.value = page.hasMore
-                if (!isFavoriteQueue && queueSearch == search) {
-                    updateStationQueue(result, _currentIndex.value)
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                _loadError.value = "更多电台加载失败，请检查网络后重试"
+                loadDirectoryPage(request, force)
             } finally {
-                if (currentCoroutineContext().isActive) _isLoadingMore.value = false
+                if (currentCoroutineContext().isActive) {
+                    _isLoading.value = false
+                    _isLoadingMore.value = false
+                }
             }
+        }
+    }
+
+    private suspend fun loadDirectoryPage(request: DirectoryRequest, force: Boolean) {
+        try {
+            val lastUuid = context.dataStore.get(RadioLastStationUuidKey, "")
+            val result = directoryCache.load(
+                key = request.search.key(request.offset, request.order),
+                offset = request.offset,
+                limit = PAGE_SIZE,
+                force = force,
+                onCached = { cached ->
+                    if (request.append || directoryPages.isEmpty()) applyDirectoryPage(request, cached, lastUuid)
+                },
+            ) { request.search.fetch(request.offset, request.order) }
+            currentCoroutineContext().ensureActive()
+            applyDirectoryPage(request, result, lastUuid)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            failedRequest = request
+            if (request.append && request !in directoryPages) _hasMore.value = false
+            _loadError.value = if (request.append) "更多电台加载失败，请检查网络后重试"
+            else "电台加载失败，请检查网络后重试"
+        }
+    }
+
+    private fun applyDirectoryPage(request: DirectoryRequest, result: RadioDirectoryCache.Result, lastUuid: String) {
+        if (!request.append) directoryPages.clear()
+        directoryPages[request] = result
+        val visible = directoryPages.values.flatMap { it.page.stations }.distinctBy { it.stationUuid }
+        val (lastRequest, lastPage) = directoryPages.entries.last()
+        stationSearch = request.search
+        currentOrder = lastRequest.order
+        nextOffset = lastPage.page.nextOffset
+        _hasMore.value = lastPage.page.hasMore
+        _cachedAt.value = directoryPages.values.mapNotNull { it.cachedAt }.minOrNull()
+        _hasDirectory.value = true
+        _stations.value = visible
+
+        // 刷新不替换已选的收听队列；原本可随目录续页的队列只追加新台。
+        val playing = RadioPlayerManager.currentStation.value
+        if (!isFavoriteQueue && playing == null) {
+            queueSearch = request.search
+            updateStationQueue(visible, visible.indexOfFirst { it.stationUuid == lastUuid })
+        } else if (!isFavoriteQueue && request.append && queueSearch == request.search) {
+            val queue = (_playbackStations.value + result.page.stations).distinctBy { it.stationUuid }
+            updateStationQueue(queue, queue.indexOfFirst { it.stationUuid == playing?.stationUuid })
         }
     }
 
     fun onSearchQueryChange(query: String) {
         if (_searchQuery.value == query) return
+        val previous = _searchQuery.value.trim().take(120)
         _searchQuery.value = query
-        loadStations(searchDelayMillis = if (query.isBlank()) 0 else SEARCH_DELAY_MILLIS)
+        if (previous != query.trim().take(120)) {
+            loadStations(searchDelayMillis = if (query.isBlank()) 0 else SEARCH_DELAY_MILLIS)
+        }
     }
 
     /**
@@ -264,7 +341,7 @@ class RadioViewModel @Inject constructor(
     }
 
     fun selectFavoriteStation(station: RadioStation) {
-        val list = favoriteStations.value.filter { it.playUrl.isNotBlank() }
+        val list = favoriteStations.value.filter { it.canAttemptPlayback }
         val index = list.indexOfFirst { it.stationUuid == station.stationUuid }
         if (index < 0) return
         autoSkipRemaining = 0
@@ -335,7 +412,9 @@ class RadioViewModel @Inject constructor(
         _favoritesError.value = null
         favoriteLoadJob = viewModelScope.launch {
             try {
-                cacheFavoriteStations(_stations.value + _playbackStations.value + listOfNotNull(RadioPlayerManager.currentStation.value))
+                val known = _stations.value + _playbackStations.value + listOfNotNull(RadioPlayerManager.currentStation.value)
+                // 浏览得到的无地址快照不能覆盖已有的收藏播放信息。
+                cacheFavoriteStations(known.filter { it.playUrl.isNotBlank() })
                 val ids = context.dataStore.get(RadioFavoritesKey, emptySet()).filter { it.isNotBlank() }.sorted()
                 val foundIds = mutableSetOf<String>()
                 for (batch in ids.chunked(50)) {

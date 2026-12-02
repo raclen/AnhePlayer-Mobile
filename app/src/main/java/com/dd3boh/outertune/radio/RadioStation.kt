@@ -4,6 +4,10 @@ import androidx.compose.runtime.Immutable
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+private val stationUuidPattern = Regex("[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+
+internal fun String.isRadioStationUuid(): Boolean = stationUuidPattern.matches(this)
+
 @Immutable
 @Serializable
 data class RadioStation(
@@ -23,9 +27,14 @@ data class RadioStation(
     val votes: Int = 0,
     @SerialName("clickcount") val clickCount: Int = 0,
     @SerialName("lastcheckok") val lastCheckOk: Int = 1,
+    val requiresStreamLookup: Boolean = false,
 ) {
     val playUrl: String
         get() = urlResolved.trim().ifBlank { url.trim() }
+
+    // 缓存里的频道只有 UUID 和元数据；过时的收藏占位项仍不可选。
+    val canAttemptPlayback: Boolean
+        get() = playUrl.isNotBlank() || (requiresStreamLookup && lastCheckOk == 1 && stationUuid.isRadioStationUuid())
 
     /**
      * 是否 HLS 流。
@@ -62,4 +71,5 @@ data class RadioStationPage(
     val stations: List<RadioStation>,
     val nextOffset: Int,
     val hasMore: Boolean,
+    val canCache: Boolean = true,
 )

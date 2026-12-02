@@ -145,11 +145,10 @@ fun LazyGridScope.GridMenuItem(
 
 
 
-fun LazyGridScope.DownloadGridMenu(
-    @Download.State state: Int?,
+fun LazyGridScope.RemoveDownloadsGridMenu(
+    @Download.State state: Int,
     onRemoveDownload: () -> Unit,
-    onDownload: () -> Unit,
-) {
+): Boolean {
     when (state) {
         Download.STATE_COMPLETED -> {
             GridMenuItem(
@@ -172,14 +171,9 @@ fun LazyGridScope.DownloadGridMenu(
             )
         }
 
-        else -> {
-            GridMenuItem(
-                icon = Icons.Rounded.Download,
-                title = R.string.action_download,
-                onClick = onDownload
-            )
-        }
+        else -> return false
     }
+    return true
 }
 
 fun LazyGridScope.DownloadGridMenu(
@@ -187,36 +181,12 @@ fun LazyGridScope.DownloadGridMenu(
     onRemoveDownload: () -> Unit,
     onDownload: () -> Unit,
 ) {
-    val state = getDownloadState(localDateTime)
-    when (state) {
-        Download.STATE_COMPLETED -> {
-            GridMenuItem(
-                icon = Icons.Rounded.OfflinePin,
-                title = R.string.remove_download,
-                onClick = onRemoveDownload
-            )
-        }
-
-        Download.STATE_QUEUED, Download.STATE_DOWNLOADING -> {
-            GridMenuItem(
-                icon = {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(24.dp),
-                        strokeWidth = 2.dp
-                    )
-                },
-                title = R.string.downloading,
-                onClick = onRemoveDownload
-            )
-        }
-
-        else -> {
-            GridMenuItem(
-                icon = Icons.Rounded.Download,
-                title = R.string.action_download,
-                onClick = onDownload
-            )
-        }
+    if (!RemoveDownloadsGridMenu(getDownloadState(localDateTime), onRemoveDownload)) {
+        GridMenuItem(
+            icon = Icons.Rounded.Download,
+            title = R.string.action_download,
+            onClick = onDownload
+        )
     }
 }
 

@@ -175,6 +175,7 @@ import com.dd3boh.outertune.ui.screens.search.SearchBarContainer
 import com.dd3boh.outertune.ui.screens.settings.AboutScreen
 import com.dd3boh.outertune.ui.screens.settings.AppearanceSettings
 import com.dd3boh.outertune.ui.screens.settings.AttributionScreen
+import com.dd3boh.outertune.ui.screens.settings.BackupSettingsScreen
 import com.dd3boh.outertune.ui.screens.settings.EqualizerScreen
 import com.dd3boh.outertune.ui.screens.settings.LibrariesScreen
 import com.dd3boh.outertune.ui.screens.settings.LocalFoldersSettings
@@ -211,6 +212,9 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var downloadUtil: DownloadUtil
 
+    @Inject
+    lateinit var webDavSyncManager: com.dd3boh.outertune.backup.WebDavSyncManager
+
     lateinit var connectivityObserver: NetworkConnectivityObserver
 
     private var playerConnection by mutableStateOf<PlayerConnection?>(null)
@@ -246,6 +250,7 @@ class MainActivity : ComponentActivity() {
         observeAudioPermission(checkSelfPermission(MEDIA_PERMISSION_LEVEL) == PackageManager.PERMISSION_GRANTED)
         appUpdateViewModel.checkAutomatically()
         com.dd3boh.outertune.source.kugou.KugouConcept.onForeground()
+        webDavSyncManager.onAppForeground()
     }
 
     override fun onPause() {
@@ -298,6 +303,7 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        webDavSyncManager.start()
         lastObservedAudioPermission = checkSelfPermission(MEDIA_PERMISSION_LEVEL) == PackageManager.PERMISSION_GRANTED
         permissionScanPending = savedInstanceState?.getBoolean("pendingPermissionScan") == true &&
             lastObservedAudioPermission == true
@@ -398,24 +404,15 @@ class MainActivity : ComponentActivity() {
 
             // 下载失败提示：以前下载失败是静默的，用户看不到任何反馈
             LaunchedEffect(Unit) {
-                downloadUtil.downloadFailures.collect { failures ->
-                    if (failures.isEmpty()) return@collect
-
-                    val first = failures.first()
-                    val message = if (failures.size == 1) {
-                        getString(R.string.download_failed_single, first.title, first.reason)
-                    } else {
-                        getString(R.string.download_failed_multiple, failures.size, first.title, first.reason)
-                    }
-
+                downloadUtil.downloadFailures.collect { failure ->
                     val result = snackbarHostState.showSnackbar(
-                        message = message,
-                        actionLabel = getString(R.string.download_retry).takeIf { failures.any { it.retryable } },
+                        message = getString(R.string.download_failed_single, failure.title, failure.reason),
+                        actionLabel = getString(R.string.download_retry).takeIf { failure.retryable },
                         withDismissAction = true,
                         duration = SnackbarDuration.Long,
                     )
                     if (result == SnackbarResult.ActionPerformed) {
-                        failures.filter { it.retryable }.forEach { downloadUtil.retryFailedDownload(it.songId) }
+                        downloadUtil.retryFailedDownload(failure.songId)
                     }
                 }
             }
@@ -796,6 +793,9 @@ class MainActivity : ComponentActivity() {
                                     }
                                     composable("settings/storage") {
                                         StorageSettings(navController, scrollBehavior)
+                                    }
+                                    composable("settings/backup") {
+                                        BackupSettingsScreen(navController, scrollBehavior)
                                     }
                                     composable("settings/local") {
                                         LocalFoldersSettings(navController, scrollBehavior)
