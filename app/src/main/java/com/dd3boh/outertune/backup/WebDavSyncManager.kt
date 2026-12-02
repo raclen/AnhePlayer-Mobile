@@ -142,11 +142,21 @@ class WebDavSyncManager @Inject constructor(
             val prefs = context.dataStore.data.first()
             val creds = readCredentials(prefs) ?: error("请先完整填写 WebDAV 地址、账号和密码")
             val localData = buildLocalBackupData()
-            val encoded = PlaylistBackupMapper.encodeBackupJson(localData)
+            val remoteSheets = runCatching {
+                WebDavClient.getFile(creds.url, creds.username, creds.password)
+                    ?.let { PlaylistBackupMapper.parseBackupJson(it).musicSheets }
+            }.getOrNull()
+            val uploadSheets = if (remoteSheets != null) {
+                PlaylistBackupMapper.preparePushSheets(localData.musicSheets, remoteSheets)
+            } else {
+                localData.musicSheets
+            }
+            val uploadData = localData.copy(musicSheets = uploadSheets)
+            val encoded = PlaylistBackupMapper.encodeBackupJson(uploadData)
             WebDavClient.putFile(creds.url, creds.username, creds.password, encoded)
 
             val now = System.currentTimeMillis()
-            val hash = PlaylistBackupMapper.computeSheetsHash(localData.musicSheets)
+            val hash = PlaylistBackupMapper.computeSyncSheetsHash(localData.musicSheets)
             credentialStore.writeSyncMeta(
                 WebDavSyncMeta(
                     serverKey = computeServerKey(creds.url, creds.username),
@@ -162,8 +172,8 @@ class WebDavSyncManager @Inject constructor(
             )
             SyncSummary(
                 direction = SyncDirection.PUSH,
-                sheetsCount = localData.musicSheets.size,
-                songsCount = localData.musicSheets.sumOf { it.musicList.size },
+                sheetsCount = uploadData.musicSheets.size,
+                songsCount = uploadData.musicSheets.sumOf { it.musicList.size },
             )
         }.onFailure { err ->
             if (err is CancellationException) throw err
@@ -186,7 +196,7 @@ class WebDavSyncManager @Inject constructor(
             credentialStore.writeSyncMeta(
                 WebDavSyncMeta(
                     serverKey = computeServerKey(creds.url, creds.username),
-                    lastSyncHash = PlaylistBackupMapper.computeSheetsHash(latestLocal.musicSheets),
+                    lastSyncHash = PlaylistBackupMapper.computeSyncSheetsHash(latestLocal.musicSheets),
                     lastSyncAt = now,
                     lastDirection = direction,
                 ),
@@ -219,7 +229,7 @@ class WebDavSyncManager @Inject constructor(
             val baseHash = prevMeta?.takeIf { it.serverKey == serverKey }?.lastSyncHash
 
             val localData = buildLocalBackupData()
-            val localHash = PlaylistBackupMapper.computeSheetsHash(localData.musicSheets)
+            val localSyncHash = PlaylistBackupMapper.computeSyncSheetsHash(localData.musicSheets)
             val raw = WebDavClient.getFile(creds.url, creds.username, creds.password)
 
             val finalSheets: List<BackupSheet>
@@ -234,42 +244,50 @@ class WebDavSyncManager @Inject constructor(
                     PlaylistBackupMapper.encodeBackupJson(localData),
                 )
                 finalSheets = localData.musicSheets
-                finalHash = localHash
+                finalHash = localSyncHash
                 direction = SyncDirection.PUSH
             } else {
                 val remoteData = PlaylistBackupMapper.parseBackupJson(raw)
-                val remoteHash = PlaylistBackupMapper.computeSheetsHash(remoteData.musicSheets)
+                val remoteSyncHash = PlaylistBackupMapper.computeSyncSheetsHash(remoteData.musicSheets)
 
                 when {
-                    localHash == remoteHash -> {
-                        finalSheets = localData.musicSheets
-                        finalHash = localHash
+                    localSyncHash == remoteSyncHash -> {
+                        finalSheets = remoteData.musicSheets
+                        finalHash = localSyncHash
                         direction = SyncDirection.NOOP
                     }
 
-                    baseHash != null && localHash == baseHash -> {
+                    baseHash != null && localSyncHash == baseHash -> {
                         applyBackupSheets(remoteData.musicSheets, RestoreMode.OVERWRITE)
+                        val latestLocal = buildLocalBackupData()
                         finalSheets = remoteData.musicSheets
-                        finalHash = remoteHash
+                        finalHash = PlaylistBackupMapper.computeSyncSheetsHash(latestLocal.musicSheets)
                         direction = SyncDirection.PULL
                     }
 
-                    baseHash != null && remoteHash == baseHash -> {
+                    baseHash != null && remoteSyncHash == baseHash -> {
+                        val pushSheets = PlaylistBackupMapper.preparePushSheets(
+                            localData.musicSheets,
+                            remoteData.musicSheets,
+                        )
                         WebDavClient.putFile(
                             creds.url,
                             creds.username,
                             creds.password,
-                            PlaylistBackupMapper.encodeBackupJson(localData),
+                            PlaylistBackupMapper.encodeBackupJson(
+                                BackupData(createdAt = System.currentTimeMillis(), musicSheets = pushSheets),
+                            ),
                         )
-                        finalSheets = localData.musicSheets
-                        finalHash = localHash
+                        finalSheets = pushSheets
+                        finalHash = localSyncHash
                         direction = SyncDirection.PUSH
                     }
 
                     baseHash == null && isLocalSyncDataEmpty(localData.musicSheets) -> {
                         applyBackupSheets(remoteData.musicSheets, RestoreMode.OVERWRITE)
+                        val latestLocal = buildLocalBackupData()
                         finalSheets = remoteData.musicSheets
-                        finalHash = remoteHash
+                        finalHash = PlaylistBackupMapper.computeSyncSheetsHash(latestLocal.musicSheets)
                         direction = SyncDirection.PULL
                     }
 
@@ -278,11 +296,13 @@ class WebDavSyncManager @Inject constructor(
                             localData.musicSheets,
                             remoteData.musicSheets,
                         )
-                        val mergedHash = PlaylistBackupMapper.computeSheetsHash(mergedSheets)
-                        if (mergedHash != localHash) {
+                        val mergedSyncHash = PlaylistBackupMapper.computeSyncSheetsHash(mergedSheets)
+                        if (mergedSyncHash != localSyncHash) {
                             applyBackupSheets(mergedSheets, RestoreMode.OVERWRITE)
                         }
-                        if (mergedHash != remoteHash) {
+                        val mergedRawHash = PlaylistBackupMapper.computeSheetsHash(mergedSheets)
+                        val remoteRawHash = PlaylistBackupMapper.computeSheetsHash(remoteData.musicSheets)
+                        if (mergedRawHash != remoteRawHash) {
                             WebDavClient.putFile(
                                 creds.url,
                                 creds.username,
@@ -292,8 +312,13 @@ class WebDavSyncManager @Inject constructor(
                                 ),
                             )
                         }
+                        val latestLocal = if (mergedSyncHash != localSyncHash) {
+                            buildLocalBackupData()
+                        } else {
+                            localData
+                        }
                         finalSheets = mergedSheets
-                        finalHash = mergedHash
+                        finalHash = PlaylistBackupMapper.computeSyncSheetsHash(latestLocal.musicSheets)
                         direction = SyncDirection.MERGE
                     }
                 }
@@ -422,6 +447,10 @@ class WebDavSyncManager @Inject constructor(
                     it.id != PlaylistBackupMapper.RADIO_FAVORITE_SHEET_ID &&
                     it.id != PlaylistEntity.LIKED_PLAYLIST_ID &&
                     it.id != PlaylistEntity.DOWNLOADED_PLAYLIST_ID
+            }.filter { sheet ->
+                // 全部由桌面本地音频等非 Android 条目构成的歌单不在本机创建空壳歌单
+                sheet.musicList.isEmpty() ||
+                    sheet.musicList.any { PlaylistBackupMapper.jsonItemToMediaMetadata(it) != null }
             }
 
             val existingLiked = database.likedSongsByCreateDateAsc().first()
@@ -446,11 +475,18 @@ class WebDavSyncManager @Inject constructor(
                 if (favoriteSheet != null || mode == RestoreMode.OVERWRITE) {
                     val targetLiked = favoriteSheet?.musicList
                         ?.mapNotNull(PlaylistBackupMapper::jsonItemToMediaMetadata)
+                        ?.distinctBy { it.id }
                         .orEmpty()
                     val targetLikedIds = targetLiked.mapTo(HashSet()) { it.id }
+                    val baseLikedTime = LocalDateTime.now().minusSeconds(targetLiked.size.toLong())
 
-                    targetLiked.forEach { metadata ->
-                        upsertOnlineSong(metadata, markLiked = true)
+                    targetLiked.forEachIndexed { idx, metadata ->
+                        val orderedTime = if (mode == RestoreMode.OVERWRITE) {
+                            baseLikedTime.plusSeconds(idx.toLong())
+                        } else {
+                            null
+                        }
+                        upsertOnlineSong(metadata, markLiked = true, likedDateOverride = orderedTime)
                     }
 
                     if (mode == RestoreMode.OVERWRITE) {
@@ -572,20 +608,26 @@ class WebDavSyncManager @Inject constructor(
                 val incomingStations = radioSheet.musicList
                     .mapNotNull(PlaylistBackupMapper::backupJsonToRadioStation)
                 applyRadioFavorites(incomingStations, mode)
+            } else if (mode == RestoreMode.OVERWRITE) {
+                applyRadioFavorites(emptyList(), mode)
             }
         } finally {
             applyingRemoteSync.set(false)
         }
     }
 
-    private fun upsertOnlineSong(metadata: MediaMetadata, markLiked: Boolean) {
+    private fun upsertOnlineSong(
+        metadata: MediaMetadata,
+        markLiked: Boolean,
+        likedDateOverride: LocalDateTime? = null,
+    ) {
         val existing = database.songEntityById(metadata.id)
         if (existing == null) {
             val now = LocalDateTime.now()
             database.insert(metadata) { entity ->
                 entity.copy(
                     liked = markLiked,
-                    likedDate = if (markLiked) now else null,
+                    likedDate = if (markLiked) (likedDateOverride ?: now) else null,
                     inLibrary = now,
                 )
             }
@@ -599,7 +641,7 @@ class WebDavSyncManager @Inject constructor(
             sourceData = metadata.sourceData ?: existing.sourceData,
             thumbnailUrl = existing.thumbnailUrl ?: metadata.thumbnailUrl,
             liked = if (markLiked) true else existing.liked,
-            likedDate = if (markLiked) (existing.likedDate ?: now) else existing.likedDate,
+            likedDate = if (markLiked) (likedDateOverride ?: existing.likedDate ?: now) else existing.likedDate,
             inLibrary = existing.inLibrary ?: now,
         )
         if (updated != existing) {

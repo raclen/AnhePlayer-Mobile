@@ -1,5 +1,8 @@
 package com.dd3boh.outertune.backup
 
+import com.dd3boh.outertune.db.entities.ArtistEntity
+import com.dd3boh.outertune.db.entities.Song
+import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.radio.RadioStation
 import com.dd3boh.outertune.source.lx.lxJson
 import com.dd3boh.outertune.source.lx.toScriptMusicInfo
@@ -9,6 +12,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -166,4 +170,209 @@ class PlaylistBackupMapperTest {
         assertEquals(h1, h2)
         assertTrue(h1.isNotBlank())
     }
+
+    @Test
+    fun parsesMusicFreeStylePlatformsAndPrefixedIdsWithLosslessRoundTrip() {
+        val rawJson = """
+            {
+              "version": 1,
+              "createdAt": 1733100000000,
+              "musicSheets": [
+                {
+                  "id": "favorite",
+                  "title": "默认收藏",
+                  "musicList": [
+                    {
+                      "id": "HASH_KG_1",
+                      "platform": "酷狗音乐",
+                      "title": "浮夸",
+                      "artist": "陈奕迅",
+                      "duration": 280.6,
+                      "hash": "HASH_KG_1"
+                    },
+                    {
+                      "id": "网易云音乐@186016",
+                      "platform": "网易云音乐",
+                      "title": "晴天",
+                      "artist": "周杰伦",
+                      "artwork": "//p1.music.126.net/cover.jpg",
+                      "qualities": { "low": {}, "high": {}, "super": {} }
+                    },
+                    {
+                      "id": "tx@001ABC",
+                      "platform": "QQ音乐",
+                      "title": "稻香",
+                      "artist": "周杰伦",
+                      "media_mid": "002DEF",
+                      "raw": { "songid": 102065756, "albummid": "003ALB" }
+                    },
+                    {
+                      "id": "酷狗音乐@HASH_ONLY_ID",
+                      "title": "单ID前缀曲目",
+                      "artist": "测试歌手"
+                    },
+                    {
+                      "id": "MUSIC_998877",
+                      "platform": "酷我音乐",
+                      "title": "起风了",
+                      "artist": "买辣椒也用券"
+                    },
+                    {
+                      "id": "60054701923",
+                      "platform": "咪咕音乐",
+                      "title": "青花瓷",
+                      "artist": "周杰伦",
+                      "copyrightId": "60054701923",
+                      "contentId": "600902000006889306"
+                    },
+                    {
+                      "id": "7123456789012345678",
+                      "platform": "汽水音乐",
+                      "title": "汽水测试",
+                      "artist": "独立音乐人",
+                      "raw": { "id": "7123456789012345678", "vid": "v123" }
+                    },
+                    {
+                      "id": "CONCEPT_1",
+                      "platform": "酷狗概念版",
+                      "title": "概念版隔离曲目"
+                    }
+                  ]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = PlaylistBackupMapper.parseBackupJson(rawJson)
+        val songs = parsed.musicSheets.single().musicList.mapNotNull(PlaylistBackupMapper::jsonItemToMediaMetadata)
+        // 酷狗概念版被严格隔离排除，其余 7 首 MusicFree / 洛雪风格曲目全部成功识别
+        assertEquals(7, songs.size)
+
+        val kg = songs[0]
+        assertEquals("kg_HASH_KG_1", kg.id)
+        assertEquals("kg", kg.source)
+        assertEquals("HASH_KG_1", kg.sourceId)
+        assertEquals(280, kg.duration)
+
+        val wy = songs[1]
+        assertEquals("wy_186016", wy.id)
+        assertEquals("wy", wy.source)
+        assertEquals("186016", wy.sourceId)
+        assertEquals("https://p1.music.126.net/cover.jpg", wy.thumbnailUrl)
+        val wyScript = lxJson.parseToJsonElement(wy.sourceData!!).jsonObject.toScriptMusicInfo()
+        assertFalse(wyScript.keys.any { it.startsWith("_backup") })
+
+        val tx = songs[2]
+        assertEquals("tx_001ABC", tx.id)
+        assertEquals("tx", tx.source)
+        assertEquals("001ABC", tx.sourceId)
+        val txData = lxJson.parseToJsonElement(tx.sourceData!!).jsonObject
+        assertEquals("002DEF", txData.getValue("strMediaMid").jsonPrimitive.content)
+        assertEquals("003ALB", txData.getValue("albumMid").jsonPrimitive.content)
+        assertEquals("102065756", txData.getValue("songId").jsonPrimitive.content)
+
+        val kgPrefixed = songs[3]
+        assertEquals("kg_HASH_ONLY_ID", kgPrefixed.id)
+        assertEquals("HASH_ONLY_ID", kgPrefixed.sourceId)
+
+        val kw = songs[4]
+        assertEquals("kw_998877", kw.id)
+        assertEquals("998877", kw.sourceId)
+
+        val mg = songs[5]
+        assertEquals("mg_60054701923", mg.id)
+        assertEquals("mg", mg.source)
+
+        val qs = songs[6]
+        assertEquals("qs_7123456789012345678", qs.id)
+        assertEquals("qs", qs.source)
+
+        // 验证导出回写保留桌面端原始 platform 与 id，且不泄漏内部 _backup 字段
+        val exportedKg = PlaylistBackupMapper.songToBackupJson(kg.toDomainSong())!!
+        assertEquals("酷狗音乐", exportedKg.getValue("platform").jsonPrimitive.content)
+        assertEquals("HASH_KG_1", exportedKg.getValue("id").jsonPrimitive.content)
+        assertFalse(exportedKg.keys.any { it.startsWith("_backup") })
+
+        val exportedWy = PlaylistBackupMapper.songToBackupJson(wy.toDomainSong())!!
+        assertEquals("网易云音乐", exportedWy.getValue("platform").jsonPrimitive.content)
+        assertEquals("网易云音乐@186016", exportedWy.getValue("id").jsonPrimitive.content)
+    }
+
+    @Test
+    fun syncHashAndPushPreserveForeignDesktopItemsAndDeduplicateAcrossStyles() {
+        val mfKugou = buildJsonObject {
+            put("platform", "酷狗音乐")
+            put("id", "HASH_SAME")
+            put("title", "同曲不同源名")
+            put("artist", "歌手A")
+        }
+        val lxKugou = buildJsonObject {
+            put("platform", "kg")
+            put("id", "HASH_SAME")
+            put("title", "同曲不同源名")
+            put("artist", "歌手A")
+        }
+        val desktopLocal = buildJsonObject {
+            put("platform", "本地")
+            put("id", "D:\\Music\\local.flac")
+            put("title", "桌面本地无损")
+        }
+        val thirdPartyPlugin = buildJsonObject {
+            put("platform", "bilibili")
+            put("id", "BV1xx411c7mD")
+            put("title", "B站音频")
+        }
+        val androidNewSong = buildJsonObject {
+            put("platform", "wy")
+            put("id", "999999")
+            put("title", "安卓新增歌曲")
+            put("artist", "歌手B")
+        }
+
+        val remoteAfterDesktopUpload = listOf(
+            BackupSheet("favorite", "默认收藏", listOf(mfKugou, desktopLocal, thirdPartyPlugin)),
+            BackupSheet("__radio_favorite__", "电台收藏", emptyList()),
+            BackupSheet("desktop_local_only", "纯本地文件夹歌单", listOf(desktopLocal)),
+        )
+
+        // 模拟安卓拉取入库后再导出本地快照（仅含可识别的在线歌曲，无空电台与纯本地歌单）
+        val importedMeta = PlaylistBackupMapper.jsonItemToMediaMetadata(mfKugou)!!
+        val exportedAfterPull = PlaylistBackupMapper.songToBackupJson(importedMeta.toDomainSong())!!
+        val localAfterPull = listOf(
+            BackupSheet("favorite", "默认收藏", listOf(exportedAfterPull)),
+        )
+
+        // 拉取后双端同步基线哈希完全一致，不会在下一次同步误判为本地删除并覆盖远端
+        assertEquals(
+            PlaylistBackupMapper.computeSyncSheetsHash(remoteAfterDesktopUpload),
+            PlaylistBackupMapper.computeSyncSheetsHash(localAfterPull),
+        )
+
+        // 模拟安卓新增歌曲并推送：保留远端 "酷狗音乐" 标识，且不丢失远端本地文件与第三方插件条目
+        val localAfterAdd = listOf(
+            BackupSheet("favorite", "默认收藏", listOf(lxKugou, androidNewSong)),
+        )
+        val pushed = PlaylistBackupMapper.preparePushSheets(localAfterAdd, remoteAfterDesktopUpload)
+        assertEquals(2, pushed.size)
+        val favItems = pushed[0].musicList
+        assertEquals(4, favItems.size)
+        assertEquals("酷狗音乐", favItems[0].getValue("platform").jsonPrimitive.content)
+        assertEquals("wy", favItems[1].getValue("platform").jsonPrimitive.content)
+        assertEquals("本地", favItems[2].getValue("platform").jsonPrimitive.content)
+        assertEquals("bilibili", favItems[3].getValue("platform").jsonPrimitive.content)
+        assertEquals("desktop_local_only", pushed[1].id)
+
+        // 模拟双向合并：kg 与 酷狗音乐 识别为同一首歌不重复，且远端异构条目完整保留
+        val merged = PlaylistBackupMapper.mergeBackupSheets(localAfterAdd, remoteAfterDesktopUpload)
+        val mergedFav = merged.first { it.id == "favorite" }.musicList
+        assertEquals(4, mergedFav.size)
+        assertEquals("酷狗音乐", mergedFav[0].getValue("platform").jsonPrimitive.content)
+    }
+
+    private fun MediaMetadata.toDomainSong(): Song = Song(
+        song = toSongEntity(),
+        artists = artists.mapIndexed { index, artist ->
+            ArtistEntity(id = "artist_$index", name = artist.name)
+        },
+    )
 }

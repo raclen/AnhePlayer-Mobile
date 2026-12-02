@@ -59,12 +59,22 @@ internal val lxJson = Json {
     encodeDefaults = true
 }
 
-/** 只在脚本边界展开原始参数，数据库和 UI 继续保留带平台前缀的稳定歌曲 ID。 */
+/** 只在脚本边界展开原始参数并剥离备份同步内部字段，数据库和 UI 继续保留带平台前缀的稳定歌曲 ID。 */
 internal fun JsonObject.toScriptMusicInfo(): JsonObject {
-    val track = this["raw"] as? JsonObject ?: return this
+    val track = this["raw"] as? JsonObject
+    if (track == null) {
+        if (keys.none { it.startsWith("_backup") }) return this
+        return buildJsonObject {
+            this@toScriptMusicInfo.forEach { (key, value) ->
+                if (!key.startsWith("_backup")) put(key, value)
+            }
+        }
+    }
     return buildJsonObject {
         track.forEach { (key, value) -> put(key, value) }
-        this@toScriptMusicInfo.forEach { (key, value) -> put(key, value) }
+        this@toScriptMusicInfo.forEach { (key, value) ->
+            if (!key.startsWith("_backup")) put(key, value)
+        }
         val trackId = track["id"] ?: this@toScriptMusicInfo["songmid"]
         if (trackId != null) {
             put("id", trackId)
