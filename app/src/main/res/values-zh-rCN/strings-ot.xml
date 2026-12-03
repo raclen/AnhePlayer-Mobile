@@ -247,6 +247,11 @@
     <string name="scanner_sensitivity_L0">优先使用数据库中的第一个候选结果</string>
     <string name="download_retry">重试</string>
     <string name="download_failed_single">《%1$s》下载失败：%2$s</string>
+    <string name="download_metadata_partial">《%1$s》的原始音频已保存，但未添加歌曲信息（%2$s）。</string>
+    <string name="download_metadata_part_tags">标签写入失败</string>
+    <string name="download_metadata_part_cover">封面写入失败</string>
+    <string name="download_metadata_part_both">标签和封面写入失败</string>
+    <string name="download_metadata_part_preparation">无法准备标签写入</string>
     <string name="download_error_no_source">没有可用的音源信息</string>
     <string name="download_error_no_song">数据库里找不到这首歌</string>
     <string name="download_error_unknown">未知错误</string>

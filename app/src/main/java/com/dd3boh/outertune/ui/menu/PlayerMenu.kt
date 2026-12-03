@@ -83,6 +83,7 @@ import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.ShowLyricsKey
 import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.playback.DownloadUtil
 import com.dd3boh.outertune.ui.component.BigSeekBar
 import com.dd3boh.outertune.ui.component.BottomSheetState
 import com.dd3boh.outertune.ui.component.button.IconButton
@@ -204,7 +205,10 @@ fun PlayerMenu(
             currentFormat = currentFormat,
             currentPlayCount = librarySong?.playCount?.fastSumBy { it.count } ?: 0,
             clipboardManager = clipboardManager,
-            setVisibility = { showDetailsDialog = it }
+            setVisibility = { showDetailsDialog = it },
+            isDownloaded = !mediaMetadata.isLocal && download != DownloadUtil.STATE_DOWNLOADING &&
+                (download != null || librarySong?.song?.dateDownload != null),
+            downloadedPath = librarySong?.song?.localPath ?: mediaMetadata.localPath,
         )
     }
 

@@ -1,7 +1,6 @@
 package com.dd3boh.outertune.playback
 
 import android.content.Context
-import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import com.dd3boh.outertune.constants.AutoMatchLyricsKey
@@ -25,6 +24,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -35,6 +36,19 @@ import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
+enum class DownloadMetadataWarning {
+    TAGS, COVER, TAGS_AND_COVER, PREPARATION;
+
+    internal companion object {
+        fun fromWriteResults(tagsWritten: Boolean, coverWrittenOrNotAvailable: Boolean): DownloadMetadataWarning? = when {
+            !tagsWritten && !coverWrittenOrNotAvailable -> TAGS_AND_COVER
+            !tagsWritten -> TAGS
+            !coverWrittenOrNotAvailable -> COVER
+            else -> null
+        }
+    }
+}
+
 /** 将下载歌曲的封面和歌词写入音频文件，失败时不影响已下载文件。 */
 @Singleton
 class DownloadedMetadataWriter @Inject constructor(
@@ -44,64 +58,52 @@ class DownloadedMetadataWriter @Inject constructor(
     private val httpClient = OkHttpClient()
 
     /** 直接写入本地暂存文件（推荐路径：写入完成后再提交到 MediaStore / SAF）。 */
-    suspend fun write(file: File, song: MediaMetadata) = withContext(Dispatchers.IO) {
+    suspend fun write(file: File, song: MediaMetadata): DownloadMetadataWarning? = withContext(Dispatchers.IO) {
         val (cover, lyrics) = fetchCoverAndLyrics(song)
-        runCatching {
-            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_WRITE).use { pfd ->
-                writeToPfd(pfd, song, cover, lyrics, file.name)
-            }
-        }.onFailure { error ->
-            Log.w(TAG, "写入暂存歌曲元数据失败: ${file.name}", error)
+        currentCoroutineContext().ensureActive()
+        // 每次独立打开暂存文件；dup 虽有独立描述符，却与原描述符共享读写偏移。
+        fun openFd() = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_WRITE).detachFd()
+        val tagsWritten = attemptWrite("文本标签") {
+            val propertyMap = TagLib.getMetadata(openFd(), readPictures = false)?.propertyMap ?: HashMap()
+            propertyMap["TITLE"] = arrayOf(song.title)
+            song.artists.joinToString(" / ") { it.name }
+                .takeIf(String::isNotBlank)
+                ?.let { propertyMap["ARTIST"] = arrayOf(it) }
+            song.album?.title
+                ?.takeIf(String::isNotBlank)
+                ?.let { propertyMap["ALBUM"] = arrayOf(it) }
+            lyrics?.let { propertyMap["LYRICS"] = arrayOf(it) }
+            TagLib.savePropertyMap(openFd(), propertyMap)
         }
-    }
-
-    suspend fun write(uri: Uri, song: MediaMetadata) = withContext(Dispatchers.IO) {
-        val (cover, lyrics) = fetchCoverAndLyrics(song)
-        // 分区存储下直接打开路径会被拒绝，须通过 contentResolver 拿可写 fd。
-        runCatching {
-            context.contentResolver.openFileDescriptor(uri, "rw")?.use { pfd ->
-                writeToPfd(pfd, song, cover, lyrics, uri.toString())
-            } ?: Log.w(TAG, "无法打开可写文件描述符: $uri")
-        }.onFailure { error ->
-            Log.w(TAG, "写入下载歌曲元数据失败: $uri", error)
-        }
+        val coverWritten = cover == null || attemptWrite("封面") { TagLib.savePictures(openFd(), arrayOf(cover)) }
+        DownloadMetadataWarning.fromWriteResults(tagsWritten, coverWritten)
     }
 
     private suspend fun fetchCoverAndLyrics(song: MediaMetadata): Pair<Picture?, String?> = coroutineScope {
-        val coverDeferred = async { fetchCover(song) }
-        val lyricsDeferred = async { fetchLyrics(song) }
+        val coverDeferred = async { optionalAsset { fetchCover(song) } }
+        val lyricsDeferred = async { optionalAsset { fetchLyrics(song) } }
         coverDeferred.await() to lyricsDeferred.await()
     }
 
-    private fun writeToPfd(
-        pfd: ParcelFileDescriptor,
-        song: MediaMetadata,
-        cover: Picture?,
-        lyrics: String?,
-        targetLabel: String,
-    ) {
-        val propertyMap = TagLib.getMetadata(pfd.dup().detachFd(), readPictures = false)?.propertyMap
-            ?: HashMap()
-        propertyMap["TITLE"] = arrayOf(song.title)
-        song.artists.joinToString(" / ") { it.name }
-            .takeIf(String::isNotBlank)
-            ?.let { propertyMap["ARTIST"] = arrayOf(it) }
-        song.album?.title
-            ?.takeIf(String::isNotBlank)
-            ?.let { propertyMap["ALBUM"] = arrayOf(it) }
-        lyrics?.let { propertyMap["LYRICS"] = arrayOf(it) }
-        runCatching { TagLib.savePropertyMap(pfd.dup().detachFd(), propertyMap) }
-            .onSuccess { saved ->
-                if (!saved) Log.w(TAG, "保存文本元数据返回失败: $targetLabel")
-            }
-            .onFailure { Log.w(TAG, "保存文本元数据失败: $targetLabel", it) }
-        cover?.let { picture ->
-            runCatching { TagLib.savePictures(pfd.dup().detachFd(), arrayOf(picture)) }
-                .onSuccess { saved ->
-                    if (!saved) Log.w(TAG, "保存封面返回失败: $targetLabel")
-                }
-                .onFailure { error -> Log.w(TAG, "保存封面失败: $targetLabel", error) }
-        }
+    private suspend fun <T> optionalAsset(fetch: suspend () -> T?): T? = try {
+        fetch()
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        Log.w(TAG, "补全下载附加资源失败：${error.javaClass.simpleName}")
+        null
+    }
+
+    private fun attemptWrite(part: String, write: () -> Boolean): Boolean = try {
+        write().also { if (!it) Log.w(TAG, "写入${part}返回失败") }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        Log.w(TAG, "写入${part}失败：${error.javaClass.simpleName}")
+        false
+    } catch (error: LinkageError) {
+        Log.w(TAG, "写入${part}失败：${error.javaClass.simpleName}")
+        false
     }
 
     private suspend fun fetchCover(song: MediaMetadata): Picture? {
@@ -124,33 +126,31 @@ class DownloadedMetadataWriter @Inject constructor(
         return null
     }
 
-    private fun fetchCover(coverUrl: String): Picture? {
+    private fun fetchCover(coverUrl: String): Picture? = runCatching {
         val builder = Request.Builder()
             .url(coverUrl)
             .header("User-Agent", USER_AGENT)
             .header("Accept", "image/*,*/*")
         refererForCoverUrl(coverUrl)?.let { builder.header("Referer", it) }
         val request = builder.build()
-        return runCatching {
-            httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@use null
-                val bytes = response.body.bytes()
-                if (bytes.isEmpty()) return@use null
-                val headerMime = response.header("Content-Type")
-                    ?.substringBefore(';')
-                    ?.trim()
-                    ?.lowercase(Locale.ROOT)
-                    ?.takeIf { it.startsWith("image/") }
-                val mimeType = detectImageMimeType(bytes) ?: headerMime ?: return@use null
-                Picture(
-                    data = bytes,
-                    description = "Front Cover",
-                    pictureType = "Front Cover",
-                    mimeType = mimeType,
-                )
-            }
-        }.getOrNull()
-    }
+        httpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@use null
+            val bytes = response.body.bytes()
+            if (bytes.isEmpty()) return@use null
+            val headerMime = response.header("Content-Type")
+                ?.substringBefore(';')
+                ?.trim()
+                ?.lowercase(Locale.ROOT)
+                ?.takeIf { it.startsWith("image/") }
+            val mimeType = detectImageMimeType(bytes) ?: headerMime ?: return@use null
+            Picture(
+                data = bytes,
+                description = "Front Cover",
+                pictureType = "Front Cover",
+                mimeType = mimeType,
+            )
+        }
+    }.getOrNull()
 
     private suspend fun fetchLyrics(song: MediaMetadata): String? {
         fun String?.validLyrics() = this?.takeUnless {

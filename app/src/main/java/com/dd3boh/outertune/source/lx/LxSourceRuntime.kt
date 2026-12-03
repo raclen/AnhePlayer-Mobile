@@ -15,6 +15,7 @@ import com.dd3boh.outertune.utils.dataStore
 import com.dd3boh.outertune.utils.get
 import com.whl.quickjs.android.QuickJSLoader
 import com.whl.quickjs.wrapper.QuickJSContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -48,7 +49,6 @@ import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
@@ -64,12 +64,11 @@ object LxSourceRuntime {
 
     private lateinit var appContext: Context
     private val httpClient = OkHttpClient()
-    private val pending = ConcurrentHashMap<String, CompletableDeferred<JsonObject>>()
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
     private var context: QuickJSContext? = null
     private var loadedScriptHash: String? = null
-    private var runtimeKey: String = ""
+    private var bridge: LxBridgeDispatcher? = null
 
     fun initialize(context: Context) {
         appContext = context.applicationContext
@@ -77,51 +76,36 @@ object LxSourceRuntime {
 
     suspend fun resolve(metadata: MediaMetadata, qualityOverride: String? = null): String = withContext(Dispatchers.IO) {
         check(::appContext.isInitialized) { "洛雪音源运行时尚未初始化" }
-        val script = requireScript()
-        ensureLoaded(script)
+        val bridge = ensureLoaded(requireScript())
 
         val source = metadata.source ?: error("歌曲缺少洛雪来源信息")
         val musicInfo = metadata.sourceData?.let { lxJson.parseToJsonElement(it).jsonObject.toScriptMusicInfo() }
             ?: error("歌曲缺少洛雪音源参数")
         val requestedQuality = qualityOverride ?: appContext.dataStore.get(LxSourceQualityKey, DEFAULT_QUALITY)
         val quality = selectSupportedQuality(musicInfo, requestedQuality)
-        val requestKey = UUID.randomUUID().toString()
-        val deferred = CompletableDeferred<JsonObject>()
-        pending[requestKey] = deferred
-        val payload = buildJsonObject {
-            put("requestKey", requestKey)
-            put("data", buildJsonObject {
-                put("source", source)
-                put("action", "musicUrl")
-                put("info", buildJsonObject {
-                    put("type", quality)
-                    put("musicInfo", musicInfo)
-                })
+        val data = buildJsonObject {
+            put("source", source)
+            put("action", "musicUrl")
+            put("info", buildJsonObject {
+                put("type", quality)
+                put("musicInfo", musicInfo)
             })
         }
-        handler?.post {
-            context?.getGlobalObject()?.getJSFunction("__lx_native__")
-                ?.call(runtimeKey, "request", payload.toString())
+        val result = withTimeout(60_000) { bridge.request(data) }
+        check(result["status"]?.jsonPrimitive?.contentOrNull == "true") {
+            result["errorMessage"]?.jsonPrimitive?.contentOrNull ?: "洛雪音源解析失败"
         }
-        try {
-            val result = withTimeout(60_000) { deferred.await() }
-            check(result["status"]?.jsonPrimitive?.contentOrNull == "true") {
-                result["errorMessage"]?.jsonPrimitive?.contentOrNull ?: "洛雪音源解析失败"
-            }
-            result["result"]?.jsonObject
-                ?.get("data")?.jsonObject
-                ?.get("url")?.jsonPrimitive?.contentOrNull
-                ?.also { url ->
-                    runCatching { URI(url).scheme?.lowercase() }.getOrNull()?.let { scheme ->
-                        Log.i(TAG, "音源播放地址协议: $scheme")
-                    }
-                    // debug 包打印完整地址，便于排查 CDN 404 / 403 类问题
-                    if (BuildConfig.DEBUG) Log.d(TAG, "音源解析地址: $url")
+        result["result"]?.jsonObject
+            ?.get("data")?.jsonObject
+            ?.get("url")?.jsonPrimitive?.contentOrNull
+            ?.also { url ->
+                runCatching { URI(url).scheme?.lowercase() }.getOrNull()?.let { scheme ->
+                    Log.i(TAG, "音源播放地址协议: $scheme")
                 }
-                ?: error("洛雪音源没有返回播放地址")
-        } finally {
-            pending.remove(requestKey)
-        }
+                // debug 包打印完整地址，便于排查 CDN 404 / 403 类问题
+                if (BuildConfig.DEBUG) Log.d(TAG, "音源解析地址: $url")
+            }
+            ?: error("洛雪音源没有返回播放地址")
     }
 
     /**
@@ -150,32 +134,20 @@ object LxSourceRuntime {
             val musicInfo = metadata.sourceData?.let { lxJson.parseToJsonElement(it).jsonObject.toScriptMusicInfo() } ?: return null
 
             val script = getActiveScript() ?: return null
-            ensureLoaded(script)
+            val bridge = ensureLoaded(script)
 
-            val requestKey = UUID.randomUUID().toString()
-            val deferred = CompletableDeferred<JsonObject>()
-            pending[requestKey] = deferred
-            val payload = buildJsonObject {
-                put("requestKey", requestKey)
-                put("data", buildJsonObject {
-                    put("source", source)
-                    put("action", action)
-                    put("info", musicInfo)
-                })
+            val data = buildJsonObject {
+                put("source", source)
+                put("action", action)
+                put("info", musicInfo)
             }
-            handler?.post {
-                context?.getGlobalObject()?.getJSFunction("__lx_native__")
-                    ?.call(runtimeKey, "request", payload.toString())
-            }
-            try {
-                val result = withTimeoutOrNull(EXTRA_REQUEST_TIMEOUT_MS) { deferred.await() } ?: return null
-                if (result["status"]?.jsonPrimitive?.contentOrNull != "true") return null
-                result["result"]?.jsonObject?.get("data")?.jsonObject
-            } finally {
-                pending.remove(requestKey)
-            }
-        } catch (e: Throwable) {
-            Log.w(TAG, "获取洛雪附加信息失败($action): ${e.message}")
+            val result = withTimeoutOrNull(EXTRA_REQUEST_TIMEOUT_MS) { bridge.request(data) } ?: return null
+            if (result["status"]?.jsonPrimitive?.contentOrNull != "true") return null
+            result["result"]?.jsonObject?.get("data")?.jsonObject
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "获取洛雪附加信息失败($action): ${e.javaClass.simpleName}")
             null
         }
     }
@@ -202,54 +174,71 @@ object LxSourceRuntime {
     }
 
     @Synchronized
-    private fun ensureLoaded(script: String) {
+    private fun ensureLoaded(script: String): LxBridgeDispatcher {
         val scriptHash = script.sha256()
-        if (loadedScriptHash == scriptHash && context != null) return
+        if (loadedScriptHash == scriptHash) bridge?.let { return it }
         destroyRuntime()
         QuickJSLoader.init()
-        runtimeKey = UUID.randomUUID().toString()
-        thread = HandlerThread("LxSourceRuntime").apply { start() }
-        handler = Handler(thread!!.looper)
-        val ready = CompletableDeferred<Unit>()
-        var failure: Throwable? = null
+        val runtimeKey = UUID.randomUUID().toString()
+        val runtimeThread = HandlerThread("LxSourceRuntime").apply { start() }
+        val runtimeHandler = Handler(runtimeThread.looper)
+        thread = runtimeThread
+        handler = runtimeHandler
+        val ready = CompletableDeferred<LxBridgeDispatcher>()
         // 部分音源会把脚本头部 @version 上报服务端做指纹校验，固定版本号会被判定为伪造脚本
         // （如「独家音源 v8」返回 403 脚本指纹验证失败），这里按脚本头部真实版本传入
         val scriptVersion = LxSourceNameResolver.parseMeta(script).version
             ?.takeIf { it.isNotBlank() } ?: "1.0.0"
-        handler!!.post {
+        val posted = runtimeHandler.post {
             try {
                 val js = QuickJSContext.create()
                 context = js
+                val dispatcher = LxBridgeDispatcher(
+                    post = runtimeHandler::post,
+                    invoke = { action, data, ownerKey ->
+                        js.getGlobalObject().getJSFunction("__lx_native__").call(runtimeKey, action, data, ownerKey)
+                    },
+                    logFailure = { action, reason, httpStatus ->
+                        Log.w(TAG, "洛雪桥接失败 action=$action reason=$reason httpStatus=${httpStatus ?: "-"}")
+                    },
+                )
+                bridge = dispatcher
                 js.setConsole(object : QuickJSContext.Console {
                     override fun log(info: String) { Log.d(TAG, info) }
                     override fun info(info: String) { Log.i(TAG, info) }
                     override fun warn(info: String) { Log.w(TAG, info) }
                     override fun error(info: String) { Log.e(TAG, info) }
                 })
-                createNativeBridge(js)
+                createNativeBridge(js, runtimeHandler, runtimeKey, dispatcher)
                 js.evaluate(appContext.assets.open("script/user-api-preload.js").bufferedReader().use { it.readText() })
                 js.getGlobalObject().getJSFunction("lx_setup").call(
                     runtimeKey, "outertune_lx", "AnhePlayer 洛雪音源", "", scriptVersion, "", "", script
                 )
                 js.evaluate(script)
-                loadedScriptHash = scriptHash
+                ready.complete(dispatcher)
             } catch (throwable: Throwable) {
-                failure = throwable
-            } finally {
-                ready.complete(Unit)
+                ready.completeExceptionally(IllegalStateException("加载洛雪音源失败：${throwable.message}", throwable))
             }
         }
-        kotlinx.coroutines.runBlocking { ready.await() }
-        failure?.let { throw IllegalStateException("加载洛雪音源失败：${it.message}", it) }
+        return try {
+            check(posted) { "加载洛雪音源失败：运行时不可用" }
+            kotlinx.coroutines.runBlocking { ready.await() }.also { loadedScriptHash = scriptHash }
+        } catch (e: Exception) {
+            destroyRuntime()
+            throw e
+        }
     }
 
-    private fun createNativeBridge(js: QuickJSContext) {
+    private fun createNativeBridge(js: QuickJSContext, runtimeHandler: Handler, runtimeKey: String, bridge: LxBridgeDispatcher) {
         js.getGlobalObject().setProperty("__lx_native_call__") { args ->
-            if (args[0] == runtimeKey) handleScriptAction(args[1] as String, args[2] as String)
+            if (args[0] == runtimeKey) handleScriptAction(args[1] as String, args[2] as String, bridge)
             null
         }
         js.getGlobalObject().setProperty("__lx_native_call__set_timeout") { args ->
-            handler?.postDelayed({ callJs("__set_timeout__", args[0].toString()) }, (args[1] as Number).toLong())
+            val id = args[0].toString()
+            val delay = (args[1] as Number).toLong()
+            val ownerKey = args.getOrNull(2) as? String
+            check(runtimeHandler.postDelayed({ bridge.dispatch("__set_timeout__", id, ownerKey) }, delay))
             null
         }
         js.getGlobalObject().setProperty("__lx_native_call__utils_str2b64") { args ->
@@ -268,24 +257,33 @@ object LxSourceRuntime {
         js.getGlobalObject().setProperty("__lx_native_call__utils_rsa_encrypt") { "" }
     }
 
-    private fun handleScriptAction(action: String, data: String) {
+    private fun handleScriptAction(action: String, data: String, bridge: LxBridgeDispatcher) {
         val json = runCatching { lxJson.parseToJsonElement(data).jsonObject }.getOrNull() ?: return
         when (action) {
-            "request" -> executeHttpRequest(json)
-            "response" -> json["requestKey"]?.jsonPrimitive?.contentOrNull?.let { pending.remove(it)?.complete(json) }
+            "request" -> executeHttpRequest(json, bridge)
+            "response" -> bridge.respond(json)
             "init" -> Log.i(TAG, "洛雪音源初始化完成")
             "log" -> Log.d(TAG, data)
         }
     }
 
-    private fun executeHttpRequest(data: JsonObject) {
+    private fun executeHttpRequest(data: JsonObject, bridge: LxBridgeDispatcher) {
         val requestKey = data["requestKey"]?.jsonPrimitive?.contentOrNull ?: return
-        val url = data["url"]?.jsonPrimitive?.contentOrNull ?: return
-        val options = data["options"]?.jsonObject ?: JsonObject(emptyMap())
+        val ownerKey = (data["ownerKey"] as? JsonPrimitive)?.contentOrNull
+        fun respond(error: String?, response: JsonObject?, httpStatus: Int? = null) {
+            val payload = buildJsonObject {
+                put("requestKey", requestKey)
+                put("error", error)
+                put("response", response ?: JsonNull)
+            }
+            bridge.dispatch("response", payload.toString(), ownerKey, httpStatus)
+        }
         val request = try {
+            val url = data["url"]?.jsonPrimitive?.contentOrNull ?: error("缺少 HTTP 地址")
+            val options = data["options"]?.jsonObject ?: JsonObject(emptyMap())
             buildScriptHttpRequest(url, options)
-        } catch (error: Exception) {
-            respondHttp(requestKey, error.message ?: "构造请求失败", null)
+        } catch (e: Exception) {
+            respond(e.message ?: "构造请求失败", null)
             return
         }
         if (BuildConfig.DEBUG) {
@@ -295,17 +293,23 @@ object LxSourceRuntime {
             )
         }
         httpClient.newCall(request).enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) = respondHttp(requestKey, e.message ?: "网络请求失败", null)
+            override fun onFailure(call: Call, e: IOException) = respond(e.message ?: "网络请求失败", null)
             override fun onResponse(call: Call, response: Response) {
-                response.use {
-                    val body = it.body.string()
-                    respondHttp(requestKey, null, buildJsonObject {
-                        put("statusCode", it.code)
-                        put("statusMessage", it.message)
-                        put("headers", buildJsonObject { it.headers.forEach { header -> put(header.first, header.second) } })
-                        put("body", runCatching { lxJson.parseToJsonElement(body) }.getOrElse { kotlinx.serialization.json.JsonPrimitive(body) })
-                    })
+                val result = try {
+                    response.use {
+                        val body = it.body.string()
+                        buildJsonObject {
+                            put("statusCode", it.code)
+                            put("statusMessage", it.message)
+                            put("headers", buildJsonObject { it.headers.forEach { header -> put(header.first, header.second) } })
+                            put("body", runCatching { lxJson.parseToJsonElement(body) }.getOrElse { JsonPrimitive(body) })
+                        }
+                    }
+                } catch (_: IOException) {
+                    respond("读取网络响应失败", null, response.code)
+                    return
                 }
+                respond(null, result, response.code)
             }
         })
     }
@@ -388,19 +392,6 @@ object LxSourceRuntime {
         return (raw ?: fallback).toMediaTypeOrNull()
     }
 
-    private fun respondHttp(requestKey: String, error: String?, response: JsonObject?) {
-        val payload = buildJsonObject {
-            put("requestKey", requestKey)
-            if (error == null) put("error", kotlinx.serialization.json.JsonNull) else put("error", error)
-            if (response == null) put("response", kotlinx.serialization.json.JsonNull) else put("response", response)
-        }
-        callJs("response", payload.toString())
-    }
-
-    private fun callJs(action: String, data: String) {
-        handler?.post { context?.getGlobalObject()?.getJSFunction("__lx_native__")?.call(runtimeKey, action, data) }
-    }
-
     /**
      * 销毁 QuickJS 运行时
      *
@@ -411,6 +402,8 @@ object LxSourceRuntime {
         val js = context
         val handlerThread = thread
         val runtimeHandler = handler
+        bridge?.close()
+        bridge = null
         context = null
         thread = null
         handler = null

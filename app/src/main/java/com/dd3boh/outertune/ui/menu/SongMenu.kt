@@ -56,6 +56,7 @@ import com.dd3boh.outertune.db.entities.PlaylistSong
 import com.dd3boh.outertune.db.entities.Song
 import com.dd3boh.outertune.extensions.toMediaItem
 import com.dd3boh.outertune.models.toMediaMetadata
+import com.dd3boh.outertune.playback.DownloadUtil
 import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.component.button.IconButton
@@ -358,7 +359,9 @@ fun SongMenu(
             currentFormat = currentFormat,
             currentPlayCount = song.playCount?.fastSumBy { it.count } ?: 0,
             clipboardManager = clipboardManager,
-            setVisibility = { showDetailsDialog = it }
+            setVisibility = { showDetailsDialog = it },
+            isDownloaded = !song.song.isLocal && download != DownloadUtil.STATE_DOWNLOADING &&
+                (download != null || song.song.dateDownload != null),
         )
     }
 }

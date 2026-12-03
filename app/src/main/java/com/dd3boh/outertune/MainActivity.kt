@@ -85,6 +85,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -134,6 +135,7 @@ import com.dd3boh.outertune.constants.PureBlackKey
 import com.dd3boh.outertune.constants.SlimNavBarKey
 import com.dd3boh.outertune.db.MusicDatabase
 import com.dd3boh.outertune.extensions.tabMode
+import com.dd3boh.outertune.playback.DownloadMetadataWarning
 import com.dd3boh.outertune.playback.DownloadUtil
 import com.dd3boh.outertune.playback.MediaControllerViewModel
 import com.dd3boh.outertune.playback.MusicService
@@ -414,6 +416,24 @@ class MainActivity : ComponentActivity() {
                     if (result == SnackbarResult.ActionPerformed) {
                         downloadUtil.retryFailedDownload(failure.songId)
                     }
+                }
+            }
+
+            LaunchedEffect(Unit) {
+                downloadUtil.downloadMetadataNotices.collect { notice ->
+                    // 系统弹窗和歌曲菜单可能盖住根页面的提示条，回到前台后再提示。
+                    snapshotFlow { isActivityResumed && hasActivityWindowFocus }.first { it }
+                    val part = when (notice.warning) {
+                        DownloadMetadataWarning.TAGS -> R.string.download_metadata_part_tags
+                        DownloadMetadataWarning.COVER -> R.string.download_metadata_part_cover
+                        DownloadMetadataWarning.TAGS_AND_COVER -> R.string.download_metadata_part_both
+                        DownloadMetadataWarning.PREPARATION -> R.string.download_metadata_part_preparation
+                    }
+                    snackbarHostState.showSnackbar(
+                        message = getString(R.string.download_metadata_partial, notice.title, getString(part)),
+                        withDismissAction = true,
+                        duration = SnackbarDuration.Long,
+                    )
                 }
             }
 

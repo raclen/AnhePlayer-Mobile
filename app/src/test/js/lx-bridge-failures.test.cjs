@@ -1,0 +1,130 @@
+// 验证洛雪预加载协议与异步回调，不依赖真实音源或 UI。
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const vm = require('node:vm')
+const test = require('node:test')
+
+const preload = fs.readFileSync(path.join(__dirname, '../../main/assets/script/user-api-preload.js'), 'utf8')
+const key = 'test-runtime'
+const flush = () => new Promise(resolve => setImmediate(resolve))
+
+function createBridge(script) {
+  const http = []
+  const timers = []
+  const results = []
+  const sandbox = {
+    console: { log() {} },
+    __lx_native_call__(runtimeKey, event, data) {
+      assert.equal(runtimeKey, key)
+      if (event === 'request') http.push(JSON.parse(data))
+      if (event === 'response') results.push(JSON.parse(data))
+    },
+    __lx_native_call__set_timeout(id, delay, ownerKey) { timers.push({ id, ownerKey }) },
+  }
+  for (const name of ['utils_str2b64', 'utils_b642buf', 'utils_str2md5', 'utils_aes_encrypt', 'utils_rsa_encrypt']) {
+    sandbox['__lx_native_call__' + name] = () => ''
+  }
+  const context = vm.createContext(sandbox)
+  vm.runInContext(preload, context)
+  vm.runInContext(`lx_setup('${key}', 'test-id', '测试音源', '', '1', '', '', '')`, context)
+  vm.runInContext(script, context)
+
+  return {
+    http, timers, results,
+    request(requestKey, action = 'musicUrl') {
+      const data = { requestKey, data: { source: 'kw', action, info: { type: '320k' } } }
+      assert.equal(sandbox.__lx_native__(key, 'request', JSON.stringify(data)), null)
+    },
+    respond(request, body, statusCode) {
+      return sandbox.__lx_native__(key, 'response', JSON.stringify({
+        requestKey: request.requestKey, error: null, response: { statusCode, body },
+      }), request.ownerKey)
+    },
+    fire(timer) {
+      return sandbox.__lx_native__(key, '__set_timeout__', String(timer.id), timer.ownerKey)
+    },
+    dispatch(action, data) {
+      return sandbox.__lx_native__(key, action, data)
+    },
+  }
+}
+
+for (const action of ['musicUrl', 'lyric', 'pic']) {
+  test(`纯文本错误页只让对应的 ${action} 回调失败`, async () => {
+    const bridge = createBridge(`
+      lx.on('request', ({ action }) => new Promise(resolve => {
+        lx.request('https://example.invalid/api', {}, (_, res, body) => {
+          const value = JSON.parse(body).value
+          resolve(action === 'lyric' ? { lyric: value } : value)
+        })
+      }))
+    `)
+
+    bridge.request('failed', action)
+    bridge.request('parallel', action)
+    const [failed, parallel] = bridge.http
+    const status = bridge.respond(failed, 'Internal Server Error', 500)
+    assert.equal(status, 'dispatch_error')
+    assert.equal(failed.ownerKey, 'failed')
+    assert.equal(parallel.ownerKey, 'parallel')
+    assert.equal(bridge.respond(failed, 'Internal Server Error', 500), null)
+    assert.equal(bridge.respond(parallel, '{"value":"https://example.invalid/ok"}', 200), null)
+    await flush()
+    assert.deepEqual(bridge.results.map(({ requestKey, status }) => [requestKey, status]), [['parallel', true]])
+
+    bridge.request('retry', action)
+    assert.equal(bridge.respond(bridge.http[2], '{"value":"https://example.invalid/retry"}', 200), null)
+    await flush()
+    assert.equal(bridge.results.at(-1).requestKey, 'retry')
+    assert.equal(bridge.results.at(-1).status, true)
+  })
+}
+
+test('畸形桥接信封返回固定状态，不回显原始数据', () => {
+  const bridge = createBridge('')
+  assert.equal(bridge.dispatch('response', 'Internal Server Error'), 'invalid_payload')
+})
+
+test('HTTP 回调建立的定时器继承同一个请求归属', () => {
+  const bridge = createBridge(`
+    lx.on('request', () => new Promise(() => {
+      lx.request('https://example.invalid/api', {}, () => {
+        setTimeout(() => { throw new Error('内部回调异常') }, 10)
+      })
+    }))
+  `)
+  bridge.request('timer-owner')
+  assert.equal(bridge.respond(bridge.http[0], '可以交给脚本处理的纯文本', 200), null)
+  const timer = bridge.timers[0]
+  assert.equal(timer.ownerKey, 'timer-owner')
+  assert.equal(bridge.fire(timer), 'dispatch_error')
+  assert.equal(bridge.fire(timer), null)
+})
+
+test('异步 HTTP 回调的 Promise 拒绝以脱敏错误结束原请求', async () => {
+  const bridge = createBridge(`
+    lx.on('request', () => new Promise(() => {
+      lx.request('https://example.invalid/api', {}, async (_, res, body) => { throw new Error(body) })
+    }))
+  `)
+  bridge.request('async-owner')
+  assert.equal(bridge.respond(bridge.http[0], '不应泄露的上游正文', 500), null)
+  await flush()
+  assert.deepEqual(bridge.results, [{ requestKey: 'async-owner', status: false, errorMessage: '洛雪音源解析失败' }])
+})
+
+test('脚本仍可以主动使用纯文本或非 2xx HTTP 响应', async () => {
+  const bridge = createBridge(`
+    lx.on('request', () => new Promise(resolve => {
+      lx.request('https://example.invalid/api', {}, (error, { statusCode }, body) => {
+        if (error || statusCode !== 404) throw new Error('HTTP 状态未透传')
+        resolve(body)
+      })
+    }))
+  `)
+  bridge.request('text-ok')
+  bridge.respond(bridge.http[0], 'https://example.invalid/from-text', 404)
+  await flush()
+  assert.equal(bridge.results[0].result.data.url, 'https://example.invalid/from-text')
+})

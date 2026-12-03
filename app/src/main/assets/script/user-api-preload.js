@@ -59,6 +59,8 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
   }
 
   const callbacks = new Map()
+  // 只为当前正在执行的桥接调用保留归属，不能用「最后一次请求」推断并发回调。
+  let activeRequestKey
   let timeoutId = 0
   const _setTimeout = (callback, timeout = 0, ...params) => {
     if (typeof callback !== 'function') throw new Error('callback required a function')
@@ -68,11 +70,11 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
     callbacks.set(id, {
       callback(...args) {
         // eslint-disable-next-line n/no-callback-literal
-        callback(...args)
+        return callback(...args)
       },
       params,
     })
-    nativeFuncs.set_timeout(id, parseInt(timeout))
+    nativeFuncs.set_timeout(id, parseInt(timeout), activeRequestKey ?? null)
     return id
   }
   const _clearTimeout = (id) => {
@@ -84,7 +86,7 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
     const tagret = callbacks.get(id)
     if (!tagret) return
     callbacks.delete(id)
-    tagret.callback(...tagret.params)
+    handleCallbackResult(tagret.callback(...tagret.params))
   }
 
   // 将字节数组解码为字符串（UTF-8）
@@ -189,6 +191,17 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
   let isInitedApi = false
   let isShowedUpdateAlert = false
 
+  const failRequest = requestKey => nativeCall(NATIVE_EVENTS_NAMES.response, {
+    requestKey, status: false, errorMessage: '洛雪音源解析失败',
+  })
+  const handleCallbackResult = (result) => {
+    if (result == null || typeof result.then !== 'function') return
+    const requestKey = activeRequestKey
+    Promise.resolve(result).catch(() => {
+      if (requestKey != null) failRequest(requestKey)
+    })
+  }
+
   const sendNativeRequest = (url, options, callback) => {
     const requestKey = Math.random().toString()
     const requestInfo = {
@@ -207,7 +220,7 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
       requestInfo,
     })
 
-    nativeCall(NATIVE_EVENTS_NAMES.request, { requestKey, url, options })
+    nativeCall(NATIVE_EVENTS_NAMES.request, { requestKey, url, options, ownerKey: activeRequestKey })
     return requestInfo
   }
   const handleNativeResponse = ({ requestKey, error, response }) => {
@@ -216,8 +229,9 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
     requestQueue.delete(requestKey)
     targetRequest.requestInfo.aborted = true
     // if (targetRequest.timeout) clearTimeout(targetRequest.timeout)
-    if (error == null) targetRequest.callback(null, response)
-    else targetRequest.callback(new Error(error), null)
+    handleCallbackResult(error == null
+      ? targetRequest.callback(null, response)
+      : targetRequest.callback(new Error(error), null))
   }
 
   const handleRequest = ({ requestKey, data }) => {
@@ -273,13 +287,9 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
             break
         }
         nativeCall(NATIVE_EVENTS_NAMES.response, { requestKey, status: true, result })
-      }).catch(err => {
-        // console.log('handleRequest err', err)
-        nativeCall(NATIVE_EVENTS_NAMES.response, { requestKey, status: false, errorMessage: err.message })
-      })
-    } catch (err) {
-      // console.log('handleRequest call err', err)
-      nativeCall(NATIVE_EVENTS_NAMES.response, { requestKey, status: false, errorMessage: err.message })
+      }).catch(() => failRequest(requestKey))
+    } catch {
+      failRequest(requestKey)
     }
   }
 
@@ -299,16 +309,31 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
         handleNativeResponse(data)
         return
     }
-    return 'Unknown action: ' + action
+    return 'unknown_action'
   }
 
   Object.defineProperty(globalThis, '__lx_native__', {
     enumerable: false,
     configurable: false,
     writable: false,
-    value: (_key, action, data) => {
-      if (key != _key) return 'Invalid key'
-      return data == null ? jsCall(action) : jsCall(action, JSON.parse(data))
+    value: (_key, action, data, ownerKey) => {
+      if (key !== _key) return 'invalid_key'
+      let payload
+      try {
+        if (data != null) payload = JSON.parse(data)
+      } catch {
+        return 'invalid_payload'
+      }
+      const previousRequestKey = activeRequestKey
+      activeRequestKey = action === 'request' ? payload?.requestKey : ownerKey ?? undefined
+      try {
+        return jsCall(action, payload) ?? null
+      } catch {
+        // Kotlin 使用对应的请求归属结束等待，不把脚本异常或响应正文带出 JS。
+        return 'dispatch_error'
+      } finally {
+        activeRequestKey = previousRequestKey
+      }
     },
   })
 
@@ -366,6 +391,25 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
     if (data.log.length > 1024) data.log = data.log.substring(0, 1024) + '...'
     nativeCall(NATIVE_EVENTS_NAMES.showUpdateAlert, { log: data.log, updateUrl: data.updateUrl, name })
     resolve()
+  }
+
+  const base64Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+  const bytesToBase64 = (input) => {
+    const length = Array.isArray(input) ? input.length : input.byteLength
+    if (length > 1048576) throw new Error('Input too long')
+    const bytes = Array.isArray(input)
+      ? Uint8Array.from(input)
+      : new Uint8Array(input.buffer, input.byteOffset, length)
+    const parts = []
+    for (let i = 0; i < length; i += 3) {
+      const a = bytes[i]
+      const b = bytes[i + 1] ?? 0
+      const c = bytes[i + 2] ?? 0
+      parts.push(base64Alphabet[a >> 2] + base64Alphabet[((a & 3) << 4) | (b >> 4)] +
+        (i + 1 < length ? base64Alphabet[((b & 15) << 2) | (c >> 6)] : '=') +
+        (i + 2 < length ? base64Alphabet[c & 63] : '='))
+    }
+    return parts.join('')
   }
 
   const dataToB64 = (data) => {
@@ -437,7 +481,8 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
             case 'hex':
               return new Uint8Array(buf).reduce((str, byte) => str + byte.toString(16).padStart(2, '0'), '')
             case 'base64':
-              return nativeFuncs.utils_str2b64(bytesToString(Array.from(buf)))
+              // 密文是原始字节，不能先按 UTF-8 解码；字符串仍走原有文本桥接。
+              return bytesToBase64(buf)
             case 'utf8':
             case 'utf-8':
             default:
@@ -487,18 +532,15 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
       if (timeout && typeof timeout == 'number' && timeout > 0) options.timeout = Math.min(timeout, 60_000)
 
       let request = sendNativeRequest(url, { method, body, form, formData, ...options }, (err, resp) => {
-        if (err) {
-          callback(err, null, null)
-        } else {
-          callback(err, {
-            statusCode: resp.statusCode,
-            statusMessage: resp.statusMessage,
-            headers: resp.headers,
-            // bytes: resp.bytes,
-            // raw: resp.raw,
-            body: resp.body,
-          }, resp.body)
-        }
+        if (err) return callback(err, null, null)
+        return callback(err, {
+          statusCode: resp.statusCode,
+          statusMessage: resp.statusMessage,
+          headers: resp.headers,
+          // bytes: resp.bytes,
+          // raw: resp.raw,
+          body: resp.body,
+        }, resp.body)
       })
 
       return () => {

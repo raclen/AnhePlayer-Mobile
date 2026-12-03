@@ -6,6 +6,15 @@ import org.junit.Test
 
 class DownloadedMetadataWriterHelperTest {
     @Test
+    fun `metadata failures are reported independently of audio success`() {
+        val warning = DownloadMetadataWarning.Companion::fromWriteResults
+        assertNull(warning(true, true))
+        assertEquals(DownloadMetadataWarning.TAGS, warning(false, true))
+        assertEquals(DownloadMetadataWarning.COVER, warning(true, false))
+        assertEquals(DownloadMetadataWarning.TAGS_AND_COVER, warning(false, false))
+    }
+
+    @Test
     fun `detects valid image magic bytes and rejects non image payloads`() {
         assertEquals(
             "image/jpeg",

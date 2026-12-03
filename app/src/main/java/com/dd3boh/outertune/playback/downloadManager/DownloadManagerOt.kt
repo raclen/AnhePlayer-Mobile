@@ -1,12 +1,15 @@
 package com.dd3boh.outertune.playback.downloadManager
 
 import android.net.Uri
+import com.dd3boh.outertune.playback.DownloadMetadataWarning
 import com.dd3boh.outertune.utils.reportException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
@@ -21,7 +24,11 @@ import java.util.concurrent.ConcurrentHashMap
 
 sealed class DownloadEvent {
     data class Progress(val mediaId: String, val bytesRead: Long, val contentLength: Long) : DownloadEvent()
-    data class Success(val mediaId: String, val file: Uri) : DownloadEvent()
+    data class Success(
+        val mediaId: String,
+        val file: Uri,
+        val metadataWarning: DownloadMetadataWarning? = null,
+    ) : DownloadEvent()
     data class Failure(val mediaId: String, val error: Throwable) : DownloadEvent()
 }
 
@@ -30,7 +37,7 @@ class DownloadHttpException(val responseCode: Int) : IOException("HTTP $response
 class DownloadManagerOt(
     private val local: DownloadDirectoryManagerOt,
     private val stagingDir: File,
-    private val prepareDownloadedFile: (suspend (mediaId: String, file: File) -> Unit)? = null,
+    private val prepareDownloadedFile: (suspend (mediaId: String, file: File) -> DownloadMetadataWarning?)? = null,
     private val httpClient: OkHttpClient = OkHttpClient(),
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO)
 ) {
@@ -72,6 +79,7 @@ class DownloadManagerOt(
                 .build()
             var rawTempFile: File? = null
             var stagedFile: File? = null
+            var taggedFile: File? = null
             try {
                 val call = httpClient.newCall(request)
                 calls[mediaId] = call
@@ -144,9 +152,14 @@ class DownloadManagerOt(
                     ?: tempFile
                 stagedFile = preparedFile
 
-                prepareDownloadedFile?.invoke(mediaId, preparedFile)
+                val (readyFile, metadataWarning) = prepareDownloadedFile?.let { prepare ->
+                    stageDownloadMetadata(preparedFile, realExtension) { prepare(mediaId, it) }
+                } ?: StagedDownload(preparedFile, null)
+                if (readyFile != preparedFile) taggedFile = readyFile
+                ensureActive()
+                if (taggedFile != null) preparedFile.delete()
 
-                val saved = preparedFile.inputStream().use { input ->
+                val saved = readyFile.inputStream().use { input ->
                     local.saveFile(
                         mediaId,
                         input,
@@ -155,7 +168,7 @@ class DownloadManagerOt(
                     )
                 }
                 if (saved != null) {
-                    _events.tryEmit(DownloadEvent.Success(mediaId, saved))
+                    _events.tryEmit(DownloadEvent.Success(mediaId, saved, metadataWarning))
                 } else {
                     throw IOException("Failed to save file")
                 }
@@ -167,6 +180,7 @@ class DownloadManagerOt(
             } finally {
                 rawTempFile?.delete()
                 stagedFile?.delete()
+                taggedFile?.delete()
                 calls.remove(mediaId)
                 jobs.remove(mediaId)
             }
@@ -249,5 +263,33 @@ class DownloadManagerOt(
 
         private const val DOWNLOAD_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+    }
+}
+
+internal data class StagedDownload(val file: File, val warning: DownloadMetadataWarning?)
+
+internal suspend fun stageDownloadMetadata(
+    original: File,
+    extension: String,
+    prepare: suspend (File) -> DownloadMetadataWarning?,
+): StagedDownload {
+    var copy: File? = null
+    var keepCopy = false
+    try {
+        // TagLib 会原地修改文件，即使返回失败也可能已写入部分内容。失败时提交原音频。
+        val tagged = File.createTempFile("tags_", extension, original.parentFile).also { copy = it }
+        original.copyTo(tagged, overwrite = true)
+        currentCoroutineContext().ensureActive()
+        val warning = prepare(tagged)
+        currentCoroutineContext().ensureActive()
+        if (warning != null) return StagedDownload(original, warning)
+        keepCopy = true
+        return StagedDownload(tagged, null)
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        return StagedDownload(original, DownloadMetadataWarning.PREPARATION)
+    } finally {
+        if (!keepCopy) copy?.delete()
     }
 }

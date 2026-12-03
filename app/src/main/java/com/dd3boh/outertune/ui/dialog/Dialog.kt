@@ -55,6 +55,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -77,12 +78,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.dd3boh.outertune.LocalDownloadUtil
 import com.dd3boh.outertune.LocalSnackbarHostState
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.DialogCornerRadius
 import com.dd3boh.outertune.constants.SNACKBAR_VERY_SHORT
 import com.dd3boh.outertune.db.entities.FormatEntity
 import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.playback.DownloadedAudioDetails
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.utils.scanners.readableSizeBytes
 import kotlinx.coroutines.Dispatchers
@@ -500,10 +503,21 @@ fun DetailsDialog(
     currentPlayCount: Int?,
     clipboardManager: Clipboard,
     setVisibility: (newState: Boolean) -> Unit,
+    isDownloaded: Boolean = false,
+    downloadedPath: String? = mediaMetadata.localPath,
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = LocalSnackbarHostState.current
+    val downloadedDetails = if (isDownloaded) {
+        val downloadUtil = LocalDownloadUtil.current
+        key(mediaMetadata.id, downloadedPath) {
+            produceState<DownloadedAudioDetails?>(null) {
+                value = downloadUtil.readAudioDetails(mediaMetadata.id, downloadedPath)
+            }.value
+        }
+    } else null
+    val storedFormat = currentFormat.takeUnless { isDownloaded }
 
     AlertDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -534,9 +548,7 @@ fun DetailsDialog(
                     stringResource(R.string.play_count) to currentPlayCount.toString()
                 )
 
-                if (!mediaMetadata.isLocal) {
-                    details.add("Itag" to currentFormat?.itag?.toString())
-                } else {
+                if (mediaMetadata.isLocal) {
                     mediaMetadata.trackNumber?.let {
                         details.add(stringResource(R.string.track_number) to it.toString())
                     }
@@ -545,29 +557,31 @@ fun DetailsDialog(
                     }
                     details.add(stringResource(R.string.sort_by_date_released) to mediaMetadata.getDateString())
                     details.add(stringResource(R.string.sort_by_date_modified) to mediaMetadata.getDateModifiedString())
+                } else if (!isDownloaded) {
+                    details.add("Itag" to storedFormat?.itag?.toString())
                 }
 
                 details.addAll(
                     mutableListOf(
-                        stringResource(R.string.mime_type) to currentFormat?.mimeType,
-                        stringResource(R.string.codecs) to currentFormat?.codecs,
-                        stringResource(R.string.bitrate) to currentFormat?.bitrate?.let { "${it / 1000} Kbps" },
-                        stringResource(R.string.sample_rate) to currentFormat?.sampleRate?.let { "$it Hz" },
-                        stringResource(R.string.bits_per_sample) to (currentFormat?.bitsPerSample?.toString()
+                        stringResource(R.string.mime_type) to (downloadedDetails?.mimeType ?: storedFormat?.mimeType),
+                        stringResource(R.string.codecs) to (downloadedDetails?.codec ?: storedFormat?.codecs),
+                        stringResource(R.string.bitrate) to (downloadedDetails?.bitrate ?: storedFormat?.bitrate)?.let { "${it / 1000} Kbps" },
+                        stringResource(R.string.sample_rate) to (downloadedDetails?.sampleRate ?: storedFormat?.sampleRate)?.let { "$it Hz" },
+                        stringResource(R.string.bits_per_sample) to (storedFormat?.bitsPerSample?.toString()
                             ?: stringResource(R.string.unknown)),
                     )
                 )
 
-                if (!mediaMetadata.isLocal) {
-                    details.add(stringResource(R.string.loudness) to currentFormat?.loudnessDb?.let { "$it dB" })
+                if (!mediaMetadata.isLocal && !isDownloaded) {
+                    details.add(stringResource(R.string.loudness) to storedFormat?.loudnessDb?.let { "$it dB" })
                 }
 
-                val sizeBytes = if (mediaMetadata.isLocal) {
-                    produceState<Long?>(null, mediaMetadata.localPath) {
+                val sizeBytes = when {
+                    isDownloaded -> downloadedDetails?.sizeBytes
+                    mediaMetadata.isLocal -> produceState<Long?>(null, mediaMetadata.localPath) {
                         value = withContext(Dispatchers.IO) { mediaMetadata.localPath?.let { File(it).readableSizeBytes() } }
                     }.value
-                } else {
-                    currentFormat?.contentLength
+                    else -> storedFormat?.contentLength
                 }
                 details.add(stringResource(R.string.file_size) to sizeBytes?.let { Formatter.formatShortFileSize(context, it) })
 
@@ -575,7 +589,7 @@ fun DetailsDialog(
                     details.add(stringResource(R.string.file_path) to mediaMetadata.localPath)
                 }
 
-                currentFormat?.extraComment?.let {
+                storedFormat?.extraComment?.let {
                     details.add(stringResource(R.string.extra_details) to it)
                 }
 

@@ -1,6 +1,7 @@
 package com.dd3boh.outertune.playback
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import androidx.core.net.toUri
 import com.dd3boh.outertune.R
@@ -27,6 +28,7 @@ import com.dd3boh.outertune.utils.scanners.fileFromUri
 import com.dd3boh.outertune.utils.scanners.uriListFromString
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
@@ -37,6 +39,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -55,6 +58,8 @@ data class DownloadFailure(
     val reason: String,
     val retryable: Boolean = true,
 )
+
+data class DownloadMetadataNotice(val title: String, val warning: DownloadMetadataWarning)
 
 /** 直接将洛雪解析后的音频写入用户选择的下载目录，不使用 Media3 下载缓存。 */
 @Singleton
@@ -76,6 +81,11 @@ class DownloadUtil @Inject constructor(
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
     val downloadFailures = _downloadFailures.asSharedFlow()
+    private val _downloadMetadataNotices = MutableSharedFlow<DownloadMetadataNotice>(
+        extraBufferCapacity = 8,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val downloadMetadataNotices = _downloadMetadataNotices.asSharedFlow()
 
     var localMgr = DownloadDirectoryManagerOt(
         context,
@@ -89,6 +99,16 @@ class DownloadUtil @Inject constructor(
     )
 
     fun getDownload(songId: String): Flow<LocalDateTime?> = downloads.map { it[songId] }
+
+    internal suspend fun readAudioDetails(mediaId: String, localPath: String?): DownloadedAudioDetails? =
+        withContext(Dispatchers.IO) {
+            val storedUri = localPath?.let {
+                if (it.startsWith("content://")) it.toUri() else File(it).takeIf(File::isAbsolute)?.let(Uri::fromFile)
+            }
+            // 优先使用当前下载 URI，兼容没有可还原物理路径的 SAF 文档。
+            val downloadUri = runCatching { downloadMgr.getFilePath(mediaId) ?: localMgr.isExists(mediaId)?.uri }.getOrNull()
+            listOfNotNull(downloadUri, storedUri).distinct().firstNotNullOfOrNull { readDownloadedAudioDetails(context, it) }
+        }
 
     fun download(song: MediaMetadata) {
         enqueueDownload(song)
@@ -269,18 +289,18 @@ class DownloadUtil @Inject constructor(
         return deleted || wasPending
     }
 
-    private suspend fun prepareDownloadedFile(mediaId: String, file: File) {
+    private suspend fun prepareDownloadedFile(mediaId: String, file: File): DownloadMetadataWarning? {
         val song = pendingDownloadRequests[mediaId]?.song
             ?: database.song(mediaId).first()?.toMediaMetadata()
-            ?: return
-        runCatching { metadataWriter.write(file, song) }
-            .onFailure { reportException(it) }
+            ?: return null
+        return metadataWriter.write(file, song)
     }
 
-    private suspend fun handleDownloadSuccess(mediaId: String, uri: android.net.Uri) {
+    private suspend fun handleDownloadSuccess(event: DownloadEvent.Success) {
+        val (mediaId, uri, metadataWarning) = event
         val downloadedAt = LocalDateTime.now()
         val file = fileFromUri(context, uri)
-        pendingDownloadRequests.remove(mediaId)
+        val pending = pendingDownloadRequests.remove(mediaId)
         database.transaction {
             if (file != null) {
                 registerDownloadSong(mediaId, downloadedAt, file.absolutePath)
@@ -289,6 +309,11 @@ class DownloadUtil @Inject constructor(
             }
         }
         downloads.update { it + (mediaId to downloadedAt) }
+        // 只有实际保存成功，才反馈「音频已保存但附加信息未写入」。
+        if (metadataWarning != null) {
+            val title = pending?.song?.title ?: database.song(mediaId).first()?.song?.title.orEmpty()
+            _downloadMetadataNotices.tryEmit(DownloadMetadataNotice(title, metadataWarning))
+        }
     }
 
     /**
@@ -395,7 +420,7 @@ class DownloadUtil @Inject constructor(
                             if (current[event.mediaId] == null) current + (event.mediaId to STATE_DOWNLOADING) else current
                         }
                     }
-                    is DownloadEvent.Success -> handleDownloadSuccess(event.mediaId, event.file)
+                    is DownloadEvent.Success -> handleDownloadSuccess(event)
                     is DownloadEvent.Failure -> {
                         if (!retryDownload(event.mediaId, event.error)) {
                             markDownloadFailed(event.mediaId, event.error)
