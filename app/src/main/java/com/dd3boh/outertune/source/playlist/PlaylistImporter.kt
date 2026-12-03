@@ -81,7 +81,7 @@ object PlaylistImporter {
 
         when (platform) {
             PlaylistPlatform.NETEASE -> importNetease(playlistId)
-            PlaylistPlatform.QQ -> importQq(playlistId)
+            PlaylistPlatform.QQ -> QqPlaylistImport.load(playlistId)
             PlaylistPlatform.KUGOU -> importKugou(playlistId)
             PlaylistPlatform.KUWO -> importKuwo(playlistId)
             PlaylistPlatform.AUTO, PlaylistPlatform.LX_FILE -> error("不是链接来源")
@@ -260,74 +260,6 @@ object PlaylistImporter {
                 qualitys = defaultQualities,
                 _qualitys = defaultQualityMap,
             ),
-        )
-    }
-
-    // ── QQ 音乐 ──
-    private suspend fun importQq(playlistId: String): ImportedPlaylist {
-        val url = "https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?disstid=$playlistId&type=1&json=1&utf8=1&onlysong=0&format=json&g_tk=5381&loginUin=0&hostUin=0&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq&needNewCode=0"
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", USER_AGENT)
-            .header("Referer", "https://y.qq.com/")
-            .build()
-
-        val jsonString = executeGet(request)
-        val root = parseJson(jsonString)
-        val cdlist = root.rows("cdlist")
-        if (cdlist.isEmpty()) {
-            throw IOException("QQ 音乐歌单获取失败或歌单不存在")
-        }
-
-        val cd = cdlist[0]
-        val title = cleanText(cd.string("dissname")).ifBlank { "QQ 音乐歌单 $playlistId" }
-        val coverUrl = cd.string("logo").toHttpsOrNull()
-        val songlist = cd.rows("songlist")
-
-        val musicList = songlist.mapNotNull { item ->
-            val songMid = item.string("songmid").ifBlank { return@mapNotNull null }
-            val name = cleanText(item.string("songname", "name"))
-            val singer = item.rows("singer")
-                .mapNotNull { cleanText(it.string("name")).takeIf(String::isNotBlank) }
-                .joinToString(" / ")
-                .ifBlank { "未知歌手" }
-
-            val intervalSec = item.number("interval")?.toInt() ?: 0
-            val interval = "%02d:%02d".format(intervalSec / 60, intervalSec % 60)
-            val albumName = cleanText(item.string("albumname"))
-            val albumMid = item.string("albummid")
-            val picUrl = if (albumMid.isNotBlank()) {
-                "https://y.gtimg.cn/music/photo_new/T002R300x300M000$albumMid.jpg"
-            } else null
-
-            LxMusicInfo(
-                id = "tx_$songMid",
-                songmid = songMid,
-                name = name,
-                singer = singer,
-                source = "tx",
-                interval = interval,
-                mid = songMid,
-                meta = LxMusicMeta(
-                    songId = songMid,
-                    albumName = albumName,
-                    albumId = item.string("albumid").takeIf(String::isNotBlank),
-                    picUrl = picUrl,
-                    qualitys = defaultQualities,
-                    _qualitys = defaultQualityMap,
-                ),
-            ).toMediaMetadata()
-        }
-
-        if (musicList.isEmpty()) {
-            throw IOException("QQ 音乐歌单暂无歌曲或读取失败")
-        }
-
-        return ImportedPlaylist(
-            title = title,
-            coverUrl = coverUrl,
-            platform = PlaylistPlatform.QQ,
-            songs = musicList,
         )
     }
 

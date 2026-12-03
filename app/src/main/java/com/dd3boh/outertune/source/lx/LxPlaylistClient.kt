@@ -57,14 +57,7 @@ object LxPlaylistClient {
                 }
                 LxPlaylistHttpResponse(response.status.value, response.body<String>())
             },
-            postRequest = { url, jsonBody, referer ->
-                val response = client.post(url) {
-                    header("Referer", referer)
-                    contentType(ContentType.Application.Json)
-                    setBody(jsonBody)
-                }
-                LxPlaylistHttpResponse(response.status.value, response.body<String>())
-            },
+            postRequest = ::post,
         )
     }
 
@@ -78,7 +71,47 @@ object LxPlaylistClient {
 
     suspend fun songs(id: String, source: LxSearchSource, page: Int = 1): Result<LxPage<LxMusicInfo>> =
         api.songs(id, source, page)
+
+    internal suspend fun fetchQqMusicu(id: Long, offset: Int, size: Int): LxPlaylistHttpResponse =
+        post(QQ_MUSICU_URL, qqMusicuPayload(id, offset.toLong(), size), QQ_REFERER)
+
+    private suspend fun post(url: String, jsonBody: String, referer: String): LxPlaylistHttpResponse {
+        val response = client.post(url) {
+            header("Referer", referer)
+            contentType(ContentType.Application.Json)
+            setBody(jsonBody)
+        }
+        return LxPlaylistHttpResponse(response.status.value, response.body<String>())
+    }
 }
+
+private const val QQ_MUSICU_URL = "https://u.y.qq.com/cgi-bin/musicu.fcg"
+private const val QQ_REFERER = "https://y.qq.com/"
+
+private fun qqMusicuPayload(id: Long, offset: Long, size: Int): String = buildJsonObject {
+    // 声明网页目录客户端，否则 QQ 可能把批量读取限制为 30 首。
+    if (size > 30) put("comm", buildJsonObject {
+        put("ct", 24)
+        put("cv", 0)
+        put("uin", "0")
+        put("format", "json")
+        put("platform", "yqq.json")
+    })
+    put("req_0", buildJsonObject {
+        put("module", "music.srfDissInfo.aiDissInfo")
+        put("method", "uniform_get_Dissinfo")
+        put("param", buildJsonObject {
+            put("disstid", id)
+            put("userinfo", 1)
+            put("tag", 1)
+            put("orderlist", 1)
+            put("song_begin", offset)
+            put("song_num", size)
+            put("onlysonglist", 0)
+            put("enc_host_uin", "")
+        })
+    })
+}.toString()
 
 internal const val PLAYLIST_LIMIT = 15
 internal const val PLAYLIST_TIMEOUT_MS = 15_000L
@@ -240,23 +273,7 @@ internal class LxPlaylistApi(
         }
         // 部分歌单旧接口返回 privacy check 4000，回退官方 musicu 公开歌单接口。
         val disstid = id.toLongOrNull() ?: invalid(source)
-        val payload = buildJsonObject {
-            put("req_0", buildJsonObject {
-                put("module", "music.srfDissInfo.aiDissInfo")
-                put("method", "uniform_get_Dissinfo")
-                put("param", buildJsonObject {
-                    put("disstid", disstid)
-                    put("userinfo", 1)
-                    put("tag", 1)
-                    put("orderlist", 1)
-                    put("song_begin", offset(page))
-                    put("song_num", PLAYLIST_LIMIT)
-                    put("onlysonglist", 0)
-                    put("enc_host_uin", "")
-                })
-            })
-        }.toString()
-        val response = postRequest("https://u.y.qq.com/cgi-bin/musicu.fcg", payload, "https://y.qq.com/")
+        val response = postRequest(QQ_MUSICU_URL, qqMusicuPayload(disstid, offset(page), PLAYLIST_LIMIT), QQ_REFERER)
         val musicu = parseJsonObject(response, source)
         if (musicu.string("code") != "0") invalid(source)
         val req0 = musicu.obj("req_0") ?: invalid(source)
