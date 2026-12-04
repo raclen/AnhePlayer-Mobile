@@ -47,7 +47,7 @@ data class MultiQueueObject(
      */
     fun getCurrentSong(): MediaMetadata? {
         validateQueuePos()
-        return queue[queuePos]
+        return queue.getOrNull(queuePos)
     }
 
     /**
@@ -66,6 +66,7 @@ data class MultiQueueObject(
      * Returns the index of current queue position considering shuffle state
      */
     fun getQueuePosShuffled(): Int {
+        if (queue.isEmpty()) return C.INDEX_UNSET
         validateQueuePos()
         return if (shuffled) {
             queue[queuePos].shuffleIndex
@@ -92,6 +93,7 @@ data class MultiQueueObject(
     }
 
     fun validateQueuePos() {
+        if (queue.isEmpty()) return
         if (queuePos < 0 || queuePos >= queue.size) { // I don't even...
             // possible issues with migrating some queues, notably from 0.7.4 to newer versions. Reset shuffle parts
             queue.fastForEachIndexed { index, s -> s.shuffleIndex = index }

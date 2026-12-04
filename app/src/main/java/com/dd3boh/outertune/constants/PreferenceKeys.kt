@@ -86,6 +86,7 @@ val PlayerVolumeKey = floatPreferencesKey("playerVolume")
 val EqualizerEnabledKey = booleanPreferencesKey("equalizerEnabled")
 val EqualizerPresetKey = stringPreferencesKey("equalizerPreset")
 val RepeatModeKey = intPreferencesKey("repeatMode")
+val ShuffleModeKey = booleanPreferencesKey("shuffleMode")
 val LockQueueKey = booleanPreferencesKey("lockQueue")
 val minPlaybackDurKey = intPreferencesKey("minPlaybackDur")
 

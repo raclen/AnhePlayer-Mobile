@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.plus
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 class MediaLibrarySessionCallback @Inject constructor(
@@ -100,8 +101,15 @@ class MediaLibrarySessionCallback @Inject constructor(
         // TODO: when this is stable, change to debug
         Log.i(TAG, "onPlaybackResumption() called. isForPlayback = $isForPlayback")
         // 同一服务软关闭后，系统续播也要加载最终快照，避免旧内存索引覆盖已保存的顺序。
-        if (isForPlayback && !service.qbInit.value) {
-            service.initQueue()
+        if (isForPlayback) {
+            if (!service.qbInit.value) service.initQueue()
+            return@future withContext(Dispatchers.Main) {
+                val board = service.queueBoard.value
+                val queue = board.getCurrentQueue()?.takeIf { it.queue.isNotEmpty() }
+                    ?: return@withContext MediaItemsWithStartPosition(emptyList(), C.INDEX_UNSET, C.TIME_UNSET)
+                val index = board.prepareQueueForPlayback(queue, QueueStartOrder.RESTORE)
+                MediaItemsWithStartPosition(queue.getCurrentQueueShuffled().map { it.toMediaItem() }, index, queue.lastSongPos)
+            }
         }
         val q = database.getResumptionQueue()
         if (q == null) {
@@ -111,19 +119,7 @@ class MediaLibrarySessionCallback @Inject constructor(
         Log.i(TAG, "Resumption queue found. Loading queue: size = ${q.queue.size}, queue name = ${q.title}, " +
                 "queuePosShuffled = ${q.getQueuePosShuffled()}, lastSongPos = ${q.lastSongPos},")
 
-       if (isForPlayback) {
-           return@future MediaItemsWithStartPosition(
-               q.getCurrentQueueShuffled().map { it.toMediaItem() },
-               q.getQueuePosShuffled(),
-               q.lastSongPos
-           )
-       } else {
-           return@future MediaItemsWithStartPosition(
-               listOf(q.getCurrentSong()!!.toMediaItem()),
-               q.getQueuePosShuffled(),
-               q.lastSongPos
-           )
-       }
+        MediaItemsWithStartPosition(listOf(q.getCurrentSong()!!.toMediaItem()), 0, q.lastSongPos)
     }
 
     override fun onGetLibraryRoot(
@@ -367,16 +363,19 @@ class MediaLibrarySessionCallback @Inject constructor(
             else -> Triple(emptyList<MediaItem>(), startIndex, startPositionMs)
         }
 
+        if (queue.first.isEmpty()) return@future defaultResult
+        if (!service.qbInit.value) withContext(Dispatchers.IO) { service.initQueue() }
+        val board = service.queueBoard.value
         val queueTitle = context.getString(R.string.android_auto)
-        service.queueBoard.value.addQueue(
+        val item = board.addQueue(
             queueTitle,
-            queue.first.map { it.metadata },
-            shuffled = false,
+            queue.first.mapNotNull { it.metadata },
             replace = true,
-            delta = false,
-            startIndex = queue.second
-        )
-        MediaItemsWithStartPosition(queue.first, queue.second, queue.third)
+            startIndex = queue.second,
+            saveToDb = false,
+        ) ?: return@future defaultResult
+        val index = board.prepareQueueForPlayback(item, QueueStartOrder.SELECTED)
+        MediaItemsWithStartPosition(item.getCurrentQueueShuffled().map { it.toMediaItem() }, index, queue.third)
     }
 
     override fun onSearch(

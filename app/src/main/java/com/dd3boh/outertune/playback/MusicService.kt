@@ -84,6 +84,7 @@ import com.dd3boh.outertune.constants.PersistentQueueKey
 import com.dd3boh.outertune.constants.PlaybackErrorDialogDismissedDayKey
 import com.dd3boh.outertune.constants.PlayerVolumeKey
 import com.dd3boh.outertune.constants.RepeatModeKey
+import com.dd3boh.outertune.constants.ShuffleModeKey
 import com.dd3boh.outertune.constants.SkipOnErrorKey
 import com.dd3boh.outertune.constants.SkipSilenceKey
 import com.dd3boh.outertune.constants.StopMusicOnTaskClearKey
@@ -139,6 +140,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
+import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -318,6 +320,10 @@ class MusicService : MediaLibraryService(),
                 if (audioSessionId != null && audioSessionId != C.AUDIO_SESSION_ID_UNSET) {
                     setAudioSessionId(audioSessionId)
                 }
+
+                // 队列已经按自己的 shuffleIndex 排序，Media3 只负责暴露全局开关，不能再随机一次。
+                setShuffleOrder(ShuffleOrder.UnshuffledShuffleOrder(0))
+                shuffleModeEnabled = dataStore.get(ShuffleModeKey, false)
 
                 // listeners
                 addListener(this@MusicService)
@@ -555,11 +561,10 @@ class MusicService : MediaLibraryService(),
                     q = queueBoard.value.addQueue(
                         queueTitle ?: "Radio\u2060temp",
                         listOf(preloadItem),
-                        shuffled = queue.startShuffled,
                         replace = replace,
-                        continuationEndpoint = null // fulfilled later on after initial status
+                        saveToDb = false,
                     )
-                    queueBoard.value.setCurrQueue(q, true)
+                    queueBoard.value.loadQueue(q, true, QueueStartOrder.SELECTED)
                 }
 
                 val initialStatus = withContext(Dispatchers.IO) { queue.getInitialStatus() }
@@ -590,12 +595,14 @@ class MusicService : MediaLibraryService(),
                     val q = queueBoard.value.addQueue(
                         queueTitle ?: getString(R.string.queue),
                         items,
-                        shuffled = queue.startShuffled,
-                        startIndex = if (initialStatus.mediaItemIndex > 0) initialStatus.mediaItemIndex else 0,
+                        startIndex = initialStatus.mediaItemIndex,
                         replace = replace || preloadItem != null,
-                        continuationEndpoint = if (isRadio) items.takeLast(4).shuffled().first().id else conceptRadioId // yq?.getContinuationEndpoint()
+                        continuationEndpoint = if (isRadio) items.takeLast(4).shuffled().first().id else conceptRadioId,
+                        saveToDb = false,
                     )
-                    queueBoard.value.setCurrQueue(q, shouldResume)
+                    val startOrder = if (queue.startShuffled) QueueStartOrder.RANDOM else QueueStartOrder.SELECTED
+                    queueBoard.value.loadQueue(q, shouldResume, startOrder)
+                    if (queue.startShuffled) player.shuffleModeEnabled = true
                 }
 
                 player.prepare()
@@ -642,22 +649,6 @@ class MusicService : MediaLibraryService(),
      */
     fun enqueueEnd(items: List<MediaItem>) {
         queueBoard.value.enqueueEnd(items.mapNotNull { it.metadata })
-    }
-
-    fun triggerShuffle() {
-        val oldIndex = player.currentMediaItemIndex
-        queueBoard.value.setCurrQueuePosIndex(oldIndex)
-        val currentQueue = queueBoard.value.getCurrentQueue() ?: return
-
-        // shuffle and update player playlist
-        if (!currentQueue.shuffled) {
-            queueBoard.value.shuffleCurrent()
-        } else {
-            queueBoard.value.unShuffleCurrent()
-        }
-        queueBoard.value.setCurrQueue()
-
-        updateNotification()
     }
 
     suspend fun initQueue() {
@@ -907,7 +898,7 @@ class MusicService : MediaLibraryService(),
         mediaSession.setCustomLayout(
             listOf(
                 CommandButton.Builder(ICON_UNDEFINED)
-                    .setDisplayName(getString(if (queueBoard.value.getCurrentQueue()?.shuffled == true) R.string.action_shuffle_off else R.string.action_shuffle_on))
+                    .setDisplayName(getString(if (player.shuffleModeEnabled) R.string.action_shuffle_off else R.string.action_shuffle_on))
                     .setSessionCommand(CommandToggleShuffle)
                     .setCustomIconResId(if (player.shuffleModeEnabled) R.drawable.shuffle_on else R.drawable.shuffle_off)
                     .build(),
@@ -1087,15 +1078,20 @@ class MusicService : MediaLibraryService(),
 
         // reshuffle queue when shuffle AND repeat all are enabled
         // no, when repeat mode is on, player does not "STATE_ENDED"
-        if (player.currentMediaItemIndex == player.mediaItemCount - 1 &&
+        if (q != null && player.mediaItemCount > 1 && player.currentMediaItemIndex == player.mediaItemCount - 1 &&
             (reason == MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == MEDIA_ITEM_TRANSITION_REASON_SEEK) &&
             player.shuffleModeEnabled && player.repeatMode == REPEAT_MODE_ALL
         ) {
             scope.launch(SilentHandler) {
                 // or else race condition: Assertions.checkArgument(eventTime.realtimeMs >= currentPlaybackStateStartTimeMs) fails in updatePlaybackState()
                 delay(200)
-                queueBoard.value.shuffleCurrent(player.mediaItemCount > 2)
-                queueBoard.value.setCurrQueue()
+                val board = queueBoard.value
+                if (board.getCurrentQueue() === q && player.shuffleModeEnabled && player.repeatMode == REPEAT_MODE_ALL &&
+                    player.currentMediaItemIndex == player.mediaItemCount - 1
+                ) {
+                    val startOrder = if (player.mediaItemCount > 2) QueueStartOrder.SELECTED else QueueStartOrder.RANDOM
+                    board.loadQueue(q, true, startOrder)
+                }
             }
         }
 
@@ -1179,10 +1175,25 @@ class MusicService : MediaLibraryService(),
     }
 
     override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
-        val q = queueBoard.value.getCurrentQueue()
-        player.setShuffleOrder(ShuffleOrder.UnshuffledShuffleOrder(player.mediaItemCount))
-        if (q == null || q.shuffled == shuffleModeEnabled) return
-        triggerShuffle()
+        val board = queueBoard.value
+        val q = board.getCurrentQueue()
+        if (q != null && q.shuffled != shuffleModeEnabled) {
+            val index = player.currentMediaItemIndex
+            val currentId = player.currentMediaItem?.mediaId
+            if (currentId != null && q.getCurrentQueueShuffled().getOrNull(index)?.id == currentId) {
+                q.setCurrentQueuePos(index)
+                q.lastSongPos = player.currentPosition
+                board.setCurrQueue(q)
+            }
+        }
+        updateNotification()
+        scope.launch {
+            try {
+                dataStore.edit { settings -> settings[ShuffleModeKey] = shuffleModeEnabled }
+            } catch (_: IOException) {
+                AppLogManager.w(TAG, "保存随机播放设置失败")
+            }
+        }
     }
 
 
