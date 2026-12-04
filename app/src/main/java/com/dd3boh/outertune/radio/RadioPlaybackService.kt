@@ -53,6 +53,7 @@ class RadioPlaybackService : Service() {
 
     private val serviceJob = SupervisorJob()
     private val scope = CoroutineScope(Dispatchers.Main + serviceJob)
+    private var lastStartId: Int? = null
 
     private var currentFaviconUrl: String? = null
     private var currentFaviconBitmap: Bitmap? = null
@@ -123,6 +124,7 @@ class RadioPlaybackService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         val action = intent?.action
         Log.d(TAG, "onStartCommand action=$action")
 
@@ -150,8 +152,12 @@ class RadioPlaybackService : Service() {
             ACTION_START -> {
                 // startForegroundService 必须在 5 秒内调用 startForeground
                 val currentStation = RadioPlayerManager.currentStation.value
-                val isPlaying = RadioPlayerManager.playbackState.value == RadioPlaybackState.PLAYING
-                ensureForegroundNotification(currentStation, isPlaying)
+                val state = RadioPlayerManager.playbackState.value
+                ensureForegroundNotification(currentStation, state == RadioPlaybackState.PLAYING)
+                if (state == RadioPlaybackState.IDLE) {
+                    stopForegroundAndSelf()
+                    return START_NOT_STICKY
+                }
             }
         }
 
@@ -402,10 +408,14 @@ class RadioPlaybackService : Service() {
     }
 
     private fun stopForegroundAndSelf() {
+        // 仅结束已经处理到的启动请求；切回电台时，不能误停排队中的新请求。
+        if (lastStartId?.let { stopSelfResult(it) } == true) removeForegroundNotification()
+    }
+
+    private fun removeForegroundNotification() {
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         val nm = getSystemService(NotificationManager::class.java)
         nm?.cancel(NOTIFICATION_ID)
-        stopSelf()
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -426,7 +436,7 @@ class RadioPlaybackService : Service() {
         super.onDestroy()
         releaseLocks()
         serviceJob.cancel()
-        stopForegroundAndSelf()
+        removeForegroundNotification()
     }
 
     companion object {
@@ -450,17 +460,6 @@ class RadioPlaybackService : Service() {
                 ContextCompat.startForegroundService(context, intent)
             } catch (e: Exception) {
                 Log.e(TAG, "Error starting RadioPlaybackService", e)
-            }
-        }
-
-        fun stop(context: Context) {
-            try {
-                val intent = Intent(context, RadioPlaybackService::class.java).apply {
-                    action = ACTION_STOP
-                }
-                context.startService(intent)
-            } catch (e: Exception) {
-                Log.e(TAG, "Error stopping RadioPlaybackService", e)
             }
         }
     }

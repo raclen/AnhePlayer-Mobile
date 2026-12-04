@@ -49,6 +49,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.navigation.NavController
 import com.dd3boh.outertune.BuildConfig
 import com.dd3boh.outertune.R
+import com.dd3boh.outertune.constants.AllowAudioMixingKey
 import com.dd3boh.outertune.constants.AutoMatchCoversKey
 import com.dd3boh.outertune.constants.AutoMatchLyricsKey
 import com.dd3boh.outertune.constants.ShowKugouKey
@@ -175,6 +176,14 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             StartupPagePreference()
+            val (allowAudioMixing, onAudioMixingChange) = rememberPreference(AllowAudioMixingKey, defaultValue = false)
+            SwitchPreference(
+                title = { Text(stringResource(R.string.allow_audio_mixing_title)) },
+                description = stringResource(R.string.allow_audio_mixing_description),
+                icon = { Icon(Icons.Rounded.Headphones, null) },
+                checked = allowAudioMixing,
+                onCheckedChange = onAudioMixingChange,
+            )
             val (autoMatchLyrics, onAutoMatchLyricsChange) = rememberPreference(AutoMatchLyricsKey, defaultValue = true)
             SwitchPreference(
                 title = { Text(stringResource(R.string.auto_match_lyrics_title)) },

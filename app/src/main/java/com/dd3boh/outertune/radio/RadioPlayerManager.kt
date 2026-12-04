@@ -24,6 +24,9 @@ import androidx.media3.session.SessionResult
 import com.dd3boh.outertune.MainActivity
 import com.dd3boh.outertune.constants.RadioAutoReconnectKey
 import com.dd3boh.outertune.constants.RadioLastStationUuidKey
+import com.dd3boh.outertune.playback.handlesAudioFocus
+import com.dd3boh.outertune.playback.observeAudioFocus
+import com.dd3boh.outertune.playback.playbackHandoff
 import com.dd3boh.outertune.utils.AppLogManager
 import com.dd3boh.outertune.utils.CoilBitmapLoader
 import com.dd3boh.outertune.utils.dataStore
@@ -65,6 +68,7 @@ object RadioPlayerManager {
     private var exoPlayer: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
     private var appContext: Context? = null
+    private var audioFocusJob: Job? = null
 
     val session: MediaSession?
         get() = mediaSession
@@ -120,6 +124,7 @@ object RadioPlayerManager {
         appContext = app
 
         if (exoPlayer == null) {
+            val handleAudioFocus = app.handlesAudioFocus()
             val audioAttributes = AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -153,7 +158,7 @@ object RadioPlayerManager {
             val player = ExoPlayer.Builder(app)
                 .setMediaSourceFactory(mediaSourceFactory)
                 .setLoadControl(loadControl)
-                .setAudioAttributes(audioAttributes, true)
+                .setAudioAttributes(audioAttributes, handleAudioFocus)
                 .setHandleAudioBecomingNoisy(true)
                 .setWakeMode(C.WAKE_MODE_NETWORK)
                 .build()
@@ -191,6 +196,11 @@ object RadioPlayerManager {
                 }
 
                 override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                    if (playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST &&
+                        player.currentMediaItem != null
+                    ) {
+                        playbackHandoff.selectRadio()
+                    }
                     if (player.playbackState == Player.STATE_READY) {
                         _playbackState.value =
                             if (playWhenReady) RadioPlaybackState.PLAYING else RadioPlaybackState.PAUSED
@@ -206,12 +216,14 @@ object RadioPlayerManager {
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    if (!playbackHandoff.isRadioSelected || !player.playWhenReady) return
                     AppLogManager.e(TAG, "Radio player error: ${error.errorCodeName}")
                     handlePlaybackError(error)
                 }
             })
 
             exoPlayer = player
+            audioFocusJob = app.observeAudioFocus(player, handleAudioFocus)
         }
 
         val player = exoPlayer ?: return
@@ -281,6 +293,7 @@ object RadioPlayerManager {
 
     fun play(station: RadioStation, isRetry: Boolean = false) {
         val player = exoPlayer ?: return
+        if (isRetry && !playbackHandoff.isRadioSelected) return
         streamLookupJob?.cancel()
         streamLookupJob = null
         if (!isRetry) {
@@ -289,6 +302,7 @@ object RadioPlayerManager {
             stopStallWatchdog()
         }
         if (station.playUrl.isNotBlank()) {
+            playbackHandoff.selectRadio()
             playResolved(player, station, isRetry)
             return
         }
@@ -299,6 +313,8 @@ object RadioPlayerManager {
         }
 
         // 缓存快照没有直播 URL，选台时才按 UUID 联网解析。停止或换台会取消旧请求。
+        playbackHandoff.selectRadio()
+        player.pause()
         player.stop()
         player.clearMediaItems()
         _currentStation.value = station
@@ -321,6 +337,7 @@ object RadioPlayerManager {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                ensureActive()
                 _playbackState.value = RadioPlaybackState.ERROR
                 _errorMessage.value = "无法获取直播地址，请检查网络或切换电台"
             }
@@ -382,14 +399,13 @@ object RadioPlayerManager {
         val player = exoPlayer ?: return
         if (streamLookupJob?.isActive == true) return
         if (player.isPlaying) {
-            player.pause()
+            pause()
         } else {
-            val station = _currentStation.value
-            if (player.playbackState == Player.STATE_IDLE && station != null) {
-                play(station)
-            } else if (player.playerError != null && station != null) {
+            val station = _currentStation.value ?: return
+            if (player.playbackState == Player.STATE_IDLE || player.playerError != null) {
                 play(station)
             } else {
+                playbackHandoff.selectRadio()
                 appContext?.let { ctx ->
                     RadioPlaybackService.start(ctx)
                 }
@@ -406,46 +422,40 @@ object RadioPlayerManager {
     }
 
     fun pause() {
-        val resolving = streamLookupJob?.isActive == true
+        val waiting = streamLookupJob?.isActive == true || retryJob?.isActive == true
         streamLookupJob?.cancel()
         streamLookupJob = null
         retryJob?.cancel()
         stopStallWatchdog()
         exoPlayer?.pause()
-        if (resolving) _playbackState.value = RadioPlaybackState.PAUSED
+        if (waiting) _playbackState.value = RadioPlaybackState.PAUSED
     }
 
     fun stop() {
+        if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            android.os.Handler(android.os.Looper.getMainLooper()).post { stop() }
+            return
+        }
         streamLookupJob?.cancel()
         streamLookupJob = null
         retryJob?.cancel()
         stopStallWatchdog()
         retryCount = 0
         try {
-            val player = exoPlayer
-            if (player != null) {
-                if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
-                    player.stop()
-                } else {
-                    android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        try {
-                            player.stop()
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Failed to stop ExoPlayer asynchronously", e)
-                        }
-                    }
-                }
+            exoPlayer?.let { player ->
+                player.pause()
+                player.stop()
+                player.clearMediaItems()
             }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to stop ExoPlayer", e)
         }
         _playbackState.value = RadioPlaybackState.IDLE
-        appContext?.let { ctx ->
-            RadioPlaybackService.stop(ctx)
-        }
     }
 
     fun release() {
+        audioFocusJob?.cancel()
+        audioFocusJob = null
         stop()
         retryJob?.cancel()
         stopStallWatchdog()

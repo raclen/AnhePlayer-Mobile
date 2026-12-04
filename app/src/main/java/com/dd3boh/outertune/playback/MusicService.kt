@@ -117,11 +117,14 @@ import com.dd3boh.outertune.utils.reportException
 import com.google.common.util.concurrent.MoreExecutors
 import dagger.hilt.android.AndroidEntryPoint
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
@@ -156,6 +159,8 @@ class MusicService : MediaLibraryService(),
     lateinit var database: MusicDatabase
     private val scope = CoroutineScope(Dispatchers.Main)
     private val offloadScope = CoroutineScope(playerCoroutine)
+    private var audioFocusJob: Job? = null
+    private var queueLoadJob: Job? = null
 
     // Critical player components
     @Inject
@@ -291,6 +296,7 @@ class MusicService : MediaLibraryService(),
         audioDecoder = dataStore.get(AudioDecoderKey, DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
         isGaplessOffloadAllowed = dataStore.get(AudioGaplessOffloadKey, false)
         playerVolume.value = dataStore.get(PlayerVolumeKey, 1f).coerceIn(0f, 1f)
+        val handleAudioFocus = handlesAudioFocus()
 
         player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(createDataSourceFactory()))
@@ -301,7 +307,7 @@ class MusicService : MediaLibraryService(),
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                    .build(), true
+                    .build(), handleAudioFocus
             )
             .setSeekBackIncrementMs(5000)
             .setSeekForwardIncrementMs(5000)
@@ -322,6 +328,8 @@ class MusicService : MediaLibraryService(),
                 // misc
                 setOffloadEnabled(dataStore.get(AudioOffloadKey, false))
             }
+        audioFocusJob = observeAudioFocus(player, handleAudioFocus)
+        playbackHandoff.onRadioSelected = ::pauseForRadio
 
         mediaLibrarySessionCallback.apply {
             service = this@MusicService
@@ -456,10 +464,12 @@ class MusicService : MediaLibraryService(),
                     isNetworkConnected.value = isConnected
 
                     if (isConnected && waitingForNetworkConnection.value) {
-                        waitingForNetworkConnection.value = false
                         withContext(Dispatchers.Main) {
-                            player.prepare()
-                            player.play()
+                            if (waitingForNetworkConnection.value && !playbackHandoff.isRadioSelected) {
+                                waitingForNetworkConnection.value = false
+                                player.prepare()
+                                player.play()
+                            }
                         }
                     }
                 }
@@ -525,6 +535,8 @@ class MusicService : MediaLibraryService(),
         isRadio: Boolean = false,
         title: String? = null
     ) {
+        if (playWhenReady) playbackHandoff.selectMusic()
+        queueLoadJob?.cancel()
         if (!qbInit.value) {
             runBlocking(Dispatchers.IO) {
                 initQueue()
@@ -535,8 +547,8 @@ class MusicService : MediaLibraryService(),
         queuePlaylistId = queue.playlistId
         var q: MultiQueueObject? = null
         val preloadItem = queue.preloadItem
-        // do not use scope.launch ... it breaks randomly... why is this bug back???
-        CoroutineScope(Dispatchers.Main).launch {
+        // 保持独立的队列加载任务，但在切换播放来源或销毁服务时取消。
+        queueLoadJob = CoroutineScope(Dispatchers.Main).launch {
             Log.d(TAG, "playQueue: Resolving additional queue data...")
             try {
                 if (preloadItem != null) {
@@ -551,6 +563,7 @@ class MusicService : MediaLibraryService(),
                 }
 
                 val initialStatus = withContext(Dispatchers.IO) { queue.getInitialStatus() }
+                ensureActive()
                 // do not find a title if an override is provided
                 if ((title == null) && initialStatus.title != null) {
                     queueTitle = initialStatus.title
@@ -587,6 +600,8 @@ class MusicService : MediaLibraryService(),
 
                 player.prepare()
                 player.playWhenReady = playWhenReady
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 reportException(e)
                 Toast.makeText(this@MusicService, "plr: ${e.message}", Toast.LENGTH_LONG)
@@ -965,6 +980,7 @@ class MusicService : MediaLibraryService(),
 
     override fun onPlayerError(error: PlaybackException) {
         super.onPlayerError(error)
+        if (playbackHandoff.isRadioSelected) return
 
         val conceptId = currentMediaMetadata.value?.takeIf {
             com.dd3boh.outertune.source.SourceCapabilities.isConcept(it.source)
@@ -1021,6 +1037,20 @@ class MusicService : MediaLibraryService(),
             q?.lastSongPos = pos
         }
         super.onIsPlayingChanged(isPlaying)
+    }
+
+    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        if (playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST &&
+            player.currentMediaItem != null
+        ) {
+            playbackHandoff.selectMusic()
+        }
+    }
+
+    private fun pauseForRadio() {
+        queueLoadJob?.cancel()
+        waitingForNetworkConnection.value = false
+        player.pause()
     }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -1168,6 +1198,9 @@ class MusicService : MediaLibraryService(),
 
     override fun onDestroy() {
         Log.i(TAG, "Terminating MusicService.")
+        playbackHandoff.onRadioSelected = null
+        audioFocusJob?.cancel()
+        queueLoadJob?.cancel()
         deInitQueue()
 
         if (::equalizerController.isInitialized) {
