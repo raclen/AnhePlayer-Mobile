@@ -138,14 +138,14 @@ fun SettingsScreen(
             val (showRadio, onShowRadioChange) = rememberPreference(ShowRadioKey, defaultValue = true)
             SwitchPreference(
                 title = { Text("显示电台") },
-                description = if (showRadio) "在左侧菜单「在线」中显示全球网络电台（关闭后隐藏）" else "已在左侧菜单中隐藏（开启后在「在线」显示）",
+                description = if (showRadio) "在左侧菜单「在线」中显示国内网络电台（关闭后隐藏）" else "已在左侧菜单中隐藏（开启后在「在线」显示）",
                 icon = { Icon(Icons.Rounded.Radio, null) },
                 checked = showRadio,
                 onCheckedChange = onShowRadioChange,
             )
             PreferenceEntry(
                 title = { Text("电台设置") },
-                description = "码率、国家地区与语言筛选",
+                description = "后台播放与自动重连",
                 icon = { Icon(Icons.Rounded.Radio, null) },
                 onClick = { navController.navigate("settings/radio") }
             )

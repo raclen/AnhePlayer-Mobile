@@ -109,6 +109,7 @@ import androidx.core.net.toUri
 import androidx.core.util.Consumer
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavType
@@ -154,6 +155,12 @@ import com.dd3boh.outertune.ui.screens.HistoryScreen
 import com.dd3boh.outertune.ui.screens.HomeScreen
 import com.dd3boh.outertune.ui.screens.PlayerScreen
 import com.dd3boh.outertune.ui.screens.RadioScreen
+import com.dd3boh.outertune.ui.screens.RadioListScreen
+import com.dd3boh.outertune.ui.screens.RADIO_LIST_ROUTE
+import com.dd3boh.outertune.radio.RadioPlayerManager
+import com.dd3boh.outertune.radio.RadioViewModel
+import com.dd3boh.outertune.radio.DomesticRadioCatalog
+import com.dd3boh.outertune.radio.RadioCategory
 import com.dd3boh.outertune.ui.screens.Screens
 import com.dd3boh.outertune.ui.screens.StatsScreen
 import com.dd3boh.outertune.ui.screens.artist.ArtistAlbumsScreen
@@ -466,13 +473,19 @@ class MainActivity : ComponentActivity() {
 
                 val navController = rememberNavController()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
+                fun isRadioRoute(route: String?) = route == Screens.Radio.route || route?.substringBefore('?') == RADIO_LIST_ROUTE
+                val isRadioDestination = isRadioRoute(navBackStackEntry?.destination?.route)
                 val appBarState = rememberTopAppBarState()
                 DisposableEffect(navController, appBarState) {
+                    var wasRadio = isRadioRoute(navController.currentDestination?.route)
                     val listener = NavController.OnDestinationChangedListener { _, destination, _ ->
                         // 切页只展开顶栏，不改变目标页面的列表位置。
                         appBarState.heightOffset = 0f
                         appBarState.contentOffset = 0f
                         AppLogManager.crashTrail.navigate(destination.route)
+                        val isRadio = isRadioRoute(destination.route)
+                        if (wasRadio && !isRadio) RadioPlayerManager.stop()
+                        wasRadio = isRadio
                     }
                     navController.addOnDestinationChangedListener(listener)
                     onDispose { navController.removeOnDestinationChangedListener(listener) }
@@ -691,8 +704,47 @@ class MainActivity : ComponentActivity() {
                                     composable("settings/kugou") {
                                         com.dd3boh.outertune.ui.screens.kugou.KugouAccountScreen(navController, scrollBehavior)
                                     }
-                                    composable(Screens.Radio.route) {
-                                        RadioScreen(navController, scrollBehavior)
+                                    composable(Screens.Radio.route) { entry ->
+                                        RadioScreen(
+                                            viewModel = hiltViewModel<RadioViewModel>(entry),
+                                            isCurrentDestination = navBackStackEntry == entry && drawerState.currentValue == DrawerValue.Closed,
+                                            onExit = {
+                                                if (navController.currentBackStackEntry == entry) {
+                                                    RadioPlayerManager.stop()
+                                                    if (navController.previousBackStackEntry != null) navController.popBackStack()
+                                                    else navController.navigate(Screens.Songs.route) {
+                                                        popUpTo(Screens.Radio.route) { inclusive = true }
+                                                        launchSingleTop = true
+                                                    }
+                                                }
+                                            },
+                                            onList = { category, region, query, favorites ->
+                                                if (navController.currentBackStackEntry == entry) {
+                                                    navController.navigate("$RADIO_LIST_ROUTE?category=$category&region=${android.net.Uri.encode(region)}&query=${android.net.Uri.encode(query)}&favorites=$favorites") {
+                                                        launchSingleTop = true
+                                                    }
+                                                }
+                                            },
+                                        )
+                                    }
+                                    composable(
+                                        "$RADIO_LIST_ROUTE?category={category}&region={region}&query={query}&favorites={favorites}",
+                                        arguments = listOf(
+                                            navArgument("category") { type = NavType.IntType; defaultValue = 0 },
+                                            navArgument("region") { type = NavType.StringType; defaultValue = "全国" },
+                                            navArgument("query") { type = NavType.StringType; defaultValue = "" },
+                                            navArgument("favorites") { type = NavType.BoolType; defaultValue = false },
+                                        ),
+                                    ) { entry ->
+                                        val radioEntry = remember(entry) { navController.getBackStackEntry(Screens.Radio.route) }
+                                        RadioListScreen(
+                                            viewModel = hiltViewModel<RadioViewModel>(radioEntry),
+                                            categoryId = entry.arguments?.getInt("category")?.takeIf { it == 0 || RadioCategory.fromId(it) != null } ?: 0,
+                                            region = entry.arguments?.getString("region")?.takeIf { it in DomesticRadioCatalog.regions } ?: "全国",
+                                            initialQuery = entry.arguments?.getString("query").orEmpty(),
+                                            favorites = entry.arguments?.getBoolean("favorites") == true,
+                                            onBack = { if (navController.currentBackStackEntry == entry) navController.popBackStack() },
+                                        )
                                     }
                                     composable(Screens.Library.route) {
                                         LibraryScreen(navController, scrollBehavior)
@@ -1030,23 +1082,24 @@ class MainActivity : ComponentActivity() {
 
                             ModalNavigationDrawer(
                                 drawerState = drawerState,
+                                gesturesEnabled = !isRadioDestination,
                                 drawerContent = {
                                     MainNavigationDrawer(
                                         currentRoute = navBackStackEntry?.destination?.route,
                                         hasUnreadUpdate = appUpdateState.hasUnreadUpdate,
                                         onNavigate = { route ->
-                                            if (route == Screens.Radio.route) {
-                                                playerConnection?.softKillPlayer()
-                                                playerBottomSheetState.dismiss()
-                                            } else if (playerBottomSheetState.isExpanded) {
+                                            if (playerBottomSheetState.isExpanded) {
                                                 playerBottomSheetState.collapseSoft()
                                             }
                                             if (navBackStackEntry?.destination?.route == route) {
                                                 navBackStackEntry?.savedStateHandle?.set("scrollToTop", true)
                                             } else {
                                                 navController.navigate(route) {
-                                                    popUpTo(navController.graph.startDestinationId) {
-                                                        saveState = true
+                                                    val root = navController.graph.startDestinationId
+                                                    if (runCatching { navController.getBackStackEntry(root) }.isSuccess) {
+                                                        popUpTo(root) { saveState = true }
+                                                    } else {
+                                                        popUpTo(Screens.Songs.route) { saveState = true }
                                                     }
                                                     launchSingleTop = true
                                                     restoreState = true
@@ -1077,10 +1130,9 @@ class MainActivity : ComponentActivity() {
                                         scrollBehavior = scrollBehavior,
                                     )
 
-                                    BottomSheetPlayer(
-                                        state = playerBottomSheetState,
-                                        navController = navController,
-                                    )
+                                    if (!isRadioDestination) {
+                                        BottomSheetPlayer(state = playerBottomSheetState, navController = navController)
+                                    }
                                     bottomSheetMenu()
 
                                     SnackbarHost(

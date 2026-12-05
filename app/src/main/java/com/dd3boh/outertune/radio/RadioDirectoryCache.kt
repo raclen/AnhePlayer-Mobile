@@ -95,7 +95,7 @@ internal class RadioDirectoryCache(
             .take(MAX_ENTRIES)
             .filter { snapshot ->
                 now - snapshot.savedAt in 0..RETENTION_MS && snapshot.key.matches(keyPattern) &&
-                    snapshot.stations.all { it.uuid.isRadioStationUuid() } &&
+                    snapshot.stations.all { isDirectoryStationId(it.uuid) } &&
                     snapshot.stations.distinctBy { it.uuid }.size == snapshot.stations.size
             }
     } catch (_: IOException) {
@@ -111,7 +111,7 @@ internal class RadioDirectoryCache(
         val snapshots = readSnapshots(now)
         if (!page.canCache && snapshots.none { it.key == key }) return
         val current = if (page.canCache) {
-            Snapshot(key, now, page.stations.filter { it.stationUuid.isRadioStationUuid() }
+            Snapshot(key, now, page.stations.filter { isDirectoryStationId(it.stationUuid) }
                 .map(::DirectoryStation), page.nextOffset, page.hasMore)
         } else null
         val retained = (listOfNotNull(current) + snapshots.filterNot { it.key == key })
@@ -143,6 +143,8 @@ internal class RadioDirectoryCache(
         private const val MAX_BYTES = 4 * 1024 * 1024
         private val diskMutex = Mutex()
         private val keyPattern = Regex("[0-9a-f]{64}")
+
+        private fun isDirectoryStationId(id: String) = DomesticRadioCatalog.isStationId(id) || id.isRadioStationUuid()
 
         fun key(url: HttpUrl): String = MessageDigest.getInstance("SHA-256")
             .digest("${url.encodedPath}?${url.encodedQuery.orEmpty()}".encodeToByteArray())

@@ -1,6 +1,5 @@
 package com.dd3boh.outertune.ui.screens.settings
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -10,13 +9,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.CleaningServices
-import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -37,15 +32,10 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.RadioAutoReconnectKey
-import com.dd3boh.outertune.constants.RadioBitrateKey
-import com.dd3boh.outertune.constants.RadioCountryKey
 import com.dd3boh.outertune.constants.RadioKeepAliveOnTaskClearKey
-import com.dd3boh.outertune.constants.RadioLanguageKey
 import com.dd3boh.outertune.constants.RadioWakeLockKey
 import com.dd3boh.outertune.constants.TopBarInsets
-import com.dd3boh.outertune.radio.RadioConstants
 import com.dd3boh.outertune.ui.component.ColumnWithContentPadding
-import com.dd3boh.outertune.ui.component.ListPreference
 import com.dd3boh.outertune.ui.component.PreferenceEntry
 import com.dd3boh.outertune.ui.component.PreferenceGroupTitle
 import com.dd3boh.outertune.ui.component.SwitchPreference
@@ -60,9 +50,6 @@ fun RadioSettingsScreen(
     navController: NavController,
     scrollBehavior: TopAppBarScrollBehavior,
 ) {
-    val (bitrate, onBitrateChange) = rememberPreference(RadioBitrateKey, defaultValue = "all")
-    val (country, onCountryChange) = rememberPreference(RadioCountryKey, defaultValue = "CN")
-    val (language, onLanguageChange) = rememberPreference(RadioLanguageKey, defaultValue = "chinese")
     val (wakeLock, onWakeLockChange) = rememberPreference(RadioWakeLockKey, defaultValue = true)
     val (autoReconnect, onAutoReconnectChange) = rememberPreference(RadioAutoReconnectKey, defaultValue = true)
     val (keepAliveOnClear, onKeepAliveOnClearChange) = rememberPreference(RadioKeepAliveOnTaskClearKey, defaultValue = true)
@@ -78,40 +65,6 @@ fun RadioSettingsScreen(
             .padding(horizontal = 16.dp)
             .verticalScroll(rememberScrollState())
     ) {
-        PreferenceGroupTitle(title = "电台筛选偏好")
-
-        ElevatedCard(
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            ListPreference(
-                title = { Text("码率过滤") },
-                icon = { Icon(Icons.Rounded.Speed, null) },
-                selectedValue = bitrate,
-                values = RadioConstants.BITRATE_OPTIONS.map { it.first },
-                valueText = { RadioConstants.getBitrateLabel(it) },
-                onValueSelected = onBitrateChange,
-            )
-
-            ListPreference(
-                title = { Text("国家和地区") },
-                icon = { Icon(Icons.Rounded.Public, null) },
-                selectedValue = country,
-                values = RadioConstants.COUNTRY_OPTIONS.map { it.first },
-                valueText = { RadioConstants.getCountryName(it) },
-                onValueSelected = onCountryChange,
-            )
-
-            ListPreference(
-                title = { Text("广播语言") },
-                icon = { Icon(Icons.Rounded.Language, null) },
-                selectedValue = language,
-                values = RadioConstants.LANGUAGE_OPTIONS.map { it.first },
-                valueText = { RadioConstants.getLanguageName(it) },
-                onValueSelected = onLanguageChange,
-            )
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
         PreferenceGroupTitle(title = "后台保活与稳定性")
 
         ElevatedCard(
@@ -153,24 +106,6 @@ fun RadioSettingsScreen(
                 icon = { Icon(Icons.Rounded.Radio, null) },
                 checked = keepAliveOnClear,
                 onCheckedChange = onKeepAliveOnClearChange,
-            )
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-        PreferenceGroupTitle(title = "快捷重置")
-
-        ElevatedCard(
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            PreferenceEntry(
-                title = { Text("重置所有电台筛选") },
-                description = "还原为默认收听中国地区与中文广播",
-                icon = { Icon(Icons.Rounded.CleaningServices, null) },
-                onClick = {
-                    onBitrateChange("all")
-                    onCountryChange("CN")
-                    onLanguageChange("chinese")
-                }
             )
         }
 

@@ -19,6 +19,10 @@ internal class PlaybackHandoff(private val stopRadio: () -> Unit) {
         isRadioSelected = true
         onRadioSelected?.invoke()
     }
+
+    fun clearRadioSelection() {
+        isRadioSelected = false
+    }
 }
 
 internal val playbackHandoff = PlaybackHandoff { RadioPlayerManager.stop() }

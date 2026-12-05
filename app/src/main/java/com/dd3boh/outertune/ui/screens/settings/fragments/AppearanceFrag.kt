@@ -51,7 +51,7 @@ fun ColumnScope.AppearanceMiscFrag() {
 
     SwitchPreference(
         title = { Text("显示电台") },
-        description = if (showRadio) "在左侧菜单「在线」中显示全球网络电台（关闭后隐藏）" else "已在左侧菜单中隐藏（开启后在「在线」显示）",
+        description = if (showRadio) "在左侧菜单「在线」中显示国内网络电台（关闭后隐藏）" else "已在左侧菜单中隐藏（开启后在「在线」显示）",
         icon = { Icon(Icons.Rounded.Radio, null) },
         checked = showRadio,
         onCheckedChange = onShowRadioChange

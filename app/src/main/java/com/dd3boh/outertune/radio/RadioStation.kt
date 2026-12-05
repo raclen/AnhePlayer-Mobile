@@ -32,9 +32,10 @@ data class RadioStation(
     val playUrl: String
         get() = urlResolved.trim().ifBlank { url.trim() }
 
-    // 缓存里的频道只有 UUID 和元数据；过时的收藏占位项仍不可选。
+    // 国内目录与收藏不保存取流地址，进入播放器时按来源 ID 解析。
     val canAttemptPlayback: Boolean
-        get() = playUrl.isNotBlank() || (requiresStreamLookup && lastCheckOk == 1 && stationUuid.isRadioStationUuid())
+        get() = playUrl.isNotBlank() || (requiresStreamLookup && lastCheckOk == 1 &&
+            (DomesticRadioCatalog.isStationId(stationUuid) || stationUuid.isRadioStationUuid()))
 
     /**
      * 是否 HLS 流。
@@ -55,7 +56,7 @@ data class RadioStation(
         get() = listOfNotNull(
             country?.trim()?.takeIf { it.isNotBlank() },
             language?.trim()?.takeIf { it.isNotBlank() }
-        ).joinToString(" · ").ifBlank { "世界电台" }
+        ).joinToString(" · ").ifBlank { "网络电台" }
 
     val displayCodecAndBitrate: String
         get() = listOfNotNull(

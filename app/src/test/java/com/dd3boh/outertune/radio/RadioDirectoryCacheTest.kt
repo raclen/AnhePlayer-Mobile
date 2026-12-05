@@ -2,6 +2,7 @@ package com.dd3boh.outertune.radio
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -26,14 +27,13 @@ class RadioDirectoryCacheTest {
 
     @Test
     fun normalizedRequestsShareSnapshotsWithoutPersistingSearchTextOrUrls() = runBlocking {
-        val first = key(" 私人测试 & radio ", country = " cn ", language = "CHINESE")
-        val equivalent = key("私人测试 & radio", country = "CN", language = "chinese")
+        val first = key(" 私人测试 & radio ")
+        val equivalent = key("私人测试 & radio")
         assertEquals(first, equivalent)
         assertEquals(64, first.length)
-        assertTrue(first != key("私人测试 & radio", country = "US", language = "chinese"))
-        assertTrue(first != key("私人测试 & radio", country = "CN", language = "chinese", offset = 80))
-        assertTrue(first != key("私人测试 & radio", country = "CN", language = "chinese", order = "random"))
-        assertTrue(first != key("私人测试 & radio", country = "CN", language = "chinese", bitrate = "320"))
+        assertTrue(first != key("私人测试 & radio", offset = 80))
+        assertTrue(RadioDirectoryCache.key(DomesticRadioClient.listUrl(0)) !=
+            RadioDirectoryCache.key(DomesticRadioClient.listUrl(RadioCategory.NEWS.id)))
 
         open().load(first, 0, 80) { RadioStationPage(listOf(station(1)), 80, true) }
         val reopened = open().load(equivalent, 0, 80) { error("新鲜快照不应联网") }
@@ -120,16 +120,15 @@ class RadioDirectoryCacheTest {
         assertEquals(before, file.readText())
     }
 
-    private fun key(query: String, country: String = "CN", language: String = "chinese", offset: Int = 0,
-                    order: String = "clickcount", bitrate: String = "all") =
-        RadioDirectoryCache.key(RadioBrowserClient.stationSearchUrl("https://de1.api.radio-browser.info",
-            countryCode = country, language = language, bitrateKey = bitrate, query = query,
-            limit = 80, order = order, offset = offset))
+    private fun key(query: String, offset: Int = 0) = RadioDirectoryCache.key(
+        "https://example.com/directory".toHttpUrl().newBuilder()
+            .addQueryParameter("query", query.trim()).addQueryParameter("offset", offset.toString()).build(),
+    )
 
     private fun page(index: Int, offset: Int = 0) = RadioStationPage(listOf(station(index)), offset + 1, false)
 
     private fun station(index: Int) = RadioStation(
-        stationUuid = "11111111-2222-3333-4444-${index.toString().padStart(12, '0')}",
+        stationUuid = "wyfm:${index + 1}",
         name = "频道 $index",
         url = "https://example.com/live?token=never-persist",
         urlResolved = "https://example.com/hls?token=never-persist",

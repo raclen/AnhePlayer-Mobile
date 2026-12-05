@@ -423,7 +423,6 @@ fun MainNavigationTopBar(
         Screens.RecommendSheets.route -> stringResource(R.string.recommend_sheets)
         Screens.NeteaseRecommend.route -> stringResource(R.string.netease_recommend)
         Screens.Kugou.route -> stringResource(R.string.kugou_zone)
-        Screens.Radio.route -> stringResource(R.string.radio)
         Screens.Settings.route -> stringResource(R.string.settings)
         "settings/about" -> stringResource(R.string.about)
         else -> return

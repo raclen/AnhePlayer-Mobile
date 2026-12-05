@@ -23,7 +23,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionResult
 import com.dd3boh.outertune.MainActivity
 import com.dd3boh.outertune.constants.RadioAutoReconnectKey
-import com.dd3boh.outertune.constants.RadioLastStationUuidKey
+import com.dd3boh.outertune.constants.RadioRecentHistoryKey
 import com.dd3boh.outertune.playback.handlesAudioFocus
 import com.dd3boh.outertune.playback.observeAudioFocus
 import com.dd3boh.outertune.playback.playbackHandoff
@@ -93,6 +93,7 @@ object RadioPlayerManager {
     private var retryJob: Job? = null
     private var stallWatchdogJob: Job? = null
     private var streamLookupJob: Job? = null
+    private var lastRecordedStation: String? = null
 
     fun updateStationList(list: List<RadioStation>, index: Int) {
         stationList = list
@@ -100,6 +101,7 @@ object RadioPlayerManager {
     }
 
     fun skipNext() {
+        if (_currentStation.value == null) return
         if (onSkipNext != null) {
             onSkipNext?.invoke()
         } else if (stationList.isNotEmpty()) {
@@ -110,6 +112,7 @@ object RadioPlayerManager {
     }
 
     fun skipPrev() {
+        if (_currentStation.value == null) return
         if (onSkipPrevious != null) {
             onSkipPrevious?.invoke()
         } else if (stationList.isNotEmpty()) {
@@ -136,7 +139,7 @@ object RadioPlayerManager {
                 .writeTimeout(30, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
                 .followRedirects(true)
-                .followSslRedirects(true)
+                .followSslRedirects(false)
                 .build()
 
             val okHttpDataSourceFactory = OkHttpDataSource.Factory(httpClient)
@@ -210,6 +213,22 @@ object RadioPlayerManager {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     if (isPlaying) {
                         _playbackState.value = RadioPlaybackState.PLAYING
+                        val station = _currentStation.value ?: return
+                        if (lastRecordedStation != station.stationUuid && DomesticRadioCatalog.isStationId(station.stationUuid)) {
+                            lastRecordedStation = station.stationUuid
+                            val playedAt = System.currentTimeMillis()
+                            CoroutineScope(Dispatchers.Main).launch {
+                                try {
+                                    app.dataStore.edit { prefs ->
+                                        RadioRecentHistory.record(prefs[RadioRecentHistoryKey], station, playedAt)?.let {
+                                            prefs[RadioRecentHistoryKey] = it
+                                        }
+                                    }
+                                } catch (e: java.io.IOException) {
+                                    AppLogManager.w(TAG, "保存最近电台失败: ${e.javaClass.simpleName}")
+                                }
+                            }
+                        }
                     } else if (_playbackState.value == RadioPlaybackState.PLAYING) {
                         _playbackState.value = RadioPlaybackState.PAUSED
                     }
@@ -294,45 +313,39 @@ object RadioPlayerManager {
     fun play(station: RadioStation, isRetry: Boolean = false) {
         val player = exoPlayer ?: return
         if (isRetry && !playbackHandoff.isRadioSelected) return
+        if (!DomesticRadioCatalog.canPlay(station)) return
         streamLookupJob?.cancel()
         streamLookupJob = null
         if (!isRetry) {
             retryCount = 0
+            lastRecordedStation = null
             retryJob?.cancel()
             stopStallWatchdog()
         }
-        if (station.playUrl.isNotBlank()) {
+        if (!DomesticRadioCatalog.isStationId(station.stationUuid)) {
             playbackHandoff.selectRadio()
             playResolved(player, station, isRetry)
             return
         }
-        if (!station.canAttemptPlayback) {
-            _playbackState.value = RadioPlaybackState.ERROR
-            _errorMessage.value = "该电台没有可用的播放地址"
-            return
-        }
-
-        // 缓存快照没有直播 URL，选台时才按 UUID 联网解析。停止或换台会取消旧请求。
+        // 目录和收藏只有来源 ID；切台、退出和停播都会取消旧解析，重试重新取流。
         playbackHandoff.selectRadio()
         player.pause()
         player.stop()
         player.clearMediaItems()
-        _currentStation.value = station
+        _currentStation.value = station.copy(url = "", urlResolved = "", hls = 0)
         _playbackState.value = RadioPlaybackState.BUFFERING
         _errorMessage.value = null
         streamLookupJob = CoroutineScope(Dispatchers.Main).launch {
             try {
-                val resolved = withTimeoutOrNull(20_000L) {
-                    RadioBrowserClient.resolveStationStream(station.stationUuid)
+                val resolved = withTimeoutOrNull(8_000L) {
+                    DomesticRadioClient.resolveStream(station.stationUuid)
                 }
                 ensureActive()
                 if (resolved == null) {
                     _playbackState.value = RadioPlaybackState.ERROR
                     _errorMessage.value = "电台连接超时，直播需要联网，请稍后重试"
                 } else {
-                    playResolved(player, station.copy(
-                        urlResolved = resolved.playUrl, hls = resolved.hls, favicon = resolved.favicon ?: station.favicon,
-                    ), isRetry)
+                    playResolved(player, station.copy(url = "", urlResolved = resolved, hls = 0), isRetry)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -355,9 +368,6 @@ object RadioPlayerManager {
         // 启动前台服务，保持后台运行与通知栏控制，避免约 3 分钟后被系统终止
         appContext?.let { ctx ->
             RadioPlaybackService.start(ctx)
-            CoroutineScope(Dispatchers.IO).launch {
-                ctx.dataStore.edit { it[RadioLastStationUuidKey] = station.stationUuid }
-            }
         }
 
         try {
@@ -397,8 +407,7 @@ object RadioPlayerManager {
 
     fun togglePlay() {
         val player = exoPlayer ?: return
-        if (streamLookupJob?.isActive == true) return
-        if (player.isPlaying) {
+        if (player.isPlaying || _playbackState.value == RadioPlaybackState.BUFFERING) {
             pause()
         } else {
             val station = _currentStation.value ?: return
@@ -414,9 +423,6 @@ object RadioPlayerManager {
         }
     }
 
-    /** 当前电台是否处于可重试的失败状态 */
-    fun hasCurrentStation(): Boolean = _currentStation.value != null
-
     fun retry() {
         _currentStation.value?.let { play(it) }
     }
@@ -428,7 +434,7 @@ object RadioPlayerManager {
         retryJob?.cancel()
         stopStallWatchdog()
         exoPlayer?.pause()
-        if (waiting) _playbackState.value = RadioPlaybackState.PAUSED
+        if (waiting || _playbackState.value == RadioPlaybackState.BUFFERING) _playbackState.value = RadioPlaybackState.PAUSED
     }
 
     fun stop() {
@@ -436,6 +442,7 @@ object RadioPlayerManager {
             android.os.Handler(android.os.Looper.getMainLooper()).post { stop() }
             return
         }
+        playbackHandoff.clearRadioSelection()
         streamLookupJob?.cancel()
         streamLookupJob = null
         retryJob?.cancel()
@@ -451,6 +458,11 @@ object RadioPlayerManager {
             Log.w(TAG, "Failed to stop ExoPlayer", e)
         }
         _playbackState.value = RadioPlaybackState.IDLE
+        _currentStation.value = null
+        _errorMessage.value = null
+        stationList = emptyList()
+        currentIndex = -1
+        lastRecordedStation = null
     }
 
     fun release() {

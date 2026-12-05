@@ -1,1194 +1,258 @@
 package com.dd3boh.outertune.ui.screens
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.automirrored.outlined.Article
+import androidx.compose.material.icons.automirrored.outlined.TrendingUp
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.Apartment
+import androidx.compose.material.icons.outlined.BusinessCenter
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.MicNone
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Radio
+import androidx.compose.material.icons.outlined.SportsBasketball
+import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material.icons.outlined.TheaterComedy
+import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Star
-import androidx.compose.material.icons.rounded.StarBorder
-import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Surface
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarScrollBehavior
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.navigation.NavController
-import coil3.compose.AsyncImage
-import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dd3boh.outertune.radio.DomesticDirectoryState
+import com.dd3boh.outertune.radio.DomesticRadioCatalog
+import com.dd3boh.outertune.radio.RadioCategory
 import com.dd3boh.outertune.radio.RadioPlaybackState
 import com.dd3boh.outertune.radio.RadioPlayerManager
 import com.dd3boh.outertune.radio.RadioStation
 import com.dd3boh.outertune.radio.RadioViewModel
-import com.dd3boh.outertune.ui.component.button.IconButton
-import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
-import com.dd3boh.outertune.ui.utils.isLandscapeTwoPane
-import kotlinx.coroutines.launch
-import java.text.DateFormat
+import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
+import java.util.Locale
+
+internal const val RADIO_LIST_ROUTE = "radio/list"
+private val tileShape = RoundedCornerShape(16.dp)
+private val stationColors = listOf(Color(0xFF70384F), Color(0xFF356261), Color(0xFF56436D), Color(0xFF80563D))
+
+private data class RadioPalette(val background: Color, val tile: Color, val ink: Color, val muted: Color, val accent: Color, val tint: Color)
+
+@Composable
+private fun radioPalette(): RadioPalette = if (MaterialTheme.colorScheme.surface.luminance() < 0.3f) {
+    RadioPalette(MaterialTheme.colorScheme.surface, Color(0xFF282428), Color(0xFFF6EDF0), Color(0xFFBDB0B5),
+        Color(0xFFFF8FA6), Color(0xFF412B34))
+} else {
+    RadioPalette(Color(0xFFFAF8F6), Color(0xFFF1EEEB), Color(0xFF251F22), Color(0xFF6B6265),
+        Color(0xFFBE2140), Color(0xFFF8E4E8))
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RadioScreen(
-    navController: NavController,
-    scrollBehavior: TopAppBarScrollBehavior,
-    viewModel: RadioViewModel = hiltViewModel(),
+internal fun RadioScreen(
+    viewModel: RadioViewModel,
+    isCurrentDestination: Boolean,
+    onExit: () -> Unit,
+    onList: (categoryId: Int, region: String, query: String, favorites: Boolean) -> Unit,
 ) {
-    val stations by viewModel.stations.collectAsState()
-    val playbackStations by viewModel.playbackStations.collectAsState()
-    val favoriteStations by viewModel.favoriteStations.collectAsState()
-    val isLoadingFavorites by viewModel.isLoadingFavorites.collectAsState()
-    val favoritesError by viewModel.favoritesError.collectAsState()
-    val currentIndex by viewModel.currentIndex.collectAsState()
-    val isLoading by viewModel.isLoading.collectAsState()
-    val isLoadingMore by viewModel.isLoadingMore.collectAsState()
-    val hasMore by viewModel.hasMore.collectAsState()
-    val loadError by viewModel.loadError.collectAsState()
-    val cachedAt by viewModel.cachedAt.collectAsState()
-    val hasDirectory by viewModel.hasDirectory.collectAsState()
-    val searchQuery by viewModel.searchQuery.collectAsState()
-    val favorites by viewModel.favorites.collectAsState()
-    val currentStation by RadioPlayerManager.currentStation.collectAsState()
-    val playbackState by RadioPlayerManager.playbackState.collectAsState()
-    val errorMessage by RadioPlayerManager.errorMessage.collectAsState()
-
-    val haptic = LocalHapticFeedback.current
-    val coroutineScope = rememberCoroutineScope()
-    var showStationSheet by remember { mutableStateOf(false) }
-    var showFavorites by remember { mutableStateOf(false) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    // 搜索只改变候选列表，正在收听的电台仍是播放器卡片的唯一优先来源。
-    val activeStation: RadioStation? = currentStation ?: playbackStations.getOrNull(currentIndex)
-
-    val cacheTime = remember(cachedAt) {
-        cachedAt?.let { DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(it)) }
-    }
-    val directoryStatus = when {
-        loadError != null && hasDirectory -> "更新失败，已保留目录 · 直播需联网"
-        isLoading && hasDirectory -> "正在更新电台目录…"
-        cacheTime != null -> "含缓存频道 · $cacheTime"
-        else -> null
+    val palette = radioPalette()
+    val recent by viewModel.recent.collectAsStateWithLifecycle()
+    val favoriteStations by viewModel.favoriteStations.collectAsStateWithLifecycle()
+    val favoriteIds = remember(favoriteStations) { favoriteStations.map(RadioStation::stationUuid).toSet() }
+    var region by rememberSaveable { mutableStateOf(DomesticRadioCatalog.regions.first()) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var showRegions by rememberSaveable { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    val search = {
+        keyboard?.hide()
+        focus.clearFocus()
+        onList(0, region, query.trim(), false)
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(LocalPlayerAwareWindowInsets.current.asPaddingValues())
-    ) {
-        RadioContent(
-            station = activeStation,
-            playbackState = playbackState,
-            currentIndex = currentIndex,
-            totalCount = playbackStations.size,
-            isFavorite = activeStation?.let { favorites.contains(it.stationUuid) } ?: false,
-            isLoading = isLoading,
-            errorMessage = errorMessage,
-            directoryStatus = directoryStatus,
-            onRefresh = {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                viewModel.refreshStations(shuffleOrder = true)
-            },
-            onOpenSettings = {
-                navController.navigate("settings/radio")
-            },
-            onStepChange = { offset ->
-                val newIndex = (currentIndex + offset).coerceIn(0, (playbackStations.size - 1).coerceAtLeast(0))
-                if (newIndex != currentIndex && newIndex in playbackStations.indices) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    if (offset > 0) {
-                        viewModel.nextStation()
-                    } else {
-                        viewModel.previousStation()
-                    }
-                }
-            },
-            onToggleFavorite = {
-                activeStation?.let {
-                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                    viewModel.toggleFavorite(it)
-                }
-            },
-            onPrevious = {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                viewModel.previousStation()
-            },
-            onNext = {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                viewModel.nextStation()
-            },
-            onTogglePlay = {
-                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                if (currentStation == null && activeStation != null) {
-                    RadioPlayerManager.play(activeStation)
-                } else {
-                    RadioPlayerManager.togglePlay()
-                }
-            },
-            onOpenFavorites = {
-                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                showFavorites = true
-                showStationSheet = true
-                viewModel.refreshFavoriteStations()
-            },
-            onOpenList = {
-                showFavorites = false
-                showStationSheet = true
-            },
-            onRetry = {
-                if (activeStation != null) {
-                    viewModel.retryCurrentStation()
-                } else {
-                    viewModel.retryDirectory()
-                }
+    BackHandler(enabled = isCurrentDestination, onBack = onExit)
+    RadioPage(
+        palette = palette,
+        title = "在线电台",
+        navIcon = Icons.Rounded.Close,
+        navLabel = "退出电台",
+        onBack = onExit,
+        viewModel = viewModel,
+        actions = {
+            TextButton(onClick = { onList(0, DomesticRadioCatalog.regions.first(), "", true) }) {
+                Icon(Icons.Outlined.StarBorder, null, tint = palette.accent)
+                Text("收藏", Modifier.padding(start = 4.dp), color = palette.accent)
             }
-        )
-
-        // 电台列表底部抽屉
-        if (showStationSheet) {
-            ModalBottomSheet(
-                onDismissRequest = { showStationSheet = false },
-                sheetState = sheetState,
-            ) {
-                RadioStationListSheet(
-                    stations = stations,
-                    favoriteStations = favoriteStations,
-                    favorites = favorites,
-                    showFavorites = showFavorites,
-                    isLoadingFavorites = isLoadingFavorites,
-                    favoritesError = favoritesError,
-                    onShowFavoritesChange = { selected ->
-                        showFavorites = selected
-                        if (selected) viewModel.refreshFavoriteStations()
-                    },
-                    onRefreshFavorites = viewModel::refreshFavoriteStations,
-                    onToggleFavorite = viewModel::toggleFavorite,
-                    currentStation = currentStation,
-                    playbackState = playbackState,
-                    searchQuery = searchQuery,
-                    isLoading = isLoading,
-                    isLoadingMore = isLoadingMore,
-                    hasMore = hasMore,
-                    hasDirectory = hasDirectory,
-                    directoryStatus = directoryStatus,
-                    loadError = loadError,
-                    onRefreshDirectory = { viewModel.refreshStations() },
-                    onSearchQueryChange = viewModel::onSearchQueryChange,
-                    onLoadMore = viewModel::loadMoreStations,
-                    onRetry = viewModel::retryDirectory,
-                    onOpenSettings = {
-                        showStationSheet = false
-                        navController.navigate("settings/radio")
-                    },
-                    onSelect = { station ->
-                        if (showFavorites) viewModel.selectFavoriteStation(station)
-                        else viewModel.selectStation(stations.indexOfFirst { it.stationUuid == station.stationUuid })
-                        coroutineScope.launch { sheetState.hide() }.invokeOnCompletion {
-                            showStationSheet = false
-                        }
-                    }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun RadioContent(
-    station: RadioStation?,
-    playbackState: RadioPlaybackState,
-    currentIndex: Int,
-    totalCount: Int,
-    isFavorite: Boolean,
-    isLoading: Boolean,
-    errorMessage: String?,
-    onRefresh: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onStepChange: (Int) -> Unit,
-    onToggleFavorite: () -> Unit,
-    onPrevious: () -> Unit,
-    onNext: () -> Unit,
-    onTogglePlay: () -> Unit,
-    onOpenFavorites: () -> Unit,
-    onOpenList: () -> Unit,
-    onRetry: () -> Unit = {},
-    modifier: Modifier = Modifier,
-    directoryStatus: String? = null,
-) {
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val landscape = isLandscapeTwoPane()
-        if (landscape) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(24.dp),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 24.dp, vertical = 8.dp)
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .weight(0.46f)
-                        .fillMaxHeight()
-                ) {
-                    RadioHeroCard(
-                        station = station,
-                        playbackState = playbackState,
-                        isLoading = isLoading,
-                        errorMessage = errorMessage,
-                        directoryStatus = directoryStatus,
-                        onRetry = onRetry,
-                        compact = true,
-                    )
-                }
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier
-                        .weight(0.54f)
-                        .fillMaxHeight()
-                        .padding(vertical = 4.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        RadioStatusBadge(
-                            playbackState = playbackState,
-                            errorMessage = errorMessage,
-                            currentIndex = currentIndex,
-                            totalCount = totalCount,
-                        )
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = onOpenFavorites) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Star,
-                                    contentDescription = "查看收藏电台",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            IconButton(onClick = onRefresh) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "刷新电台",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            IconButton(onClick = onOpenSettings) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Settings,
-                                    contentDescription = "电台设置",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-
-                    RadioTuningDial(
-                        currentIndex = currentIndex,
-                        totalCount = totalCount,
-                        onStepChange = onStepChange,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    RadioControlsRow(
-                        isFavorite = isFavorite,
-                        playbackState = playbackState,
-                        isLoading = isLoading,
-                        onToggleFavorite = onToggleFavorite,
-                        onPrevious = onPrevious,
-                        onNext = onNext,
-                        onTogglePlay = onTogglePlay,
-                        onOpenList = onOpenList
-                    )
-                }
-            }
-        } else {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 24.dp, vertical = 16.dp)
-            ) {
-                // 顶部快捷功能栏（状态标签 + 快捷操作）
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    RadioStatusBadge(
-                        playbackState = playbackState,
-                        errorMessage = errorMessage,
-                        currentIndex = currentIndex,
-                        totalCount = totalCount,
-                    )
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        // 收藏入口放在顶部，避免挤占底部主控制栏。
-                        IconButton(onClick = onOpenFavorites) {
-                            Icon(
-                                imageVector = Icons.Rounded.Star,
-                                contentDescription = "查看收藏电台",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-
-                        IconButton(onClick = onRefresh) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "刷新电台",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        IconButton(onClick = onOpenSettings) {
-                            Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = "电台设置",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(8.dp))
-
-                // 中心核心：电台 Hero 大卡片（参考 roamdial.com 极简风格）
-                RadioHeroCard(
-                    station = station,
-                    playbackState = playbackState,
-                    isLoading = isLoading,
-                    errorMessage = errorMessage,
-                    directoryStatus = directoryStatus,
-                    onRetry = onRetry,
-                    modifier = Modifier.weight(1f)
-                )
-
-                // 调频旋钮/标尺刻度（Tuning Dial）
-                RadioTuningDial(
-                    currentIndex = currentIndex,
-                    totalCount = totalCount,
-                    onStepChange = onStepChange,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 12.dp)
-                )
-
-                // 底部核心控制栏（收藏、上一台、大播放键、下一台、列表抽屉）
-                RadioControlsRow(
-                    isFavorite = isFavorite,
-                    playbackState = playbackState,
-                    isLoading = isLoading,
-                    onToggleFavorite = onToggleFavorite,
-                    onPrevious = onPrevious,
-                    onNext = onNext,
-                    onTogglePlay = onTogglePlay,
-                    onOpenList = onOpenList
-                )
-
-                Spacer(Modifier.height(8.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun RadioStatusBadge(
-    playbackState: RadioPlaybackState,
-    errorMessage: String?,
-    currentIndex: Int,
-    totalCount: Int,
-) {
-    val (statusColor, statusText) = when (playbackState) {
-        RadioPlaybackState.PLAYING -> Color(0xFF4CAF50) to "直播中"
-        RadioPlaybackState.BUFFERING -> Color(0xFFFFB300) to "连接中"
-        RadioPlaybackState.ERROR -> MaterialTheme.colorScheme.error to "连接失败"
-        RadioPlaybackState.PAUSED -> MaterialTheme.colorScheme.outline to "已暂停"
-        RadioPlaybackState.IDLE -> MaterialTheme.colorScheme.outline to "就绪"
-    }
-
-    val infiniteTransition = rememberInfiniteTransition(label = "pulse")
-    val alpha by infiniteTransition.animateFloat(
-        initialValue = 0.4f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(800),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "alpha"
-    )
-
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(
-                    if (playbackState == RadioPlaybackState.BUFFERING || playbackState == RadioPlaybackState.PLAYING) {
-                        statusColor.copy(alpha = alpha)
-                    } else {
-                        statusColor
-                    }
-                )
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = statusText,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            // 避免长错误文案把顶部徽章撑成多行方块
-            modifier = Modifier.widthIn(max = 96.dp)
-        )
-
-        if (totalCount > 0) {
-            Text(
-                text = " · ${currentIndex + 1}/$totalCount",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
-private fun RadioHeroCard(
-    station: RadioStation?,
-    playbackState: RadioPlaybackState,
-    isLoading: Boolean,
-    errorMessage: String?,
-    directoryStatus: String?,
-    onRetry: () -> Unit,
-    modifier: Modifier = Modifier,
-    compact: Boolean = false,
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = if (compact) 4.dp else 12.dp)
-    ) {
-        // 电台 Logo / 图标
-        val logoSize = if (compact) 80.dp else 110.dp
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(logoSize)
-                .clip(RoundedCornerShape(if (compact) 20.dp else 28.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .border(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
-                    shape = RoundedCornerShape(if (compact) 20.dp else 28.dp)
-                )
-        ) {
-            if (!station?.favicon.isNullOrBlank()) {
-                AsyncImage(
-                    model = station.favicon,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Rounded.Radio,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(if (compact) 40.dp else 52.dp)
-                )
-            }
-
-            if (playbackState == RadioPlaybackState.BUFFERING) {
-                CircularProgressIndicator(
-                    strokeWidth = 3.dp,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(if (compact) 32.dp else 40.dp)
-                )
-            }
-        }
-
-        Spacer(Modifier.height(if (compact) 10.dp else 20.dp))
-
-        if (isLoading && station == null) {
-            Text(
-                text = "正在载入电台…",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        } else if (station != null) {
-            // 大电台名称
-            Text(
-                text = station.displayTitle,
-                style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 8.dp)
-            )
-
-            Spacer(Modifier.height(8.dp))
-
-            // 国家与语言副标
-            Text(
-                text = station.displaySubtitle,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Spacer(Modifier.height(12.dp))
-
-            // 码率与格式药丸 Badge
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                BadgeChip(text = station.displayCodecAndBitrate)
-
-                val mainTag = station.tagList.firstOrNull()
-                if (!mainTag.isNullOrBlank()) {
-                    BadgeChip(text = mainTag)
-                }
-            }
-
-            if (playbackState == RadioPlaybackState.BUFFERING && !errorMessage.isNullOrBlank()) {
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    text = errorMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    textAlign = TextAlign.Center,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
-            } else if (playbackState == RadioPlaybackState.ERROR) {
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = errorMessage ?: "播放失败，轻触重试",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    textAlign = TextAlign.Center,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .padding(horizontal = 16.dp)
-                        .clickable { onRetry() }
-                )
-                Text(
-                    text = "轻触重试，或点右侧「下一台」继续换台",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.outline,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 4.dp, start = 16.dp, end = 16.dp)
-                )
-            }
-        } else {
-            Text(
-                text = "暂无符合筛选条件的电台",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "可尝试在设置中放宽码率或地区限制",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.outline
-            )
-        }
-        directoryStatus?.let { status ->
-            Text(
-                text = status,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = 8.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun BadgeChip(text: String) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-        )
-    }
-}
-
-/**
- * 极简复古调频标尺（Tuning Dial）
- * 模拟传统调谐器刻度：中央高亮指针对齐当前电台，横向拖动可快速切台
- */
-@Composable
-private fun RadioTuningDial(
-    currentIndex: Int,
-    totalCount: Int,
-    onStepChange: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var accumulatedDrag by remember { mutableFloatStateOf(0f) }
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val tickColor = MaterialTheme.colorScheme.outlineVariant
-    val tickMajorColor = MaterialTheme.colorScheme.onSurfaceVariant
-
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(44.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
-                .draggable(
-                    orientation = Orientation.Horizontal,
-                    state = rememberDraggableState { delta ->
-                        accumulatedDrag += delta
-                        val threshold = 36f // 滑动阈值
-                        if (accumulatedDrag > threshold) {
-                            onStepChange(-1) // 向右滑切上一台
-                            accumulatedDrag = 0f
-                        } else if (accumulatedDrag < -threshold) {
-                            onStepChange(1) // 向左滑切下一台
-                            accumulatedDrag = 0f
-                        }
-                    }
-                )
-        ) {
-            // 背景刻度标尺
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val width = size.width
-                val height = size.height
-                val midX = width / 2f
-                val spacing = 16f
-                val count = (width / spacing).toInt()
-
-                for (i in -count / 2..count / 2) {
-                    val x = midX + i * spacing
-                    if (x in 0f..width) {
-                        val isMajor = i % 5 == 0
-                        val tickHeight = if (isMajor) height * 0.55f else height * 0.28f
-                        val startY = (height - tickHeight) / 2f
-                        drawLine(
-                            color = if (isMajor) tickMajorColor else tickColor,
-                            start = Offset(x, startY),
-                            end = Offset(x, startY + tickHeight),
-                            strokeWidth = if (isMajor) 2f else 1.2f
-                        )
-                    }
-                }
-
-                // 中央调谐高亮指针
-                drawLine(
-                    color = primaryColor,
-                    start = Offset(midX, 2f),
-                    end = Offset(midX, height - 2f),
-                    strokeWidth = 3f
-                )
-            }
-        }
-
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "左右拨动微调电台",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.outline
-        )
-    }
-}
-
-/**
- * 底部操作栏：收藏、上一台、播放/暂停、下一台、电台抽屉
- */
-@Composable
-private fun RadioControlsRow(
-    isFavorite: Boolean,
-    playbackState: RadioPlaybackState,
-    isLoading: Boolean,
-    onToggleFavorite: () -> Unit,
-    onPrevious: () -> Unit,
-    onNext: () -> Unit,
-    onTogglePlay: () -> Unit,
-    onOpenList: () -> Unit,
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        // 收藏
-        IconButton(onClick = onToggleFavorite) {
-            Icon(
-                imageVector = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                contentDescription = if (isFavorite) "取消收藏" else "收藏电台",
-                tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(24.dp)
-            )
-        }
-
-        // 上一台
-        IconButton(onClick = onPrevious) {
-            Icon(
-                imageVector = Icons.Rounded.SkipPrevious,
-                contentDescription = "上一台",
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(28.dp)
-            )
-        }
-
-        // 核心主播放键（大圆按钮）
-        FilledIconButton(
-            onClick = onTogglePlay,
-            modifier = Modifier.size(68.dp),
-            colors = IconButtonDefaults.filledIconButtonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
-            )
-        ) {
-            val isPlaying = playbackState == RadioPlaybackState.PLAYING
-            val isBuffering = playbackState == RadioPlaybackState.BUFFERING
-
-            if (isBuffering) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(32.dp),
-                    color = MaterialTheme.colorScheme.onPrimary,
-                    strokeWidth = 3.dp
-                )
-            } else {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    contentDescription = if (isPlaying) "暂停" else "播放",
-                    modifier = Modifier.size(38.dp)
-                )
-            }
-        }
-
-        // 下一台（跳下一曲）
-        IconButton(onClick = onNext) {
-            Icon(
-                imageVector = Icons.Rounded.SkipNext,
-                contentDescription = "下一台",
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(28.dp)
-            )
-        }
-
-        // 展开电台列表抽屉
-        IconButton(onClick = onOpenList) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
-                contentDescription = "电台列表",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(24.dp)
-            )
-        }
-    }
-}
-
-/**
- * 底部电台列表抽屉
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun RadioStationListSheet(
-    stations: List<RadioStation>,
-    favoriteStations: List<RadioStation>,
-    favorites: Set<String>,
-    showFavorites: Boolean,
-    isLoadingFavorites: Boolean,
-    favoritesError: String?,
-    onShowFavoritesChange: (Boolean) -> Unit,
-    onRefreshFavorites: () -> Unit,
-    onToggleFavorite: (RadioStation) -> Unit,
-    currentStation: RadioStation?,
-    playbackState: RadioPlaybackState,
-    searchQuery: String,
-    isLoading: Boolean,
-    isLoadingMore: Boolean,
-    hasMore: Boolean,
-    hasDirectory: Boolean,
-    directoryStatus: String?,
-    loadError: String?,
-    onRefreshDirectory: () -> Unit,
-    onSearchQueryChange: (String) -> Unit,
-    onLoadMore: () -> Unit,
-    onRetry: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onSelect: (RadioStation) -> Unit,
-) {
-    var favoriteQuery by remember { mutableStateOf("") }
-    val query = if (showFavorites) favoriteQuery else searchQuery
-    val visibleStations = if (showFavorites) {
-        remember(favoriteStations, favoriteQuery) {
-            val filter = favoriteQuery.trim()
-            if (filter.isEmpty()) favoriteStations
-            else favoriteStations.filter { it.displayTitle.contains(filter, ignoreCase = true) }
-        }
-    } else stations
-    val listLoading = if (showFavorites) favoriteStations.isEmpty() && isLoadingFavorites else isLoading && !hasDirectory
-    val listError = if (showFavorites) favoritesError else loadError
-    val listState = rememberLazyListState()
-    LoadMoreOnScroll(
-        listState,
-        enabled = !showFavorites && stations.isNotEmpty() && hasMore && !isLoading && !isLoadingMore && loadError == null,
-        onLoadMore = onLoadMore,
-    )
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            // 跟随弹层可用高度伸缩，避免固定高度在小屏或键盘弹出时挤压列表。
-            .fillMaxHeight(0.82f)
-            .padding(horizontal = 20.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 16.dp),
-        ) {
-            Text(
-                text = if (showFavorites) "收藏电台" else if (searchQuery.isBlank()) "电台列表" else "搜索结果",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = if (showFavorites) "${favoriteStations.size} 个"
-                else "已加载 ${stations.size} 个",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                modifier = Modifier.padding(start = 12.dp),
-            )
-        }
-
-        val modeColors = SegmentedButtonDefaults.colors(
-            activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
-            activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            activeBorderColor = MaterialTheme.colorScheme.outlineVariant,
-            inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            inactiveBorderColor = MaterialTheme.colorScheme.outlineVariant,
-        )
-        SingleChoiceSegmentedButtonRow(
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-        ) {
-            SegmentedButton(
-                selected = !showFavorites,
-                onClick = { onShowFavoritesChange(false) },
-                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                colors = modeColors,
-                icon = {},
-            ) { Text("全部") }
-            SegmentedButton(
-                selected = showFavorites,
-                onClick = { if (!showFavorites) onShowFavoritesChange(true) },
-                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                colors = modeColors,
-                icon = {},
-            ) { Text("收藏（${favoriteStations.size}）") }
-        }
-
-        Spacer(Modifier.height(16.dp))
-
-        OutlinedTextField(
-            value = query,
-            onValueChange = { if (showFavorites) favoriteQuery = it else onSearchQueryChange(it) },
-            placeholder = { Text(if (showFavorites) "搜索收藏电台…" else "搜索电台名称…") },
-            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-            trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { if (showFavorites) favoriteQuery = "" else onSearchQueryChange("") }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "清空搜索")
-                    }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp),
-        ) {
-            if (showFavorites && isLoadingFavorites) {
-                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                Spacer(Modifier.width(8.dp))
-            }
-            Text(
-                text = if (showFavorites) "收藏不受筛选限制" else directoryStatus ?: "按当前筛选搜索",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-            if (showFavorites) {
-                TextButton(onClick = onRefreshFavorites, enabled = !isLoadingFavorites) { Text("刷新") }
-            } else {
-                TextButton(onClick = onRefreshDirectory, enabled = !isLoading && !isLoadingMore) { Text("刷新") }
-                TextButton(onClick = onOpenSettings) { Text("筛选设置") }
-            }
-        }
-
+        },
+    ) { modifier ->
+        val featured = DomesticRadioCatalog.featured
+        val recentStations = remember(recent) { recent.take(2).map { it.station } }
         LazyColumn(
-            state = listState,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(top = 4.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (listLoading) {
-                item(key = "loading") {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RadioSearch(query, { query = it }, palette, Modifier.weight(1f), search)
                     Row(
-                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.clip(tileShape).background(palette.tile)
+                            .clickable { keyboard?.hide(); showRegions = true }
+                            .heightIn(min = 52.dp).padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            if (showFavorites) "正在载入收藏…" else "正在搜索电台…",
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-                }
-            } else if (visibleStations.isEmpty() && listError == null) {
-                item(key = "empty") {
-                    Text(
-                        text = when {
-                            showFavorites && favoriteStations.isEmpty() -> "还没有收藏电台，点电台右侧的星星即可收藏"
-                            showFavorites -> "未找到匹配的收藏电台，可更换名称或清空搜索"
-                            hasMore -> "当前批次暂无可用电台，可继续加载更多"
-                            else -> "未找到匹配电台，可更换名称或在筛选设置中选择全部地区、全部语言"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                    )
-                }
-            }
-            itemsIndexed(
-                items = visibleStations,
-                key = { _, item -> item.stationUuid }
-            ) { _, station ->
-                val isSelected = station.stationUuid == currentStation?.stationUuid
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                            else Color.Transparent
-                        )
-                        .clickable(enabled = station.canAttemptPlayback) { onSelect(station) }
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                    ) {
-                        if (!station.favicon.isNullOrBlank()) {
-                            AsyncImage(
-                                model = station.favicon,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.Radio,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.width(12.dp))
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = station.displayTitle,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (!station.canAttemptPlayback) "信息暂不可用，请联网刷新收藏"
-                            else listOfNotNull(
-                                station.displaySubtitle,
-                                station.displayCodecAndBitrate
-                            ).joinToString(" · "),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    if (isSelected && playbackState == RadioPlaybackState.PLAYING) {
-                        Icon(
-                            imageVector = Icons.Rounded.GraphicEq,
-                            contentDescription = "播放中",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    val isFavorite = station.stationUuid in favorites
-                    IconButton(onClick = { onToggleFavorite(station) }) {
-                        Icon(
-                            imageVector = if (isFavorite) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                            contentDescription = if (isFavorite) "取消收藏 ${station.displayTitle}"
-                            else "收藏 ${station.displayTitle}",
-                            tint = if (isFavorite) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Icon(Icons.Outlined.LocationOn, null, Modifier.size(18.dp), tint = palette.muted)
+                        Text(region, color = palette.ink, style = MaterialTheme.typography.labelLarge)
+                        Icon(Icons.Rounded.ExpandMore, "切换地区", Modifier.size(18.dp), tint = palette.muted)
                     }
                 }
             }
-            if (!listLoading && (!showFavorites || listError != null) && (showFavorites || !isLoading)) {
-                item(key = "pagination") {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                    ) {
-                        when {
-                            listError != null -> {
-                                Text(
-                                    text = listError,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                    textAlign = TextAlign.Center,
-                                )
-                                TextButton(
-                                    onClick = if (showFavorites) onRefreshFavorites else onRetry,
-                                    enabled = !showFavorites || !isLoadingFavorites,
-                                ) { Text("重试") }
-                                if (!showFavorites && hasMore) {
-                                    TextButton(onClick = onLoadMore) { Text("加载更多电台") }
+            if (recentStations.isNotEmpty()) {
+                item { RadioHeading("最近播放", palette, Modifier.padding(top = 6.dp)) }
+                item {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        recent.take(2).forEach { entry ->
+                            Row(
+                                modifier = Modifier.weight(1f).clip(tileShape).background(palette.tile)
+                                    .clickable { viewModel.play(entry.station, recentStations) }
+                                    .heightIn(min = 62.dp).padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                RadioBadge(Icons.Outlined.Radio, palette, 38)
+                                Column(Modifier.weight(1f)) {
+                                    Text(entry.station.displayTitle, color = palette.ink, fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(recentTime(entry.playedAt), color = palette.muted, style = MaterialTheme.typography.bodySmall)
                                 }
                             }
-                            !showFavorites && isLoadingMore -> CircularProgressIndicator(
-                                modifier = Modifier.size(24.dp),
-                                strokeWidth = 2.dp,
-                            )
-                            !showFavorites && hasMore -> TextButton(
-                                onClick = onLoadMore,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { Text("加载更多电台") }
-                            stations.isNotEmpty() -> Text(
-                                text = "已加载全部匹配电台",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                         }
+                        if (recentStations.size == 1) Box(Modifier.weight(1f))
+                    }
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    RadioHeading("网络电台", palette, Modifier.weight(1f))
+                    TextButton(onClick = { onList(0, DomesticRadioCatalog.regions.first(), "", false) }) {
+                        Text("全部", color = palette.accent)
+                        Icon(Icons.Rounded.ChevronRight, null, tint = palette.accent)
+                    }
+                }
+            }
+            items(featured.chunked(2)) { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { station ->
+                        StationCard(station, stationColors[featured.indexOf(station)], station.stationUuid in favoriteIds,
+                            Modifier.weight(1f), { viewModel.play(station, featured) }, { viewModel.toggleFavorite(station) })
+                    }
+                }
+            }
+            item { RadioHeading("分类", palette, Modifier.padding(top = 6.dp)) }
+            items(RadioCategory.entries.chunked(4)) { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { category ->
+                        Column(
+                            Modifier.weight(1f).clip(tileShape).background(palette.tile)
+                                .clickable { onList(category.id, region, "", false) }
+                                .heightIn(min = 64.dp).padding(horizontal = 2.dp, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                        ) {
+                            Icon(category.icon, null, Modifier.size(24.dp), tint = palette.accent)
+                            Text(category.label, color = palette.ink, style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                        }
+                    }
+                    repeat(4 - row.size) { Box(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+
+    if (showRegions) {
+        ModalBottomSheet(onDismissRequest = { showRegions = false }, containerColor = palette.background) {
+            LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp)) {
+                item { RadioHeading("选择地区", palette, Modifier.padding(bottom = 8.dp)) }
+                items(DomesticRadioCatalog.regions, key = { it }) { selected ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(tileShape).clickable {
+                            region = selected
+                            showRegions = false
+                            onList(0, selected, "", false)
+                        }.heightIn(min = 48.dp).padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(selected, color = palette.ink, modifier = Modifier.weight(1f))
+                        if (selected == region) Icon(Icons.Rounded.Check, "当前地区", tint = palette.accent)
                     }
                 }
             }
@@ -1196,39 +260,249 @@ private fun RadioStationListSheet(
     }
 }
 
-@Preview(name = "Radio Playing Dark", showBackground = true, widthDp = 380, heightDp = 760)
 @Composable
-private fun RadioContentPreview() {
-    MaterialTheme {
-        Surface {
-            RadioContent(
-                station = RadioStation(
-                    stationUuid = "demo-hk-r1",
-                    name = "香港电台第一台 RTHK Radio 1",
-                    url = "https://rthkaudio1-lh.akamaihd.net/i/radio1_1@355864/master.m3u8",
-                    codec = "MP3",
-                    bitrate = 128,
-                    country = "China",
-                    countryCode = "HK",
-                    language = "chinese,cantonese",
-                    tags = "news,talk,public,cantonese",
-                ),
-                playbackState = RadioPlaybackState.PLAYING,
-                currentIndex = 2,
-                totalCount = 45,
-                isFavorite = true,
-                isLoading = false,
-                errorMessage = null,
-                onRefresh = {},
-                onOpenSettings = {},
-                onStepChange = {},
-                onToggleFavorite = {},
-                onPrevious = {},
-                onNext = {},
-                onTogglePlay = {},
-                onOpenFavorites = {},
-                onOpenList = {},
-            )
+internal fun RadioListScreen(
+    viewModel: RadioViewModel,
+    categoryId: Int,
+    region: String,
+    initialQuery: String,
+    favorites: Boolean,
+    onBack: () -> Unit,
+) {
+    val palette = radioPalette()
+    val category = RadioCategory.fromId(categoryId)
+    val localOnly = !RadioCategory.usesOnlineDirectory(categoryId) || region == "央广" || favorites
+    val favoriteStations by viewModel.favoriteStations.collectAsStateWithLifecycle()
+    val favoriteIds = remember(favoriteStations) { favoriteStations.map(RadioStation::stationUuid).toSet() }
+    val directories by viewModel.directories.collectAsStateWithLifecycle()
+    val directory = if (localOnly) DomesticDirectoryState(loaded = true) else directories[categoryId] ?: DomesticDirectoryState(loading = true)
+    val current by RadioPlayerManager.currentStation.collectAsStateWithLifecycle()
+    var query by rememberSaveable { mutableStateOf(initialQuery) }
+    LaunchedEffect(categoryId, localOnly) { if (!localOnly) viewModel.loadDirectory(categoryId) }
+    val stations = remember(category, directory.stations, favoriteStations, favorites, region, query) {
+        if (favorites) DomesticRadioCatalog.filter(favoriteStations, DomesticRadioCatalog.regions.first(), query)
+        else DomesticRadioCatalog.filter(DomesticRadioCatalog.list(category, directory.stations), region, query)
+    }
+    val title = when {
+        favorites -> "电台收藏"
+        category != null -> category.label
+        region != DomesticRadioCatalog.regions.first() -> "$region 电台"
+        else -> "全部电台"
+    }
+    RadioPage(palette, title, Icons.AutoMirrored.Rounded.ArrowBack, "返回电台首页", onBack, viewModel, actions = {
+        if (!localOnly) IconButton(onClick = { viewModel.loadDirectory(categoryId, force = true) }, enabled = !directory.loading) {
+            Icon(Icons.Rounded.Refresh, "刷新电台", tint = palette.accent)
+        }
+    }) { modifier ->
+        LazyColumn(
+            modifier = modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item { RadioSearch(query, { query = it }, palette, Modifier.fillMaxWidth(), null) }
+            if (!favorites) item { Text("地区：$region", color = palette.muted, style = MaterialTheme.typography.bodySmall) }
+            if (directory.loading) item {
+                Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CircularProgressIndicator(Modifier.size(18.dp), color = palette.accent, strokeWidth = 2.dp)
+                    Text("正在加载国内电台…", color = palette.muted)
+                }
+            }
+            if (directory.failed) item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (directory.loaded || stations.isNotEmpty()) "目录更新失败，仍可查看已有电台" else "电台目录加载失败",
+                        Modifier.weight(1f), color = palette.muted)
+                    TextButton(onClick = { viewModel.loadDirectory(categoryId, force = true) }) {
+                        Text("重试", color = palette.accent)
+                    }
+                }
+            } else if (directory.cached) item {
+                Text("已显示缓存目录 · 直播需要联网", color = palette.muted, style = MaterialTheme.typography.bodySmall)
+            }
+            if (stations.isEmpty() && !directory.loading && !directory.failed) item {
+                Text(when {
+                    favorites && query.isBlank() -> "还没有收藏电台"
+                    category == RadioCategory.BILINGUAL && query.isBlank() -> "暂未收录可用的双语电台"
+                    else -> "没有找到符合条件的电台"
+                },
+                    Modifier.padding(vertical = 12.dp), color = palette.muted)
+            }
+            items(stations, key = RadioStation::stationUuid) { station ->
+                val canPlay = DomesticRadioCatalog.canPlay(station)
+                val selected = current?.stationUuid == station.stationUuid
+                Row(
+                    Modifier.fillMaxWidth().clip(tileShape).background(if (selected) palette.tint else palette.tile)
+                        .clickable(enabled = canPlay) { viewModel.play(station, stations, favorites) }
+                        .heightIn(min = 62.dp).padding(start = 10.dp, end = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    RadioBadge(if (selected) Icons.Rounded.PlayArrow else Icons.Outlined.Radio, palette, 36)
+                    Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                        Text(station.displayTitle, color = palette.ink, fontWeight = FontWeight.SemiBold,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        (if (canPlay) station.country else "旧收藏 · 当前不可收听")?.takeIf { it.isNotBlank() }?.let {
+                            Text(it, color = palette.muted, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    FavoriteIcon(station.stationUuid in favoriteIds, palette.accent) { viewModel.toggleFavorite(station) }
+                }
+            }
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RadioPage(
+    palette: RadioPalette,
+    title: String,
+    navIcon: ImageVector,
+    navLabel: String,
+    onBack: () -> Unit,
+    viewModel: RadioViewModel,
+    actions: @Composable () -> Unit = {},
+    content: @Composable (Modifier) -> Unit,
+) {
+    val station by RadioPlayerManager.currentStation.collectAsStateWithLifecycle()
+    val state by RadioPlayerManager.playbackState.collectAsStateWithLifecycle()
+    val error by RadioPlayerManager.errorMessage.collectAsStateWithLifecycle()
+    Column(Modifier.fillMaxSize().background(palette.background).windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+        CenterAlignedTopAppBar(
+            title = { Text(title, color = palette.ink, fontWeight = FontWeight.Bold) },
+            navigationIcon = { IconButton(onClick = onBack) { Icon(navIcon, navLabel, tint = palette.accent) } },
+            actions = { actions() },
+            windowInsets = WindowInsets(0, 0, 0, 0),
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = palette.background),
+        )
+        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.TopCenter) { content(Modifier.widthIn(max = 640.dp)) }
+        val activeStation = station
+        if (activeStation != null && state != RadioPlaybackState.IDLE) {
+            Row(
+                Modifier.align(Alignment.CenterHorizontally).widthIn(max = 640.dp).fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)
+                    .clip(RoundedCornerShape(20.dp)).background(palette.tile).padding(start = 10.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                RadioBadge(Icons.Outlined.Radio, palette, 40)
+                Column(Modifier.weight(1f).padding(vertical = 9.dp)) {
+                    Text(activeStation.displayTitle, color = palette.ink, fontWeight = FontWeight.Bold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                    val status = when (state) {
+                        RadioPlaybackState.PLAYING -> "● 直播中"
+                        RadioPlaybackState.PAUSED -> "已暂停"
+                        RadioPlaybackState.BUFFERING -> error ?: "正在连接…"
+                        RadioPlaybackState.ERROR -> error ?: "电台暂时无法播放"
+                        RadioPlaybackState.IDLE -> ""
+                    }
+                    Text(status, color = palette.accent, style = MaterialTheme.typography.bodySmall, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis)
+                }
+                val active = state == RadioPlaybackState.PLAYING || state == RadioPlaybackState.BUFFERING
+                IconButton(onClick = if (state == RadioPlaybackState.ERROR) viewModel::retryPlayback else RadioPlayerManager::togglePlay) {
+                    Icon(when { state == RadioPlaybackState.ERROR -> Icons.Rounded.Refresh; active -> Icons.Rounded.Pause; else -> Icons.Rounded.PlayArrow },
+                        when { state == RadioPlaybackState.ERROR -> "重试播放"; active -> "暂停电台"; else -> "播放电台" }, tint = palette.ink)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RadioHeading(title: String, palette: RadioPalette, modifier: Modifier = Modifier) {
+    Text(title, modifier, color = palette.ink, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
+}
+
+@Composable
+private fun RadioSearch(query: String, onChange: (String) -> Unit, palette: RadioPalette, modifier: Modifier, onSearch: (() -> Unit)?) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    OutlinedTextField(
+        value = query, onValueChange = { onChange(it.take(120)) }, modifier = modifier,
+        singleLine = true, shape = tileShape,
+        placeholder = { Text("搜索电台名称", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        leadingIcon = {
+            if (onSearch == null) Icon(Icons.Rounded.Search, null, tint = palette.muted)
+            else IconButton(onClick = onSearch) { Icon(Icons.Rounded.Search, "搜索电台", tint = palette.muted) }
+        },
+        trailingIcon = if (query.isNotEmpty()) {
+            { IconButton(onClick = { onChange("") }) { Icon(Icons.Rounded.Close, "清除搜索", tint = palette.muted) } }
+        } else null,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); focus.clearFocus(); onSearch?.invoke() }),
+        colors = OutlinedTextFieldDefaults.colors(focusedContainerColor = palette.tile, unfocusedContainerColor = palette.tile,
+            focusedTextColor = palette.ink, unfocusedTextColor = palette.ink, focusedBorderColor = palette.accent,
+            unfocusedBorderColor = Color.Transparent, unfocusedPlaceholderColor = palette.muted, focusedPlaceholderColor = palette.muted,
+            cursorColor = palette.accent),
+    )
+}
+
+@Composable
+private fun StationCard(station: RadioStation, color: Color, favorite: Boolean, modifier: Modifier, onPlay: () -> Unit, onFavorite: () -> Unit) {
+    Box(modifier.clip(tileShape).background(color).clickable(onClick = onPlay).heightIn(min = 92.dp)) {
+        Canvas(Modifier.matchParentSize()) {
+            val origin = Offset(size.width * .9f, size.height * .24f)
+            repeat(5) { index ->
+                drawCircle(Color.White.copy(alpha = .075f), (25 + index * 17).dp.toPx(), origin,
+                    style = Stroke(1.dp.toPx()))
+            }
+        }
+        Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, bottom = 12.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    Box(Modifier.size(30.dp).background(Color.Black.copy(alpha = .13f), CircleShape), contentAlignment = Alignment.Center) {
+                        Icon(if (station.stationUuid == "cn:cnr-music") Icons.Outlined.MusicNote else Icons.Outlined.Radio,
+                            null, Modifier.size(19.dp), tint = Color.White)
+                    }
+                }
+                FavoriteIcon(favorite, Color.White, onFavorite)
+            }
+            Text(station.displayTitle, Modifier.padding(end = 8.dp, top = 5.dp), color = Color.White,
+                fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun FavoriteIcon(favorite: Boolean, color: Color, onClick: () -> Unit) {
+    IconButton(onClick = onClick) {
+        Icon(if (favorite) Icons.Rounded.Star else Icons.Outlined.StarBorder,
+            if (favorite) "取消收藏" else "收藏电台", tint = color)
+    }
+}
+
+@Composable
+private fun RadioBadge(icon: ImageVector, palette: RadioPalette, size: Int) {
+    Box(Modifier.size(size.dp).background(palette.tint, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
+        Icon(icon, null, Modifier.size(23.dp), tint = palette.accent)
+    }
+}
+
+private val RadioCategory.icon: ImageVector
+    get() = when (this) {
+        RadioCategory.MUSIC -> Icons.Outlined.MusicNote
+        RadioCategory.TRAFFIC -> Icons.Outlined.DirectionsCar
+        RadioCategory.ECONOMY -> Icons.AutoMirrored.Outlined.TrendingUp
+        RadioCategory.ARTS -> Icons.Outlined.TheaterComedy
+        RadioCategory.CITY -> Icons.Outlined.Apartment
+        RadioCategory.SPORTS -> Icons.Outlined.SportsBasketball
+        RadioCategory.BILINGUAL -> Icons.Outlined.Translate
+        RadioCategory.GENERAL -> Icons.Outlined.GridView
+        RadioCategory.LIFE -> Icons.Outlined.Home
+        RadioCategory.TRAVEL -> Icons.Outlined.BusinessCenter
+        RadioCategory.FOLK -> Icons.Outlined.MicNone
+        RadioCategory.DIALECT -> Icons.Outlined.ChatBubbleOutline
+        RadioCategory.NEWS -> Icons.AutoMirrored.Outlined.Article
+    }
+
+private fun recentTime(timestamp: Long): String {
+    val minutes = (System.currentTimeMillis() - timestamp).coerceAtLeast(0) / 60_000
+    if (minutes < 1) return "刚刚"
+    if (minutes < 60) return "${minutes} 分钟前"
+    val yesterday = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
+    val date = Calendar.getInstance().apply { timeInMillis = timestamp }
+    if (yesterday.get(Calendar.YEAR) == date.get(Calendar.YEAR) && yesterday.get(Calendar.DAY_OF_YEAR) == date.get(Calendar.DAY_OF_YEAR)) return "昨天"
+    if (minutes < 1_440) return "${minutes / 60} 小时前"
+    return SimpleDateFormat("M月d日", Locale.CHINA).format(Date(timestamp))
 }

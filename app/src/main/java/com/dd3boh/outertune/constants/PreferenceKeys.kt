@@ -47,12 +47,10 @@ val LxSourceQualityKey = stringPreferencesKey("lxSourceQuality")
 val DownloadQualityKey = stringPreferencesKey("downloadQuality")
 
 /**
- * 电台 (Radio Browser)
+ * 国内电台
  */
-val RadioBitrateKey = stringPreferencesKey("radioBitrate")
-val RadioCountryKey = stringPreferencesKey("radioCountry")
-val RadioLanguageKey = stringPreferencesKey("radioLanguage")
-val RadioLastStationUuidKey = stringPreferencesKey("radioLastStationUuid")
+val RadioRecentHistoryKey = stringPreferencesKey("radioRecentHistory")
+val DomesticRadioFavoritesKey = stringPreferencesKey("domesticRadioFavorites")
 val RadioFavoritesKey = androidx.datastore.preferences.core.stringSetPreferencesKey("radioFavoriteUuids")
 val RadioFavoriteStationsKey = stringPreferencesKey("radioFavoriteStations")
 val RadioWakeLockKey = booleanPreferencesKey("radioWakeLock")
