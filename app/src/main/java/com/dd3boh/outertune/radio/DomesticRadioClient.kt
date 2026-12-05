@@ -95,6 +95,7 @@ internal object DomesticRadioClient {
 
     suspend fun resolveStream(stationId: String): String {
         DomesticRadioCatalog.presetStream(stationId)?.let { return it }
+        DomesticRadioCatalog.qingtingStream(stationId)?.let { return it }
         val id = DomesticRadioCatalog.neteaseId(stationId) ?: throw IOException("未知国内电台")
         val url = base.newBuilder().addPathSegment("currentinfo").addQueryParameter("channelId", id).build()
         return parseStream(request(url).first, id)

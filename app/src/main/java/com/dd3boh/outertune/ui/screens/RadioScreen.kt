@@ -131,6 +131,7 @@ internal fun RadioScreen(
     val palette = radioPalette()
     val recent by viewModel.recent.collectAsStateWithLifecycle()
     val favoriteStations by viewModel.favoriteStations.collectAsStateWithLifecycle()
+    val featured = remember { DomesticRadioCatalog.networkStations().take(4) }
     val favoriteIds = remember(favoriteStations) { favoriteStations.map(RadioStation::stationUuid).toSet() }
     val recentCards = remember(recent, favoriteStations) {
         recent.take(2).map { it to RadioRecentHistory.resolveForPlayback(it.station, favoriteStations) }
@@ -174,7 +175,6 @@ internal fun RadioScreen(
             }
         },
     ) { modifier ->
-        val featured = DomesticRadioCatalog.featured
         LazyColumn(
             modifier = modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp),
@@ -232,12 +232,16 @@ internal fun RadioScreen(
                     }
                 }
             }
+            if (featured.isEmpty()) item {
+                Text("暂无网络台", color = palette.muted)
+            }
             items(featured.chunked(2)) { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { station ->
                         StationCard(station, stationColors[featured.indexOf(station)], station.stationUuid in favoriteIds,
                             Modifier.weight(1f), { viewModel.play(station, featured) }, { viewModel.toggleFavorite(station) })
                     }
+                    if (row.size == 1) Box(Modifier.weight(1f))
                 }
             }
             item { RadioHeading("分类", palette, Modifier.padding(top = 6.dp)) }
@@ -295,17 +299,22 @@ internal fun RadioListScreen(
 ) {
     val palette = radioPalette()
     val category = RadioCategory.fromId(categoryId)
-    val localOnly = !RadioCategory.usesOnlineDirectory(categoryId) || region == "央广" || favorites
+    val onlineCategoryId = DomesticRadioCatalog.onlineDirectoryId(categoryId, region, favorites)
     val favoriteStations by viewModel.favoriteStations.collectAsStateWithLifecycle()
     val favoriteIds = remember(favoriteStations) { favoriteStations.map(RadioStation::stationUuid).toSet() }
     val directories by viewModel.directories.collectAsStateWithLifecycle()
-    val directory = if (localOnly) DomesticDirectoryState(loaded = true) else directories[categoryId] ?: DomesticDirectoryState(loading = true)
+    val directory = if (onlineCategoryId == null) DomesticDirectoryState(loaded = true)
+        else directories[onlineCategoryId] ?: DomesticDirectoryState(loading = true)
     val current by RadioPlayerManager.currentStation.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf(initialQuery) }
-    LaunchedEffect(categoryId, localOnly) { if (!localOnly) viewModel.loadDirectory(categoryId) }
+    LaunchedEffect(onlineCategoryId) { onlineCategoryId?.let { viewModel.loadDirectory(it) } }
     val stations = remember(category, directory.stations, favoriteStations, favorites, region, query) {
-        if (favorites) DomesticRadioCatalog.filter(favoriteStations, DomesticRadioCatalog.regions.first(), query)
-        else DomesticRadioCatalog.filter(DomesticRadioCatalog.list(category, directory.stations), region, query)
+        val candidates = when {
+            favorites -> favoriteStations
+            region == DomesticRadioCatalog.NETWORK_REGION -> DomesticRadioCatalog.networkStations(category)
+            else -> DomesticRadioCatalog.list(category, directory.stations)
+        }
+        DomesticRadioCatalog.filter(candidates, if (favorites) DomesticRadioCatalog.regions.first() else region, query)
     }
     val title = when {
         favorites -> "电台收藏"
@@ -315,7 +324,7 @@ internal fun RadioListScreen(
         else -> "全部电台"
     }
     RadioPage(palette, title, Icons.AutoMirrored.Rounded.ArrowBack, "返回电台首页", onBack, viewModel, actions = {
-        if (!localOnly) IconButton(onClick = { viewModel.loadDirectory(categoryId, force = true) }, enabled = !directory.loading) {
+        if (onlineCategoryId != null) IconButton(onClick = { viewModel.loadDirectory(onlineCategoryId, force = true) }, enabled = !directory.loading) {
             Icon(Icons.Rounded.Refresh, "刷新电台", tint = palette.accent)
         }
     }) { modifier ->
@@ -336,7 +345,7 @@ internal fun RadioListScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (directory.loaded || stations.isNotEmpty()) "目录更新失败，仍可查看已有电台" else "电台目录加载失败",
                         Modifier.weight(1f), color = palette.muted)
-                    TextButton(onClick = { viewModel.loadDirectory(categoryId, force = true) }) {
+                    TextButton(onClick = { onlineCategoryId?.let { viewModel.loadDirectory(it, force = true) } }) {
                         Text("重试", color = palette.accent)
                     }
                 }

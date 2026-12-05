@@ -35,9 +35,12 @@ internal object DomesticRadioCatalog {
     )
 
     private val namespacedId = Regex("wyfm:[1-9][0-9]{0,17}")
-    fun isStationId(id: String): Boolean = namespacedId.matches(id) || presets.any { it.station.stationUuid == id }
+    private val qingtingId = Regex("qtfm:[1-9][0-9]{0,17}")
+    fun isStationId(id: String): Boolean = namespacedId.matches(id) || qingtingId.matches(id) || presets.any { it.station.stationUuid == id }
     fun neteaseId(id: String): String? = id.takeIf(namespacedId::matches)?.substringAfter(':')
     fun presetStream(id: String): String? = presets.firstOrNull { it.station.stationUuid == id }?.url
+    fun qingtingStream(id: String): String? = id.takeIf(qingtingId::matches)?.substringAfter(':')
+        ?.let { "https://lhttp.qtfm.cn/live/$it/64k.mp3" }
 
     fun snapshot(station: RadioStation) = RadioStation(station.stationUuid, station.displayTitle.take(160),
         country = station.country?.takeIf { it in regions }, countryCode = "CN", requiresStreamLookup = true)
@@ -53,7 +56,42 @@ internal object DomesticRadioCatalog {
     private val shanghaiMusic = RadioStation("wyfm:7", "上海动感101", country = "上海",
         countryCode = "CN", requiresStreamLookup = true)
 
-    val featured = listOf(presets[0].station, presets[1].station, shanghaiMusic, presets[2].station)
+    private data class NetworkStation(val station: RadioStation, val category: RadioCategory)
+
+    private fun networkStation(id: Long, name: String, category: RadioCategory = RadioCategory.MUSIC) =
+        NetworkStation(RadioStation("qtfm:$id", name, country = NETWORK_REGION, countryCode = "CN",
+            requiresStreamLookup = true), category)
+
+    // 蜻蜓 FM 407 专区完整快照，与 iOS 保持同序；直播是否可用在播放时判断。
+    private val networkDirectory = listOf(
+        networkStation(20500149, "两广之声音乐台"),
+        networkStation(4804, "怀集音乐之声"),
+        networkStation(4915, "清晨音乐台"),
+        networkStation(15318569, "AsiaFM 亚洲粤语台"),
+        networkStation(20500172, "国际新闻", RadioCategory.GENERAL),
+        networkStation(20500150, "顺德音乐之声"),
+        networkStation(5022107, "动听音乐台"),
+        networkStation(15318341, "AsiaFM HD音乐台"),
+        networkStation(20210755, "星河音乐"),
+        networkStation(5021912, "AsiaFM 亚洲经典台"),
+        networkStation(20071, "AsiaFM 亚洲天空台"),
+        networkStation(20500187, "云梦音乐台"),
+        networkStation(5022405, "AsiaFM 亚洲音乐台"),
+        networkStation(20500215, "891线上音乐台"),
+        networkStation(20500169, "新闻听天下", RadioCategory.GENERAL),
+        networkStation(20500170, "海上财经", RadioCategory.ECONOMY),
+        networkStation(20500208, "AsiaFM 亚洲热歌台"),
+        networkStation(5022379, "西江之声", RadioCategory.GENERAL),
+        networkStation(20026, "郁南音乐台"),
+        networkStation(20500153, "CityFM城市音乐台"),
+    )
+
+    fun networkStations(category: RadioCategory? = null): List<RadioStation> =
+        networkDirectory.filter { category == null || it.category == category }.map(NetworkStation::station)
+
+    fun onlineDirectoryId(categoryId: Int, region: String, favorites: Boolean): Int? = categoryId.takeIf {
+        !favorites && region != "央广" && region != NETWORK_REGION && RadioCategory.usesOnlineDirectory(it)
+    }
 
     fun list(category: RadioCategory?, online: List<RadioStation>): List<RadioStation> {
         val known = presets.filter { category == null || category in it.categories }.map { it.station }
