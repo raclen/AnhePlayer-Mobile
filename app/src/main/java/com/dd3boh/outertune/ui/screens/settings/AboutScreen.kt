@@ -199,12 +199,6 @@ fun AboutScreen(
                         uriHandler.openUri("$APP_PROJECT_URL/issues")
                     }
                 )
-                PreferenceEntry(
-                    title = { Text(stringResource(R.string.help_support_forum)) },
-                    onClick = {
-                        uriHandler.openUri("$APP_PROJECT_URL/discussions")
-                    }
-                )
             }
             Spacer(modifier = Modifier.height(16.dp))
 

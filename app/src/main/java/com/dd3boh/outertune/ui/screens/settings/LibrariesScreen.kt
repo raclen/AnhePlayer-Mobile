@@ -7,26 +7,33 @@
  */
 package com.dd3boh.outertune.ui.screens.settings
 
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.TopBarInsets
+import com.dd3boh.outertune.ui.component.PreferenceEntry
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.utils.backToMain
+import com.dd3boh.outertune.updates.APP_PROJECT_URL
 import com.mikepenz.aboutlibraries.ui.compose.android.rememberLibraries
 import com.mikepenz.aboutlibraries.ui.compose.m3.LibrariesContainer
 
@@ -37,9 +44,20 @@ fun LibrariesScreen(
     scrollBehavior: TopAppBarScrollBehavior,
 ) {
     val libraries by rememberLibraries(R.raw.aboutlibraries)
+    val uriHandler = LocalUriHandler.current
 
-    Box(Modifier.windowInsetsPadding(LocalPlayerAwareWindowInsets.current)) {
-        LibrariesContainer(libraries, Modifier.fillMaxSize())
+    Column(Modifier.fillMaxSize().windowInsetsPadding(LocalPlayerAwareWindowInsets.current)) {
+        PreferenceEntry(
+            title = { Text("AnhePlayer-Mobile · GPL-3.0") },
+            description = stringResource(R.string.oss_project_license_full_text),
+            onClick = { uriHandler.openUri("$APP_PROJECT_URL/blob/main/LICENSE") },
+        )
+        Text(
+            text = stringResource(R.string.oss_dependency_licenses_title),
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        LibrariesContainer(libraries, Modifier.fillMaxWidth().weight(1f))
     }
 
     TopAppBar(

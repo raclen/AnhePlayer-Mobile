@@ -161,8 +161,7 @@
     <string name="grp_library_and_content">音乐库和内容</string>
     <string name="grp_account_sync">账号和同步</string>
     <string name="grp_behavior">行为</string>
-    <string name="help_bug_report_action">提交BUG报告（通过GitHub）</string>
-    <string name="help_support_forum">帮助和支持（通过GitHub）</string>
+    <string name="help_bug_report_action">问题反馈（通过 GitHub）</string>
     <string name="help_contact_email_inquiries">其他咨询（点击复制邮箱）</string>
     <string name="import_success_songs">导入成功</string>
     <string name="library_empty">你的音乐库将在此显示</string>
@@ -227,6 +226,8 @@
     <string name="checking_for_update">检查更新</string>
     <string name="device_info_title">设备信息</string>
     <string name="oss_licenses_title">开源许可证</string>
+    <string name="oss_project_license_full_text">查看本项目许可证全文</string>
+    <string name="oss_dependency_licenses_title">第三方依赖许可证</string>
     <string name="wiki">文档</string>
     <string name="all_contributors">显示所有贡献者</string>
     <string name="att_contributor">贡献者</string>
@@ -270,6 +271,7 @@
     <string name="extra_details">附加信息</string>
     <string name="file_path">文件路径</string>
     <string name="attribution_title">开发者信息</string>
+    <string name="attribution_upstream_title">上游项目致谢</string>
     <string name="ffmpeg_lgpl">此软件使用 LGPLv2.1 下的 FFmpeg 项目的库</string>
     <string name="att_project_support">项目支持</string>
     <string name="lyrics_synced_clickable">可点击歌词以跳转</string>
