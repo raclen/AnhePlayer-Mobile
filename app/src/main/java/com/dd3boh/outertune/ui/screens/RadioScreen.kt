@@ -473,6 +473,7 @@ private fun RadioSearch(query: String, onChange: (String) -> Unit, palette: Radi
 
 @Composable
 private fun StationCard(station: RadioStation, color: Color, favorite: Boolean, modifier: Modifier, onPlay: () -> Unit, onFavorite: () -> Unit) {
+    val title = if (station.stationUuid == "qtfm:15318569") "亚洲粤语台" else station.displayTitle
     Box(modifier.clip(tileShape).background(color).clickable(onClick = onPlay).heightIn(min = 92.dp)) {
         Canvas(Modifier.matchParentSize()) {
             val origin = Offset(size.width * .9f, size.height * .24f)
@@ -491,7 +492,7 @@ private fun StationCard(station: RadioStation, color: Color, favorite: Boolean, 
                 }
                 FavoriteIcon(favorite, Color.White, onFavorite)
             }
-            Text(station.displayTitle, Modifier.padding(end = 8.dp, top = 5.dp), color = Color.White,
+            Text(title, Modifier.padding(end = 8.dp, top = 5.dp), color = Color.White,
                 fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
