@@ -67,6 +67,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -86,14 +87,19 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.dd3boh.outertune.radio.DomesticDirectoryState
 import com.dd3boh.outertune.radio.DomesticRadioCatalog
 import com.dd3boh.outertune.radio.RadioCategory
 import com.dd3boh.outertune.radio.RadioPlaybackState
 import com.dd3boh.outertune.radio.RadioPlayerManager
+import com.dd3boh.outertune.radio.RadioRecentHistory
 import com.dd3boh.outertune.radio.RadioStation
 import com.dd3boh.outertune.radio.RadioViewModel
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -126,6 +132,22 @@ internal fun RadioScreen(
     val recent by viewModel.recent.collectAsStateWithLifecycle()
     val favoriteStations by viewModel.favoriteStations.collectAsStateWithLifecycle()
     val favoriteIds = remember(favoriteStations) { favoriteStations.map(RadioStation::stationUuid).toSet() }
+    val recentCards = remember(recent, favoriteStations) {
+        recent.take(2).map { it to RadioRecentHistory.resolveForPlayback(it.station, favoriteStations) }
+    }
+    val recentStations = remember(recentCards) { recentCards.mapNotNull { it.second } }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(isCurrentDestination, recentCards, lifecycle) {
+        if (!isCurrentDestination || recentCards.isEmpty()) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                val tick = System.currentTimeMillis()
+                now = tick
+                delay(recentCards.minOf { (entry, _) -> 60_000L - (tick - entry.playedAt).coerceAtLeast(0L) % 60_000L })
+            }
+        }
+    }
     var region by rememberSaveable { mutableStateOf(DomesticRadioCatalog.regions.first()) }
     var query by rememberSaveable { mutableStateOf("") }
     var showRegions by rememberSaveable { mutableStateOf(false) }
@@ -153,7 +175,6 @@ internal fun RadioScreen(
         },
     ) { modifier ->
         val featured = DomesticRadioCatalog.featured
-        val recentStations = remember(recent) { recent.take(2).map { it.station } }
         LazyColumn(
             modifier = modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp),
@@ -175,14 +196,16 @@ internal fun RadioScreen(
                     }
                 }
             }
-            if (recentStations.isNotEmpty()) {
+            if (recentCards.isNotEmpty()) {
                 item { RadioHeading("最近播放", palette, Modifier.padding(top = 6.dp)) }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        recent.take(2).forEach { entry ->
+                        recentCards.forEach { (entry, playable) ->
                             Row(
                                 modifier = Modifier.weight(1f).clip(tileShape).background(palette.tile)
-                                    .clickable { viewModel.play(entry.station, recentStations) }
+                                    .clickable(enabled = playable != null) {
+                                        playable?.let { viewModel.play(it, recentStations) }
+                                    }
                                     .heightIn(min = 62.dp).padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -191,11 +214,12 @@ internal fun RadioScreen(
                                 Column(Modifier.weight(1f)) {
                                     Text(entry.station.displayTitle, color = palette.ink, fontWeight = FontWeight.SemiBold,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(recentTime(entry.playedAt), color = palette.muted, style = MaterialTheme.typography.bodySmall)
+                                    Text(if (playable != null) recentTime(entry.playedAt, now) else "直播地址不可用",
+                                        color = palette.muted, style = MaterialTheme.typography.bodySmall)
                                 }
                             }
                         }
-                        if (recentStations.size == 1) Box(Modifier.weight(1f))
+                        if (recentCards.size == 1) Box(Modifier.weight(1f))
                     }
                 }
             }
@@ -496,11 +520,11 @@ private val RadioCategory.icon: ImageVector
         RadioCategory.NEWS -> Icons.AutoMirrored.Outlined.Article
     }
 
-private fun recentTime(timestamp: Long): String {
-    val minutes = (System.currentTimeMillis() - timestamp).coerceAtLeast(0) / 60_000
+private fun recentTime(timestamp: Long, now: Long): String {
+    val minutes = (now - timestamp).coerceAtLeast(0) / 60_000
     if (minutes < 1) return "刚刚"
     if (minutes < 60) return "${minutes} 分钟前"
-    val yesterday = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
+    val yesterday = Calendar.getInstance().apply { timeInMillis = now; add(Calendar.DAY_OF_YEAR, -1) }
     val date = Calendar.getInstance().apply { timeInMillis = timestamp }
     if (yesterday.get(Calendar.YEAR) == date.get(Calendar.YEAR) && yesterday.get(Calendar.DAY_OF_YEAR) == date.get(Calendar.DAY_OF_YEAR)) return "昨天"
     if (minutes < 1_440) return "${minutes / 60} 小时前"

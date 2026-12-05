@@ -213,24 +213,29 @@ object RadioPlayerManager {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     if (isPlaying) {
                         _playbackState.value = RadioPlaybackState.PLAYING
-                        val station = _currentStation.value ?: return
-                        if (lastRecordedStation != station.stationUuid && DomesticRadioCatalog.isStationId(station.stationUuid)) {
-                            lastRecordedStation = station.stationUuid
-                            val playedAt = System.currentTimeMillis()
-                            CoroutineScope(Dispatchers.Main).launch {
-                                try {
-                                    app.dataStore.edit { prefs ->
-                                        RadioRecentHistory.record(prefs[RadioRecentHistoryKey], station, playedAt)?.let {
-                                            prefs[RadioRecentHistoryKey] = it
-                                        }
-                                    }
-                                } catch (e: java.io.IOException) {
-                                    AppLogManager.w(TAG, "保存最近电台失败: ${e.javaClass.simpleName}")
-                                }
-                            }
-                        }
                     } else if (_playbackState.value == RadioPlaybackState.PLAYING) {
                         _playbackState.value = RadioPlaybackState.PAUSED
+                    }
+                }
+
+                override fun onEvents(player: Player, events: Player.Events) {
+                    if (!events.containsAny(Player.EVENT_IS_PLAYING_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION) ||
+                        !player.isPlaying) return
+                    val station = _currentStation.value ?: return
+                    // 切台取流期间不把上一台的播放状态记到新台；同一次收听的自动重连不刷新记录。
+                    if (player.currentMediaItem?.mediaId != station.stationUuid || lastRecordedStation == station.stationUuid) return
+                    lastRecordedStation = station.stationUuid
+                    val playedAt = System.currentTimeMillis()
+                    CoroutineScope(Dispatchers.Main).launch {
+                        try {
+                            app.dataStore.edit { prefs ->
+                                RadioRecentHistory.record(prefs[RadioRecentHistoryKey], station, playedAt)?.let {
+                                    prefs[RadioRecentHistoryKey] = it
+                                }
+                            }
+                        } catch (e: java.io.IOException) {
+                            AppLogManager.w(TAG, "保存最近电台失败: ${e.javaClass.simpleName}")
+                        }
                     }
                 }
 
