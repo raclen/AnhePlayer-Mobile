@@ -15,9 +15,10 @@ internal enum class RadioCategory(val id: Int, val label: String) {
 }
 
 internal object DomesticRadioCatalog {
+    const val NETWORK_REGION = "网络台"
     val regions = listOf("全国", "央广", "北京", "天津", "河北", "山西", "内蒙古", "辽宁", "吉林", "黑龙江",
         "上海", "江苏", "浙江", "安徽", "福建", "江西", "山东", "河南", "湖北", "湖南", "广东", "广西",
-        "海南", "重庆", "四川", "贵州", "云南", "西藏", "陕西", "甘肃", "青海", "宁夏", "新疆", "网络台")
+        "海南", "重庆", "四川", "贵州", "云南", "西藏", "陕西", "甘肃", "青海", "宁夏", "新疆", NETWORK_REGION)
 
     private data class Preset(val station: RadioStation, val url: String, val categories: Set<RadioCategory>)
 
@@ -30,7 +31,7 @@ internal object DomesticRadioCatalog {
         preset("cnr-music", "音乐之声", "央广", "https://ngcdn001.cnr.cn/live/yyzs/index.m3u8", RadioCategory.MUSIC),
         preset("gd-music", "广东音乐之声", "广东", "https://lhttp.qtfm.cn/live/1260/64k.mp3", RadioCategory.MUSIC),
         preset("gd-pearl", "广东珠江经济台", "广东", "https://lhttp.qtfm.cn/live/1259/64k.mp3", RadioCategory.ECONOMY, RadioCategory.DIALECT),
-        preset("xm-asia-music", "AsiaFM亚洲音乐台", "网络台", "https://live.xmcdn.com/live/764/64.m3u8", RadioCategory.MUSIC),
+        preset("xm-asia-music", "AsiaFM亚洲音乐台", NETWORK_REGION, "https://live.xmcdn.com/live/764/64.m3u8", RadioCategory.MUSIC),
     )
 
     private val namespacedId = Regex("wyfm:[1-9][0-9]{0,17}")

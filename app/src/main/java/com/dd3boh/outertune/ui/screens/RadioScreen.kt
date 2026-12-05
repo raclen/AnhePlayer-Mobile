@@ -226,7 +226,7 @@ internal fun RadioScreen(
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     RadioHeading("网络电台", palette, Modifier.weight(1f))
-                    TextButton(onClick = { onList(0, DomesticRadioCatalog.regions.first(), "", false) }) {
+                    TextButton(onClick = { onList(0, DomesticRadioCatalog.NETWORK_REGION, "", false) }) {
                         Text("全部", color = palette.accent)
                         Icon(Icons.Rounded.ChevronRight, null, tint = palette.accent)
                     }
@@ -310,6 +310,7 @@ internal fun RadioListScreen(
     val title = when {
         favorites -> "电台收藏"
         category != null -> category.label
+        region == DomesticRadioCatalog.NETWORK_REGION -> "全部网络台"
         region != DomesticRadioCatalog.regions.first() -> "$region 电台"
         else -> "全部电台"
     }
