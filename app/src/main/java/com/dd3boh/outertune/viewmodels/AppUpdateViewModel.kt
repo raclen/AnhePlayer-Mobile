@@ -26,14 +26,14 @@ class AppUpdateViewModel @Inject constructor(
     }
 
     suspend fun downloadUpdate(release: AppRelease): String? {
-        val candidate = if (release.assets.isEmpty()) {
-            when (val result = repository.checkForUpdate(force = true)) {
-                is AppUpdateCheckResult.Available -> result.release
-                is AppUpdateCheckResult.Failed -> return result.message
-                AppUpdateCheckResult.UpToDate -> return "当前已是最新版本"
-                AppUpdateCheckResult.Skipped -> return "正在检查更新，请稍后重试"
-            }
-        } else release
+        // 下载前强制复核，避免检查后、下载前刚发布的新版本被旧缓存覆盖。
+        val candidate = when (val result = repository.checkForUpdate(force = true)) {
+            is AppUpdateCheckResult.Available -> result.release
+            AppUpdateCheckResult.UpToDate -> return "当前已是最新版本"
+            AppUpdateCheckResult.Skipped -> return "正在检查更新，请稍后重试"
+            // 检查失败时保留直接下载缓存安装包的能力。
+            is AppUpdateCheckResult.Failed -> release
+        }
         downloader.download(candidate)
         return null
     }

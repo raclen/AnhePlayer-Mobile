@@ -192,6 +192,7 @@ val SearchSourceKey = stringPreferencesKey("searchSource")
 // 更新检查独立保存缓存、弹窗与已读状态，不复用旧更新器的布尔标记。
 val AppUpdateReleaseKey = stringPreferencesKey("appUpdateRelease")
 val AppUpdateLastAttemptKey = longPreferencesKey("appUpdateLastAttempt")
+val AppUpdateLastAttemptVersionKey = stringPreferencesKey("appUpdateLastAttemptVersion")
 val AppUpdateLastSuccessKey = longPreferencesKey("appUpdateLastSuccess")
 val AppUpdatePromptedVersionKey = stringPreferencesKey("appUpdatePromptedVersion")
 val AppUpdateViewedVersionKey = stringPreferencesKey("appUpdateViewedVersion")
