@@ -144,22 +144,36 @@ object LxSearchClient {
     }
 
     internal fun parseQqMusicInfo(item: JsonObject): LxMusicInfo? {
-        val songMid = item.string("songmid", "mid").ifBlank { return null }
+        val songMid = sequenceOf(item.string("songmid"), item.string("mid")).firstOrNull(qqMid::matches) ?: return null
         val albumObj = item.getObject("album")
-        val albumMid = item.string("albummid").ifBlank { albumObj?.string("mid").orEmpty() }
+        val file = item.getObject("file")
+        val albumMid = sequenceOf(item.string("albummid"), albumObj?.string("mid").orEmpty()).firstOrNull(qqMid::matches)
+        val mediaMid = sequenceOf(item.string("strMediaMid"), file?.string("media_mid").orEmpty()).firstOrNull(qqMid::matches)
+        val numericId = sequenceOf(item.string("songid"), item.string("id"))
+            .firstOrNull { qqNumericId.matches(it) && it.any { digit -> digit != '0' } }
         val albumName = item.string("albumname").ifBlank { albumObj?.string("name").orEmpty() }
         val albumId = item.string("albumid").ifBlank { albumObj?.string("id").orEmpty() }.takeIf(String::isNotBlank)
+        fun quality(type: String, vararg sizes: String) = sizes.asSequence().mapNotNull(String::toLongOrNull)
+            .firstOrNull { it > 0 }?.let { LxQuality(type, it.toString()) }
+        // 普通搜索与歌单返回不同字段；没有文件大小的旧曲目继续按 128k 解析。
+        val qualities = listOfNotNull(
+            quality("128k", item.string("size128"), file?.string("size_128mp3").orEmpty(), file?.string("size_128").orEmpty()),
+            quality("320k", item.string("size320"), file?.string("size_320mp3").orEmpty(), file?.string("size_320").orEmpty()),
+            quality("flac", item.string("sizeflac"), file?.string("size_flac").orEmpty()),
+        ).ifEmpty { defaultQualities }
         return LxMusicInfo(
             id = "tx_$songMid", songmid = songMid, name = decode(item.string("songname", "title", "name")),
             singer = item.getArray("singer").orEmpty()
                 .mapNotNull { (it as? JsonObject)?.string("name")?.takeIf(String::isNotBlank) }.joinToString(" / "),
             source = LxSearchSource.QQ.sourceId,
             interval = item.string("interval").toIntOrNull()?.toDuration(), mid = songMid,
+            songId = numericId, strMediaMid = mediaMid, albumMid = albumMid,
             meta = LxMusicMeta(
                 songId = songMid, albumName = decode(albumName),
                 albumId = albumId,
-                picUrl = albumMid.takeIf(String::isNotBlank)?.let { "https://y.gtimg.cn/music/photo_new/T002R500x500M000$it.jpg" },
-                qualitys = defaultQualities, _qualitys = defaultQualityMap,
+                picUrl = albumMid?.let { "https://y.gtimg.cn/music/photo_new/T002R500x500M000$it.jpg" },
+                qualitys = qualities, _qualitys = qualities.associate { it.type to LxQualityInfo(it.size) },
+                id = numericId, strMediaMid = mediaMid, albumMid = albumMid,
             ),
         )
     }
@@ -197,5 +211,7 @@ object LxSearchClient {
         else Html.fromHtml(value, Html.FROM_HTML_MODE_LEGACY).toString()
     private val defaultQualities = listOf(LxQuality("128k"))
     private val defaultQualityMap = mapOf("128k" to LxQualityInfo())
+    private val qqMid = Regex("[A-Za-z0-9]{1,32}")
+    private val qqNumericId = Regex("[0-9]{1,32}")
     private const val NETEASE_COVER_MAGIC = "3go8&$8*3*3h0k(2)2"
 }

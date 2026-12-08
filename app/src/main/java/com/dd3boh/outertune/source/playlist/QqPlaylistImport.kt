@@ -15,11 +15,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.encodeToJsonElement
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.IOException
 
@@ -100,24 +96,7 @@ internal object QqPlaylistImport {
     private fun track(row: JsonObject): MediaMetadata? {
         val mid = row.text("mid")?.takeIf(validMid::matches) ?: return null
         val info = LxSearchClient.parseQqMusicInfo(row)?.takeIf { it.songmid == mid && it.name.isNotBlank() } ?: return null
-        val numericId = row.text("id")?.takeIf { it.toLongOrNull()?.let { value -> value > 0 } == true }
-        val mediaMid = row.obj("file")?.text("media_mid")?.takeIf(validMid::matches)
-        val albumMid = row.obj("album")?.text("mid")?.takeIf(validMid::matches)
-        val base = lxJson.encodeToJsonElement(info).jsonObject
-        // 只保存目录字段；数字 ID 和媒体 MID 给音源脚本，不替换本地歌曲身份。
-        val sourceData = buildJsonObject {
-            base.forEach { (key, value) -> put(key, value) }
-            numericId?.let { put("songId", it) }
-            mediaMid?.let { put("strMediaMid", it) }
-            albumMid?.let { put("albumMid", it) }
-            put("meta", buildJsonObject {
-                base.getValue("meta").jsonObject.forEach { (key, value) -> put(key, value) }
-                numericId?.let { put("id", it) }
-                mediaMid?.let { put("strMediaMid", it) }
-                albumMid?.let { put("albumMid", it) }
-            })
-        }
-        return info.toMediaMetadata(sourceData = sourceData.toString())
+        return info.toMediaMetadata()
     }
 
     private fun displayText(value: String): String =

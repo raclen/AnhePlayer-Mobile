@@ -73,6 +73,7 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
         return callback(...args)
       },
       params,
+      ownerKey: activeRequestKey,
     })
     nativeFuncs.set_timeout(id, parseInt(timeout), activeRequestKey ?? null)
     return id
@@ -188,12 +189,15 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
   }
 
   const requestQueue = new Map()
+  const activeOwners = new Set()
+  let httpSerial = 0
   let isInitedApi = false
   let isShowedUpdateAlert = false
 
-  const failRequest = requestKey => nativeCall(NATIVE_EVENTS_NAMES.response, {
-    requestKey, status: false, errorMessage: '洛雪音源解析失败',
-  })
+  const failRequest = requestKey => {
+    if (!activeOwners.has(requestKey)) return
+    nativeCall(NATIVE_EVENTS_NAMES.response, { requestKey, status: false, errorMessage: '洛雪音源解析失败' })
+  }
   const handleCallbackResult = (result) => {
     if (result == null || typeof result.then !== 'function') return
     const requestKey = activeRequestKey
@@ -203,22 +207,16 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
   }
 
   const sendNativeRequest = (url, options, callback) => {
-    const requestKey = Math.random().toString()
+    const requestKey = String(++httpSerial)
     const requestInfo = {
       aborted: false,
       abort: () => {
+        if (!requestQueue.delete(requestKey)) return
+        requestInfo.aborted = true
         nativeCall(NATIVE_EVENTS_NAMES.cancelRequest, requestKey)
       },
     }
-    requestQueue.set(requestKey, {
-      callback,
-      // timeout: setTimeout(() => {
-      //   const req = requestQueue.get(requestKey)
-      //   if (req) req.timeout = null
-      //   nativeCall(NATIVE_EVENTS_NAMES.cancelRequest, requestKey)
-      // }, 30000),
-      requestInfo,
-    })
+    requestQueue.set(requestKey, { callback, requestInfo, ownerKey: activeRequestKey })
 
     nativeCall(NATIVE_EVENTS_NAMES.request, { requestKey, url, options, ownerKey: activeRequestKey })
     return requestInfo
@@ -228,15 +226,28 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
     if (!targetRequest) return
     requestQueue.delete(requestKey)
     targetRequest.requestInfo.aborted = true
-    // if (targetRequest.timeout) clearTimeout(targetRequest.timeout)
     handleCallbackResult(error == null
       ? targetRequest.callback(null, response)
       : targetRequest.callback(new Error(error), null))
   }
 
+  const discardOwner = ownerKey => {
+    activeOwners.delete(ownerKey)
+    // 原生端已取消对应的 HTTP；这里只释放 JS 回调，不影响无归属或其他歌曲的工作。
+    for (const [id, request] of requestQueue) {
+      if (request.ownerKey !== ownerKey) continue
+      request.requestInfo.aborted = true
+      requestQueue.delete(id)
+    }
+    for (const [id, timer] of callbacks) {
+      if (timer.ownerKey === ownerKey) callbacks.delete(id)
+    }
+  }
+
   const handleRequest = ({ requestKey, data }) => {
     // console.log(data)
     if (!events.request) return nativeCall(NATIVE_EVENTS_NAMES.response, { requestKey, status: false, errorMessage: 'Request event is not defined' })
+    activeOwners.add(requestKey)
     try {
       // 队列持久化使用 qs，调用时按当前脚本声明兼容 qs / qishui，内外层来源保持一致。
       let source = data.source
@@ -256,7 +267,31 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
           ? { ...info, musicInfo: { ...info.musicInfo, source } }
           : { ...info, source }
       }
-      events.request.call(globalThis.lx, { source, action: data.action, info }).then(response => {
+      if (data.action === 'musicUrl') {
+        const meta = info.musicInfo?.meta
+        const declared = declaredSources[source]?.qualitys
+        const available = [...(Array.isArray(meta?.qualitys) ? meta.qualitys.map(q => q?.type) : []),
+          ...Object.keys(meta?._qualitys ?? {})].filter(q => typeof q === 'string' && q.length > 0)
+        if (declared?.length || available.length) {
+          const allowed = declared?.length
+            ? (available.length ? declared.filter(q => available.includes(q)) : declared)
+            : available
+          const order = supportQualitys[source]
+          const preferred = order?.indexOf(info.type) ?? -1
+          const type = allowed.includes(info.type) ? info.type : (preferred < 0 ? allowed[0] :
+            order.slice(0, preferred).reverse().find(q => allowed.includes(q))
+            ?? order.slice(preferred + 1).find(q => allowed.includes(q)) ?? allowed[0])
+          if (!type) return failRequest(requestKey)
+          info = { ...info, type }
+        }
+        if (source === 'tx' && meta) {
+          // 同一份目录字段同时支持旧版平铺参数和带 meta 的接口。
+          info = { ...info, musicInfo: { albumName: meta.albumName, albumId: meta.albumId, img: meta.picUrl,
+            types: meta.qualitys, _types: meta._qualitys, ...info.musicInfo } }
+        }
+      }
+      Promise.resolve(events.request.call(globalThis.lx, { source, action: data.action, info })).then(response => {
+        if (!activeOwners.has(requestKey)) return
         let result
         switch (data.action) {
           case 'musicUrl':
@@ -265,7 +300,7 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
               source: data.source,
               action: data.action,
               data: {
-                type: data.info.type,
+                type: info.type,
                 url: response,
               },
             }
@@ -307,6 +342,9 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
         return
       case 'response':
         handleNativeResponse(data)
+        return
+      case 'discardOwner':
+        discardOwner(data)
         return
     }
     return 'unknown_action'
@@ -531,7 +569,7 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
       // }
       if (timeout && typeof timeout == 'number' && timeout > 0) options.timeout = Math.min(timeout, 60_000)
 
-      let request = sendNativeRequest(url, { method, body, form, formData, ...options }, (err, resp) => {
+      const request = sendNativeRequest(url, { method, body, form, formData, ...options }, (err, resp) => {
         if (err) return callback(err, null, null)
         return callback(err, {
           statusCode: resp.statusCode,
@@ -545,7 +583,6 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
 
       return () => {
         if (!request.aborted) request.abort()
-        request = null
       }
     },
     send(eventName, data) {

@@ -2,6 +2,7 @@ package com.dd3boh.outertune.source.lx
 
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -57,5 +58,24 @@ class LxSongSearchPageTest {
         assertEquals("王杰", info.singer)
         assertEquals(284, info.toMediaMetadata().duration)
         assertEquals("456", info.meta.albumId)
+    }
+
+    @Test
+    fun qqKeepsDistinctMidsAndPositiveQualitiesAcrossPersistence() {
+        fun parse(value: String) = LxSearchClient.parseQqMusicInfo(lxJson.parseToJsonElement(value).jsonObject)!!
+        val info = parse("""{"songmid":"SongA","songid":"9007199254740993","strMediaMid":"FileA","albummid":"AlbumA","title":"歌曲","size128":"20","size320":40,"sizeflac":0}""")
+        val restored = info.toMediaMetadata().toSongEntity()
+        val payload = lxJson.parseToJsonElement(restored.sourceData!!).jsonObject.toScriptMusicInfo()
+        assertEquals("SongA", restored.sourceId)
+        assertEquals("SongA", payload.getValue("songmid").jsonPrimitive.content)
+        assertEquals("9007199254740993", payload.getValue("songId").jsonPrimitive.content)
+        assertEquals("FileA", payload.getValue("strMediaMid").jsonPrimitive.content)
+        assertEquals("FileA", payload.getValue("meta").jsonObject.getValue("strMediaMid").jsonPrimitive.content)
+        assertEquals(listOf("128k", "320k"), info.meta.qualitys.map { it.type })
+        assertEquals("40", info.meta._qualitys.getValue("320k").size)
+        val nested = parse("""{"mid":"SongB","title":"歌曲","strMediaMid":"bad/url","file":{"media_mid":"FileB","size_flac":120}}""")
+        assertEquals("FileB", nested.strMediaMid)
+        assertEquals(listOf("flac"), nested.meta.qualitys.map { it.type })
+        assertEquals(listOf("128k"), parse("""{"mid":"SongC","title":"歌曲"}""").meta.qualitys.map { it.type })
     }
 }

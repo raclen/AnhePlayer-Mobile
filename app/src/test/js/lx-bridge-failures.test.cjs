@@ -13,12 +13,14 @@ function createBridge(script) {
   const http = []
   const timers = []
   const results = []
+  const cancelled = []
   const sandbox = {
     console: { log() {} },
     __lx_native_call__(runtimeKey, event, data) {
       assert.equal(runtimeKey, key)
       if (event === 'request') http.push(JSON.parse(data))
       if (event === 'response') results.push(JSON.parse(data))
+      if (event === 'cancelRequest') cancelled.push(JSON.parse(data))
     },
     __lx_native_call__set_timeout(id, delay, ownerKey) { timers.push({ id, ownerKey }) },
   }
@@ -31,9 +33,9 @@ function createBridge(script) {
   vm.runInContext(script, context)
 
   return {
-    http, timers, results,
-    request(requestKey, action = 'musicUrl') {
-      const data = { requestKey, data: { source: 'kw', action, info: { type: '320k' } } }
+    http, timers, results, cancelled,
+    request(requestKey, action = 'musicUrl', source = 'kw', info = { type: '320k' }) {
+      const data = { requestKey, data: { source, action, info } }
       assert.equal(sandbox.__lx_native__(key, 'request', JSON.stringify(data)), null)
     },
     respond(request, body, statusCode) {
@@ -84,6 +86,44 @@ for (const action of ['musicUrl', 'lyric', 'pic']) {
 test('畸形桥接信封返回固定状态，不回显原始数据', () => {
   const bridge = createBridge('')
   assert.equal(bridge.dispatch('response', 'Internal Server Error'), 'invalid_payload')
+})
+
+test('取消函数幂等，已结束解析的 HTTP 与定时器回调不再运行', async () => {
+  const bridge = createBridge(`
+    lx.on('request', () => new Promise(() => {
+      const cancel = lx.request('https://example.invalid/abort', { timeout: 6000 }, () => { throw Error('已取消') })
+      cancel(); cancel()
+      lx.request('https://example.invalid/discard', {}, () => { throw Error('所属解析已结束') })
+      setTimeout(() => { throw Error('所属解析已结束') }, 10)
+    }))
+  `)
+  bridge.request('finished-owner')
+  assert.equal(bridge.http[0].options.timeout, 6000)
+  assert.deepEqual(bridge.cancelled, [bridge.http[0].requestKey])
+  assert.equal(bridge.respond(bridge.http[0], '', 200), null)
+  assert.equal(bridge.dispatch('discardOwner', JSON.stringify('finished-owner')), null)
+  assert.equal(bridge.respond(bridge.http[1], '', 200), null)
+  assert.equal(bridge.fire(bridge.timers[0]), null)
+  await flush()
+  assert.deepEqual(bridge.results, [])
+})
+
+test('QQ 音质与当前音源取交集，平铺和 meta 中都保留文件 MID', async () => {
+  const bridge = createBridge(`
+    lx.send('inited', { sources: { tx: { type: 'music', actions: ['musicUrl'], qualitys: ['128k'] } } });
+    lx.on('request', ({ source, info: { type, musicInfo } }) => {
+      if (source !== 'tx' || type !== '128k' || musicInfo.songmid !== 'SongA' ||
+          musicInfo.strMediaMid !== 'FileA' || musicInfo.meta.strMediaMid !== 'FileA' || !musicInfo._types['320k']) throw Error('参数不匹配');
+      return 'https://example.invalid/qq.mp3';
+    });
+  `)
+  const musicInfo = { songmid: 'SongA', strMediaMid: 'FileA', meta: { strMediaMid: 'FileA', qualitys: [{ type: '128k' }, { type: '320k' }], _qualitys: { '320k': {} } } }
+  bridge.request('qq', 'musicUrl', 'tx', { type: '320k', musicInfo })
+  await flush()
+  assert.equal(bridge.results[0].result.data.type, '128k')
+  bridge.request('no-common', 'musicUrl', 'tx', { type: 'flac', musicInfo: { ...musicInfo, meta: { qualitys: [{ type: 'flac' }] } } })
+  await flush()
+  assert.equal(bridge.results[1].status, false)
 })
 
 test('HTTP 回调建立的定时器继承同一个请求归属', () => {

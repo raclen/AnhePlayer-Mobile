@@ -11,6 +11,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -92,6 +94,39 @@ class LxBridgeDispatcherTest {
         cancelled.cancelAndJoin()
         bridge.runPosted()
         assertTrue(bridge.invocations.isEmpty())
+    }
+
+    @Test
+    fun cancelledOwnerReleasesOnlyItsCallsAndDropsLateCallbacks() = runBlocking {
+        val bridge = BridgeFixture()
+        val first = async(start = CoroutineStart.UNDISPATCHED) { bridge.request("musicUrl") }
+        val second = async(start = CoroutineStart.UNDISPATCHED) { bridge.request("pic") }
+        bridge.runPosted()
+        val client = OkHttpClient()
+        val request = Request.Builder().url("https://example.invalid").build()
+        val cancelledCall = client.newCall(request)
+        val otherCall = client.newCall(request)
+        val initCall = client.newCall(request)
+        val owner = bridge.keys.getValue("musicUrl")
+        assertTrue(bridge.dispatcher.trackHttpCall("1", owner, cancelledCall))
+        assertTrue(bridge.dispatcher.trackHttpCall("2", bridge.keys.getValue("pic"), otherCall))
+        assertTrue(bridge.dispatcher.trackHttpCall("3", null, initCall))
+        bridge.dispatcher.dispatch("response", "{}", owner)
+        first.cancelAndJoin()
+        bridge.runPosted()
+        assertTrue(cancelledCall.isCanceled())
+        assertFalse(bridge.dispatcher.completeHttpCall("1", cancelledCall))
+        assertFalse(bridge.dispatcher.trackHttpCall("4", owner, client.newCall(request)))
+        assertFalse(otherCall.isCanceled())
+        assertFalse(initCall.isCanceled())
+        assertEquals(listOf("request", "request", "discardOwner"), bridge.invocations)
+        bridge.dispatcher.cancelHttpCall("2")
+        assertTrue(otherCall.isCanceled())
+        assertFalse(second.isCompleted)
+        bridge.reply("pic")
+        second.await()
+        bridge.dispatcher.close()
+        assertTrue(initCall.isCanceled())
     }
 
     private class BridgeFixture {

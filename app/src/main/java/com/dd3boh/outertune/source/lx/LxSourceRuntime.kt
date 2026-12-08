@@ -44,7 +44,7 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
-import java.net.URI
+import java.io.InterruptedIOException
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
@@ -58,12 +58,18 @@ import javax.crypto.spec.SecretKeySpec
 object LxSourceRuntime {
     private const val TAG = "LxSourceRuntime"
     private const val DEFAULT_QUALITY = "320k"
+    private const val HTTP_DEFAULT_TIMEOUT_MS = 15_000L
+    private const val HTTP_MAX_TIMEOUT_MS = 60_000L
+    private const val HTTP_MAX_BODY_BYTES = 2L * 1024 * 1024
     private const val EXTRA_REQUEST_TIMEOUT_MS = 15_000L
     private const val DEFAULT_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
     private lateinit var appContext: Context
-    private val httpClient = OkHttpClient()
+    private val httpClient = OkHttpClient.Builder()
+        .readTimeout(HTTP_MAX_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .writeTimeout(HTTP_MAX_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        .build()
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
     private var context: QuickJSContext? = null
@@ -74,15 +80,19 @@ object LxSourceRuntime {
         appContext = context.applicationContext
     }
 
-    suspend fun resolve(metadata: MediaMetadata, qualityOverride: String? = null): String = withContext(Dispatchers.IO) {
+    internal data class ResolvedAudio(val url: String, val quality: String)
+
+    suspend fun resolve(metadata: MediaMetadata, qualityOverride: String? = null): String =
+        resolveAudio(metadata, qualityOverride).url
+
+    internal suspend fun resolveAudio(metadata: MediaMetadata, qualityOverride: String? = null): ResolvedAudio = withContext(Dispatchers.IO) {
         check(::appContext.isInitialized) { "洛雪音源运行时尚未初始化" }
         val bridge = ensureLoaded(requireScript())
 
         val source = metadata.source ?: error("歌曲缺少洛雪来源信息")
         val musicInfo = metadata.sourceData?.let { lxJson.parseToJsonElement(it).jsonObject.toScriptMusicInfo() }
             ?: error("歌曲缺少洛雪音源参数")
-        val requestedQuality = qualityOverride ?: appContext.dataStore.get(LxSourceQualityKey, DEFAULT_QUALITY)
-        val quality = selectSupportedQuality(musicInfo, requestedQuality)
+        val quality = qualityOverride ?: appContext.dataStore.get(LxSourceQualityKey, DEFAULT_QUALITY)
         val data = buildJsonObject {
             put("source", source)
             put("action", "musicUrl")
@@ -95,17 +105,9 @@ object LxSourceRuntime {
         check(result["status"]?.jsonPrimitive?.contentOrNull == "true") {
             result["errorMessage"]?.jsonPrimitive?.contentOrNull ?: "洛雪音源解析失败"
         }
-        result["result"]?.jsonObject
-            ?.get("data")?.jsonObject
-            ?.get("url")?.jsonPrimitive?.contentOrNull
-            ?.also { url ->
-                runCatching { URI(url).scheme?.lowercase() }.getOrNull()?.let { scheme ->
-                    Log.i(TAG, "音源播放地址协议: $scheme")
-                }
-                // debug 包打印完整地址，便于排查 CDN 404 / 403 类问题
-                if (BuildConfig.DEBUG) Log.d(TAG, "音源解析地址: $url")
-            }
-            ?: error("洛雪音源没有返回播放地址")
+        val audio = result["result"]?.jsonObject?.get("data")?.jsonObject ?: error("洛雪音源没有返回播放地址")
+        val url = audio["url"]?.jsonPrimitive?.contentOrNull ?: error("洛雪音源没有返回播放地址")
+        ResolvedAudio(url, audio["type"]?.jsonPrimitive?.contentOrNull ?: quality)
     }
 
     /**
@@ -258,10 +260,11 @@ object LxSourceRuntime {
     }
 
     private fun handleScriptAction(action: String, data: String, bridge: LxBridgeDispatcher) {
-        val json = runCatching { lxJson.parseToJsonElement(data).jsonObject }.getOrNull() ?: return
+        val payload = runCatching { lxJson.parseToJsonElement(data) }.getOrNull() ?: return
         when (action) {
-            "request" -> executeHttpRequest(json, bridge)
-            "response" -> bridge.respond(json)
+            "request" -> (payload as? JsonObject)?.let { executeHttpRequest(it, bridge) }
+            "cancelRequest" -> (payload as? JsonPrimitive)?.contentOrNull?.let(bridge::cancelHttpCall)
+            "response" -> (payload as? JsonObject)?.let(bridge::respond)
             "init" -> Log.i(TAG, "洛雪音源初始化完成")
             "log" -> Log.d(TAG, data)
         }
@@ -278,12 +281,15 @@ object LxSourceRuntime {
             }
             bridge.dispatch("response", payload.toString(), ownerKey, httpStatus)
         }
+        val options = data["options"] as? JsonObject ?: JsonObject(emptyMap())
         val request = try {
-            val url = data["url"]?.jsonPrimitive?.contentOrNull ?: error("缺少 HTTP 地址")
-            val options = data["options"]?.jsonObject ?: JsonObject(emptyMap())
+            val url = (data["url"] as? JsonPrimitive)?.contentOrNull ?: error("缺少 HTTP 地址")
             buildScriptHttpRequest(url, options)
-        } catch (e: Exception) {
-            respond(e.message ?: "构造请求失败", null)
+        } catch (_: IllegalArgumentException) {
+            respond("音源请求参数无效", null)
+            return
+        } catch (_: IllegalStateException) {
+            respond("音源请求参数无效", null)
             return
         }
         if (BuildConfig.DEBUG) {
@@ -292,12 +298,22 @@ object LxSourceRuntime {
                 "音源 HTTP ${request.method} body=${request.body?.contentLength() ?: 0} type=${request.body?.contentType()}",
             )
         }
-        httpClient.newCall(request).enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) = respond(e.message ?: "网络请求失败", null)
+        val call = httpClient.newCall(request)
+        call.timeout().timeout(scriptHttpTimeout(options), TimeUnit.MILLISECONDS)
+        if (!bridge.trackHttpCall(requestKey, ownerKey, call)) {
+            call.cancel()
+            return
+        }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (!bridge.completeHttpCall(requestKey, call)) return
+                respond(if (e is InterruptedIOException) "网络请求超时" else "网络请求失败", null)
+            }
+
             override fun onResponse(call: Call, response: Response) {
                 val result = try {
                     response.use {
-                        val body = it.body.string()
+                        val body = readScriptResponse(it.body)
                         buildJsonObject {
                             put("statusCode", it.code)
                             put("statusMessage", it.message)
@@ -305,14 +321,37 @@ object LxSourceRuntime {
                             put("body", runCatching { lxJson.parseToJsonElement(body) }.getOrElse { JsonPrimitive(body) })
                         }
                     }
-                } catch (_: IOException) {
-                    respond("读取网络响应失败", null, response.code)
+                } catch (error: IOException) {
+                    if (bridge.completeHttpCall(requestKey, call)) {
+                        val reason = when (error) {
+                            is ResponseTooLarge -> "音源响应超过 2 MiB 限制"
+                            is InterruptedIOException -> "网络请求超时"
+                            else -> "读取网络响应失败"
+                        }
+                        respond(reason, null, response.code)
+                    }
                     return
                 }
-                respond(null, result, response.code)
+                if (bridge.completeHttpCall(requestKey, call)) respond(null, result, response.code)
             }
         })
     }
+
+    internal fun scriptHttpTimeout(options: JsonObject): Long {
+        val millis = (options["timeout"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()
+        return millis?.takeIf { it.isFinite() && it > 0 }?.toLong()?.coerceIn(1L, HTTP_MAX_TIMEOUT_MS)
+            ?: HTTP_DEFAULT_TIMEOUT_MS
+    }
+
+    internal fun readScriptResponse(body: okhttp3.ResponseBody): String {
+        // 同时限制已知长度和透明解压、分块传输之后的实际字节。
+        if (body.contentLength() > HTTP_MAX_BODY_BYTES || body.source().request(HTTP_MAX_BODY_BYTES + 1)) {
+            throw ResponseTooLarge()
+        }
+        return body.string()
+    }
+
+    private class ResponseTooLarge : IOException()
 
     /**
      * 把 lx.request 的 options 转成 OkHttp 请求。
@@ -430,17 +469,6 @@ object LxSourceRuntime {
             Log.w(TAG, "销毁洛雪音源运行时超时，强制释放资源")
             handlerThread?.quitSafely()
         }
-    }
-
-    private fun selectSupportedQuality(info: JsonObject, requested: String): String {
-        val metadata = runCatching { lxJson.decodeFromString<LxMusicInfo>(info.toString()) }.getOrNull()
-        val supported = metadata?.meta?.qualitys.orEmpty().map { it.type }
-            .plus(metadata?.meta?._qualitys?.keys.orEmpty())
-            .filter(String::isNotBlank)
-            .distinct()
-        return requested.takeIf { it in supported }
-            ?: supported.firstOrNull()
-            ?: requested
     }
 
     private fun String.sha256() = MessageDigest.getInstance("SHA-256")

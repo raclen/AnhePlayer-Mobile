@@ -1,6 +1,8 @@
 package com.dd3boh.outertune.source.lx
 
 import com.dd3boh.outertune.models.MediaMetadata
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -17,6 +19,7 @@ data class LxSourceItem(
     val addedAt: Long = System.currentTimeMillis(),
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class LxMusicInfo(
     val id: String,
@@ -31,8 +34,12 @@ data class LxMusicInfo(
     val musicId: String? = null,
     // 汽水取流需要完整 track（vid、bit_rates 等），随 sourceData 一同持久化。
     val raw: JsonObject? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val songId: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val strMediaMid: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val albumMid: String? = null,
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class LxMusicMeta(
     val songId: String,
@@ -41,6 +48,9 @@ data class LxMusicMeta(
     val picUrl: String? = null,
     val qualitys: List<LxQuality> = emptyList(),
     val _qualitys: Map<String, LxQualityInfo> = emptyMap(),
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val id: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val strMediaMid: String? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val albumMid: String? = null,
 )
 
 @Serializable

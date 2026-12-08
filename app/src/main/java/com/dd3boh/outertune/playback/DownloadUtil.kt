@@ -264,12 +264,12 @@ class DownloadUtil @Inject constructor(
                 check(com.dd3boh.outertune.source.SourceCapabilities.canDownload(pending.song)) { "该来源不支持下载" }
                 database.transaction { insert(pending.song) }
                 val quality = pending.currentQuality
-                val streamUrl = LxSourceRuntime.resolve(pending.song, qualityOverride = quality)
+                val audio = LxSourceRuntime.resolveAudio(pending.song, qualityOverride = quality)
                 downloadMgr.enqueue(
                     mediaId = mediaId,
-                    url = streamUrl,
+                    url = audio.url,
                     displayName = pending.song.title,
-                    fileExtension = downloadFileExtension(quality),
+                    fileExtension = downloadFileExtension(audio.quality),
                 )
             } catch (error: Throwable) {
                 reportException(error)

@@ -25,6 +25,13 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x gradlew
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify LX script protocol
+        run: node --test app/src/test/js/*.test.cjs
+
       - name: set up JDK 21
         uses: actions/setup-java@v4
         with:

@@ -3,11 +3,14 @@ package com.dd3boh.outertune.source.lx
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import okhttp3.ResponseBody
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 
 /** 只验证洛雪脚本 HTTP 请求体，不涉及 UI。 */
 class LxSourceHttpRequestTest {
@@ -169,6 +172,29 @@ class LxSourceHttpRequestTest {
         assertNull(request.body)
         assertEquals("LxScript", request.header("User-Agent"))
         assertEquals(1, request.headers("User-Agent").size)
+    }
+
+    @Test
+    fun timeoutHasDefaultAndBounds() {
+        fun timeout(ms: Double) = LxSourceRuntime.scriptHttpTimeout(buildJsonObject { put("timeout", ms) })
+        assertEquals(15_000L, LxSourceRuntime.scriptHttpTimeout(buildJsonObject {}))
+        assertEquals(15_000L, timeout(-1.0))
+        assertEquals(1L, timeout(0.5))
+        assertEquals(6_000L, timeout(6_000.0))
+        assertEquals(60_000L, timeout(150_000.0))
+    }
+
+    @Test
+    fun capsActualResponseBytesEvenWithoutContentLength() {
+        val limit = 2 * 1024 * 1024
+        ByteArray(limit).toResponseBody().use { assertEquals(limit, LxSourceRuntime.readScriptResponse(it).length) }
+        val buffer = Buffer().write(ByteArray(limit + 8))
+        val streamed = object : ResponseBody() {
+            override fun contentType() = null
+            override fun contentLength() = -1L
+            override fun source() = buffer
+        }
+        streamed.use { assertTrue(runCatching { LxSourceRuntime.readScriptResponse(it) }.exceptionOrNull() is IOException) }
     }
 }
 
