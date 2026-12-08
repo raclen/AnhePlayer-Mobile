@@ -1,7 +1,8 @@
 package com.dd3boh.outertune.source.lx
 
-import android.util.Base64
 import kotlinx.serialization.json.JsonObject
+import okio.ByteString.Companion.decodeBase64
+import okio.ByteString.Companion.toByteString
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.security.MessageDigest
@@ -39,9 +40,13 @@ internal object KuwoWbdCrypto {
     }
 
     internal fun encrypt(json: String): String =
-        Base64.encodeToString(aes(Cipher.ENCRYPT_MODE, json.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+        aes(Cipher.ENCRYPT_MODE, json.toByteArray(Charsets.UTF_8)).toByteString().base64()
 
-    private fun decrypt(encoded: String): ByteArray = aes(Cipher.DECRYPT_MODE, Base64.decode(encoded, Base64.DEFAULT))
+    private fun decrypt(encoded: String): ByteArray =
+        aes(
+            Cipher.DECRYPT_MODE,
+            requireNotNull(encoded.decodeBase64()) { "酷我榜单响应不是有效的 Base64" }.toByteArray(),
+        )
 
     private fun aes(mode: Int, input: ByteArray): ByteArray =
         Cipher.getInstance("AES/ECB/PKCS5Padding").run {
