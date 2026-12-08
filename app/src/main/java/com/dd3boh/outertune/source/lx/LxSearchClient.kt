@@ -144,7 +144,8 @@ object LxSearchClient {
     }
 
     internal fun parseQqMusicInfo(item: JsonObject): LxMusicInfo? {
-        val songMid = sequenceOf(item.string("songmid"), item.string("mid")).firstOrNull(qqMid::matches) ?: return null
+        // 目录身份沿用旧版的字符串 ID 合约；新增的文件、专辑 MID 单独校验。
+        val songMid = item.string("songmid", "mid").ifBlank { return null }
         val albumObj = item.getObject("album")
         val file = item.getObject("file")
         val albumMid = sequenceOf(item.string("albummid"), albumObj?.string("mid").orEmpty()).firstOrNull(qqMid::matches)

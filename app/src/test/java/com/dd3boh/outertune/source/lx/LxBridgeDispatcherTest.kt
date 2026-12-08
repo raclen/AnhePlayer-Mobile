@@ -26,12 +26,13 @@ class LxBridgeDispatcherTest {
         val parallel = async(start = CoroutineStart.UNDISPATCHED) { bridge.request("pic") }
         bridge.runPosted()
 
-        bridge.invoke = { _, _, _ -> "dispatch_error" }
+        bridge.invoke = { action, _, _ -> if (action == "response") "dispatch_error" else null }
         bridge.dispatcher.dispatch("response", "{}", bridge.keys.getValue("musicUrl"), 500)
         bridge.runPosted()
 
         assertEquals("洛雪音源解析失败", withTimeout(1_000) { failed.await() }.exceptionOrNull()?.message)
         assertEquals(listOf(Triple("response", "dispatch_error", 500)), bridge.logs)
+        assertEquals(listOf("request", "request", "response", "discardOwner"), bridge.invocations)
         assertFalse(parallel.isCompleted)
         bridge.reply("pic")
         assertEquals("true", withTimeout(1_000) { parallel.await() }["status"]?.jsonPrimitive?.content)
@@ -40,12 +41,16 @@ class LxBridgeDispatcherTest {
     @Test
     fun quickJsExceptionDoesNotEscapeThePostedCallback() = runBlocking {
         val bridge = BridgeFixture()
-        bridge.invoke = { _, _, _ -> throw QuickJSException("不应回显的原始异常") }
+        bridge.invoke = { action, _, _ ->
+            if (action == "request") throw QuickJSException("不应回显的原始异常")
+            null
+        }
         val failed = async(start = CoroutineStart.UNDISPATCHED) { runCatching { bridge.request("lyric") } }
         bridge.runPosted()
 
         assertEquals("洛雪音源解析失败", withTimeout(1_000) { failed.await() }.exceptionOrNull()?.message)
         assertEquals(listOf(Triple("request", "quickjs_exception", null)), bridge.logs)
+        assertEquals(listOf("request", "discardOwner"), bridge.invocations)
         bridge.invoke = { _, _, _ -> null }
         val next = async(start = CoroutineStart.UNDISPATCHED) { bridge.request("lyric") }
         bridge.runPosted()
