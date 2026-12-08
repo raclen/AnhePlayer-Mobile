@@ -148,7 +148,7 @@ object LxSearchClient {
         val songMid = item.string("songmid", "mid").ifBlank { return null }
         val albumObj = item.getObject("album")
         val file = item.getObject("file")
-        val albumMid = sequenceOf(item.string("albummid"), albumObj?.string("mid").orEmpty()).firstOrNull(qqMid::matches)
+        val albumMid = sequenceOf(item.string("albummid"), albumObj?.string("mid").orEmpty()).firstOrNull(qqAlbumMid::matches)
         val mediaMid = sequenceOf(item.string("strMediaMid"), file?.string("media_mid").orEmpty()).firstOrNull(qqMid::matches)
         val numericId = sequenceOf(item.string("songid"), item.string("id"))
             .firstOrNull { qqNumericId.matches(it) && it.any { digit -> digit != '0' } }
@@ -213,6 +213,8 @@ object LxSearchClient {
     private val defaultQualities = listOf(LxQuality("128k"))
     private val defaultQualityMap = mapOf("128k" to LxQualityInfo())
     private val qqMid = Regex("[A-Za-z0-9]{1,32}")
+    // 旧版歌单的专辑标识可以带连字符；仍只接受可安全放入封面路径的字符。
+    private val qqAlbumMid = Regex("[A-Za-z0-9_-]{1,32}")
     private val qqNumericId = Regex("[0-9]{1,32}")
     private const val NETEASE_COVER_MAGIC = "3go8&$8*3*3h0k(2)2"
 }
