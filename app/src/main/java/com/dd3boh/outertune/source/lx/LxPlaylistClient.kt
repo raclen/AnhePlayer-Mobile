@@ -370,7 +370,8 @@ internal fun <T> remotePage(
 
 internal fun parsePlaylist(item: JsonObject, source: LxSearchSource): LxPlaylistInfo? {
     val id = when (source) {
-        LxSearchSource.KUWO -> item.string("playlistid")
+        // 推荐歌单接口用 id，搜索接口用 playlistid。
+        LxSearchSource.KUWO -> item.string("playlistid", "id")
         LxSearchSource.NETEASE -> item.string("id")
         LxSearchSource.KUGOU -> item.string("specialid")
         LxSearchSource.QQ -> item.string("dissid")
@@ -380,12 +381,13 @@ internal fun parsePlaylist(item: JsonObject, source: LxSearchSource): LxPlaylist
     val creator = when (source) {
         LxSearchSource.NETEASE -> item.obj("creator")?.string("nickname").orEmpty()
         LxSearchSource.QQ -> item.obj("creator")?.string("name").orEmpty()
-        else -> item.string("nickname", "singername")
+        else -> item.string("nickname", "singername", "uname")
     }
     return LxPlaylistInfo(
         id = id, name = name, source = source, creator = playlistText(creator),
-        songCount = item.string("songnum", "trackCount", "songcount", "song_count").toIntOrNull()?.takeIf { it >= 0 },
-        thumbnailUrl = playlistCover(item.string("hts_pic", "pic", "coverImgUrl", "imgurl")),
+        songCount = item.string("songnum", "trackCount", "songcount", "song_count", "total")
+            .toIntOrNull()?.takeIf { it >= 0 },
+        thumbnailUrl = playlistCover(item.string("hts_pic", "pic", "coverImgUrl", "imgurl", "img")),
     )
 }
 

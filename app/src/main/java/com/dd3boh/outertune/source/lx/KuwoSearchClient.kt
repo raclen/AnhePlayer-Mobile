@@ -93,7 +93,10 @@ object KuwoSearchClient {
         val title = decode(string("SONGNAME", "NAME", "name"))
         val singer = decode(string("ARTIST", "artist"))
         val albumName = decode(string("ALBUM", "album"))
-        val qualities = parseQualities(string("N_MINFO").ifBlank { string("MINFO") })
+        // 榜单接口用 camelCase 的 minfo / nMinfo，搜索接口用大写的 MINFO。
+        val qualities = parseQualities(
+            string("N_MINFO", "MINFO").ifBlank { string("nMinfo", "minfo") },
+        )
         return LxMusicInfo(
             id = "kw_$songId",
             songmid = songId,
@@ -124,7 +127,7 @@ object KuwoSearchClient {
     }.getOrNull()
 
     private fun JsonObject.directCoverUrl(): String? {
-        string("albumpic").takeIf { it.startsWith("http") }?.let { return normalizeCoverUrl(it) }
+        string("albumpic", "pic").takeIf { it.startsWith("http") }?.let { return normalizeCoverUrl(it) }
         val albumCoverPath = string("web_albumpic_short")
             .replace(coverSizePrefix, "")
             .takeIf(String::isNotBlank)

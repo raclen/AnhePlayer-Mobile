@@ -10,6 +10,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 data class LxTopListInfo(
     val id: String,
@@ -40,11 +42,16 @@ data class LxRecommendTagsResult(
 /**
  * 免登录在线发现客户端（对齐 PC 端排行榜与热门歌单）。
  *
- * 所有接口均走公开无登录端点，返回标准洛雪来源（kg / wy / tx），
+ * 所有接口均走公开无登录端点，返回标准洛雪来源（kg / wy / tx / kw），
  * 播放与下载经由 LxSourceRuntime，不依赖酷狗概念版账号。
  */
 object LxDiscoverClient {
-    val supportedSources = listOf(LxSearchSource.KUGOU, LxSearchSource.NETEASE, LxSearchSource.QQ)
+    val supportedSources = listOf(
+        LxSearchSource.KUGOU,
+        LxSearchSource.NETEASE,
+        LxSearchSource.QQ,
+        LxSearchSource.KUWO,
+    )
 
     private val api by lazy {
         LxDiscoverApi(
@@ -174,6 +181,32 @@ internal class LxDiscoverApi(
                     )
                 }
             }
+            LxSearchSource.KUWO -> {
+                val root = get(source, "https://qukudata.kuwo.cn/q.k", mapOf(
+                    "op" to "query",
+                    "cont" to "tree",
+                    "node" to "2",
+                    "pn" to "0",
+                    "rn" to "1000",
+                    "fmt" to "json",
+                    "level" to "2",
+                ))
+                // 目录里混有专区节点，source=1 才是可展示的正式榜单。
+                val list = rows(root, "child", source, null)
+                list.mapNotNull { element ->
+                    val item = element as? JsonObject ?: return@mapNotNull null
+                    if (item.string("source") != "1") return@mapNotNull null
+                    val id = item.string("sourceid", "id").takeIf(playlistIdPattern::matches) ?: return@mapNotNull null
+                    val name = playlistText(item.string("name")).takeIf(String::isNotBlank) ?: return@mapNotNull null
+                    LxTopListInfo(
+                        id = id,
+                        name = name,
+                        source = source,
+                        description = playlistText(item.string("info")),
+                        thumbnailUrl = playlistCover(item.string("pic")),
+                    )
+                }
+            }
             else -> invalid(source)
         }.distinctBy { it.id }
         store(cacheKey, items)
@@ -224,6 +257,37 @@ internal class LxDiscoverApi(
                     remotePage(list, page, total, source, { it.id }) { entry ->
                         LxSearchClient.parseQqMusicInfo(entry.obj("data") ?: entry)
                     }
+                }
+                LxSearchSource.KUWO -> {
+                    // wbd 榜单要求加密请求体，并用 appId + 密文 + 时间戳签名。
+                    val query = KuwoWbdCrypto.encodeQuery(buildJsonObject {
+                        put("uid", "")
+                        put("devId", "")
+                        put("sFrom", "kuwo_sdk")
+                        put("user_type", "AP")
+                        put("carSource", "kwplayercar_ar_6.0.1.0_apk_keluze.apk")
+                        put("id", normalized)
+                        put("pn", page - 1)
+                        put("rn", PLAYLIST_LIMIT)
+                    })
+                    val response = request(
+                        "https://wbd.kuwo.cn/api/bd/bang/bang_info?$query",
+                        emptyMap(),
+                        refererFor(source),
+                    )
+                    if (response.status !in 200..299 || response.body.isBlank()) invalid(source)
+                    val root = KuwoWbdCrypto.decode(response.body)
+                    if (root.string("code") != "200") invalid(source)
+                    val data = root.obj("data") ?: invalid(source)
+                    val total = data.count("total")
+                    remotePage(
+                        rows(data, "musiclist", source, total),
+                        page,
+                        total,
+                        source,
+                        { it.id },
+                        KuwoSearchClient::parseMusicInfo,
+                    )
                 }
                 else -> invalid(source)
             }
@@ -295,6 +359,46 @@ internal class LxDiscoverApi(
                     .take(8)
                 LxRecommendTagsResult(pinned = pinned, groups = groups)
             }
+            LxSearchSource.KUWO -> {
+                val tagRoot = get(source, "https://wapi.kuwo.cn/api/pc/classify/playlist/getTagList", mapOf(
+                    "cmd" to "rcm_keyword_playlist",
+                    "user" to "0",
+                    "prod" to "kwplayer_pc_9.0.5.0",
+                    "vipver" to "9.0.5.0",
+                    "source" to "kwplayer_pc_9.0.5.0",
+                    "loginUid" to "0",
+                    "loginSid" to "0",
+                    "appUid" to "76039576",
+                ))
+                val groups = (tagRoot["data"] as? JsonArray).orEmpty().mapNotNull { groupEl ->
+                    val group = groupEl as? JsonObject ?: return@mapNotNull null
+                    val title = playlistText(group.string("name"))
+                    val tags = (group["data"] as? JsonArray).orEmpty()
+                        .mapNotNull { tagEl -> parseKuwoTag(tagEl as? JsonObject) }
+                        .distinctBy { it.id }
+                    if (tags.isEmpty()) null else LxRecommendTagGroup(title.ifBlank { "分类" }, tags)
+                }
+                // 首页推荐标签接口失败时退回到分类标签，不阻塞整个歌单页。
+                val hot = try {
+                    val hotRoot = get(
+                        source,
+                        "https://wapi.kuwo.cn/api/pc/classify/playlist/getRcmTagList",
+                        mapOf("loginUid" to "0", "loginSid" to "0", "appUid" to "76039576"),
+                    )
+                    ((hotRoot["data"] as? JsonArray)?.firstOrNull() as? JsonObject)
+                        ?.get("data") as? JsonArray
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    null
+                }.orEmpty()
+                    .mapNotNull { tagEl -> parseKuwoTag(tagEl as? JsonObject) }
+                    .distinctBy { it.id }
+                val pinned = (if (hot.isNotEmpty()) hot else groups.flatMap { it.tags })
+                    .distinctBy { it.id }
+                    .take(8)
+                LxRecommendTagsResult(pinned = pinned, groups = groups)
+            }
             else -> invalid(source)
         }
         store(cacheKey, result)
@@ -355,6 +459,28 @@ internal class LxDiscoverApi(
                         parsePlaylist(it, LxSearchSource.QQ)
                     }
                 }
+                LxSearchSource.KUWO -> {
+                    val tagId = normalizedId.takeIf { it.isNotBlank() && it != "all" }
+                    val url = if (tagId == null) {
+                        "https://wapi.kuwo.cn/api/pc/classify/playlist/getRcmPlayList"
+                    } else {
+                        "https://wapi.kuwo.cn/api/pc/classify/playlist/getTagPlayList"
+                    }
+                    val parameters = buildMap {
+                        put("loginUid", "0")
+                        put("loginSid", "0")
+                        put("appUid", "76039576")
+                        put("pn", "$page")
+                        put("rn", "$PLAYLIST_LIMIT")
+                        if (tagId == null) put("order", "hot") else put("id", tagId)
+                    }
+                    val root = get(source, url, parameters)
+                    val data = root.obj("data") ?: invalid(source)
+                    val total = data.count("total")
+                    remotePage(rows(data, "data", source, total), page, total, source, { it.id }) {
+                        parsePlaylist(it, LxSearchSource.KUWO)
+                    }
+                }
                 else -> invalid(source)
             }
             store(cacheKey, result)
@@ -363,13 +489,7 @@ internal class LxDiscoverApi(
     }
 
     private suspend fun get(source: LxSearchSource, url: String, parameters: Map<String, String>): JsonObject {
-        val referer = when (source) {
-            LxSearchSource.NETEASE -> "https://music.163.com/"
-            LxSearchSource.KUGOU -> "https://www.kugou.com/"
-            LxSearchSource.QQ -> "https://y.qq.com/"
-            else -> invalid(source)
-        }
-        val response = request(url, parameters, referer)
+        val response = request(url, parameters, refererFor(source))
         if (response.status !in 200..299 || response.body.isBlank()) invalid(source)
         val root = try {
             lxJson.parseToJsonElement(response.body) as? JsonObject ?: invalid(source)
@@ -381,9 +501,27 @@ internal class LxDiscoverApi(
             LxSearchSource.KUGOU -> if (root.string("status").let { it.isNotBlank() && it != "1" } ||
                 root.string("errcode").let { it.isNotBlank() && it != "0" }) invalid(source)
             LxSearchSource.QQ -> if (root.string("code") != "0") invalid(source)
-            LxSearchSource.KUWO, LxSearchSource.QISHUI -> invalid(source)
+            // qukudata 目录接口没有 code 字段，只有带 code 的接口才校验。
+            LxSearchSource.KUWO -> if (root.string("code").let { it.isNotBlank() && it != "200" }) invalid(source)
+            LxSearchSource.QISHUI -> invalid(source)
         }
         return root
+    }
+
+    private fun refererFor(source: LxSearchSource): String = when (source) {
+        LxSearchSource.NETEASE -> "https://music.163.com/"
+        LxSearchSource.KUGOU -> "https://www.kugou.com/"
+        LxSearchSource.QQ -> "https://y.qq.com/"
+        LxSearchSource.KUWO -> "https://www.kuwo.cn/"
+        else -> invalid(source)
+    }
+
+    /** 酷我标签里只有 digest=10000 是普通歌单分类，其余是专区聚合，不混入推荐列表。 */
+    private fun parseKuwoTag(obj: JsonObject?): LxRecommendTag? {
+        if (obj == null || obj.string("digest") != "10000") return null
+        val id = obj.string("id").takeIf(String::isNotBlank) ?: return null
+        val name = playlistText(obj.string("name")).takeIf(String::isNotBlank) ?: return null
+        return LxRecommendTag(id = id, name = name)
     }
 
     private fun validateSource(source: LxSearchSource) {

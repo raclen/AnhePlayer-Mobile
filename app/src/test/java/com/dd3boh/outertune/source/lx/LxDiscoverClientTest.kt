@@ -9,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.IOException
+import java.net.URLEncoder
 
 /** 验证免登录排行榜与热门歌单公开协议，确认全部走洛雪来源而非概念版账号接口。 */
 class LxDiscoverClientTest {
@@ -18,12 +19,74 @@ class LxDiscoverClientTest {
 
     @Test
     fun advertisesPcAlignedPublicDiscoveryPlatforms() {
-        assertEquals(listOf(LxSearchSource.KUGOU, LxSearchSource.NETEASE, LxSearchSource.QQ), LxDiscoverClient.supportedSources)
+        assertEquals(
+            listOf(LxSearchSource.KUGOU, LxSearchSource.NETEASE, LxSearchSource.QQ, LxSearchSource.KUWO),
+            LxDiscoverClient.supportedSources,
+        )
         assertTrue(LxDiscoverClient.supports(LxSearchSource.KUGOU))
         assertTrue(LxDiscoverClient.supports(LxSearchSource.NETEASE))
         assertTrue(LxDiscoverClient.supports(LxSearchSource.QQ))
-        assertFalse(LxDiscoverClient.supports(LxSearchSource.KUWO))
+        assertTrue(LxDiscoverClient.supports(LxSearchSource.KUWO))
         assertFalse(LxDiscoverClient.supports(LxSearchSource.QISHUI))
+    }
+
+    @Test
+    fun parsesKuwoTopListsSongsAndRecommendSheets() = runBlocking {
+        val api = LxDiscoverApi { url, _, referer ->
+            when {
+                url.startsWith("https://qukudata.kuwo.cn") -> ok(
+                    """{"child":[
+                        {"id":"534804","name":"青少年专属飙升榜","source":"1","sourceid":"340","pic":"http://img2.kwcdn.kuwo.cn/a.png","info":"更新于2024"},
+                        {"id":"1","name":"专区节点","source":"27","sourceid":"999"}
+                    ]}""",
+                )
+                url.startsWith("https://wbd.kuwo.cn") -> {
+                    assertEquals("https://www.kuwo.cn/", referer)
+                    assertTrue(url.contains("sign="))
+                    val body = """{"code":200,"data":{"total":300,"name":"酷我飙升榜","musiclist":[
+                        {"id":676158501,"name":"戏外独白","artist":"小阿禾","album":"戏外独白","duration":208,"pic":"http://img1.kuwo.cn/star/a.jpg"}
+                    ]}}"""
+                    ok(URLEncoder.encode(KuwoWbdCrypto.encrypt(body), "UTF-8"))
+                }
+                url.endsWith("getTagList") -> ok(
+                    """{"code":200,"data":[{"name":"流行","data":[
+                        {"id":"173","name":"轻音乐","digest":"10000"},
+                        {"id":"211","name":"经典老歌专区","digest":"43"}
+                    ]}]}""",
+                )
+                url.endsWith("getRcmTagList") -> ok(
+                    """{"code":200,"data":[{"data":[{"id":"2189","name":"短视频","digest":"10000"}]}]}""",
+                )
+                url.endsWith("getRcmPlayList") -> ok(
+                    """{"code":200,"data":{"total":100,"data":[
+                        {"id":"3704399205","name":"车载劲爆DJ","img":"http://img1.kuwo.cn/a.jpg","uname":"Ry","total":"181"}
+                    ]}}""",
+                )
+                else -> ok(
+                    """{"code":200,"data":{"total":100,"data":[
+                        {"id":"3704399206","name":"轻音乐歌单","img":"http://img1.kuwo.cn/b.jpg","uname":"酷我","total":"20"}
+                    ]}}""",
+                )
+            }
+        }
+
+        val topList = api.topLists(LxSearchSource.KUWO).getOrThrow().single()
+        assertEquals("340", topList.id)
+        assertEquals("青少年专属飙升榜", topList.name)
+        assertEquals("https://img2.kuwo.cn/a.png", topList.thumbnailUrl)
+
+        val songs = api.topListSongs("93", LxSearchSource.KUWO, 1).getOrThrow()
+        assertEquals("kw_676158501", songs.items.single().id)
+        assertTrue(songs.hasMore)
+
+        val tags = api.recommendTags(LxSearchSource.KUWO).getOrThrow()
+        assertEquals(listOf("短视频"), tags.pinned.map { it.name })
+        assertEquals(listOf("轻音乐"), tags.groups.single().tags.map { it.name })
+
+        val hotSheets = api.recommendPlaylists(LxSearchSource.KUWO, "", "", 1).getOrThrow()
+        assertEquals("3704399205", hotSheets.items.single().id)
+        val tagSheets = api.recommendPlaylists(LxSearchSource.KUWO, "173", "轻音乐", 1).getOrThrow()
+        assertEquals("3704399206", tagSheets.items.single().id)
     }
 
     @Test
@@ -177,7 +240,7 @@ class LxDiscoverClientTest {
             calls++
             ok("""{"code":200,"list":[{"id":1,"name":"榜单"}]}""")
         }
-        assertTrue(api.topLists(LxSearchSource.KUWO).isFailure)
+        assertTrue(api.topLists(LxSearchSource.QISHUI).isFailure)
         assertTrue(api.topListSongs("bad_id", LxSearchSource.KUGOU, 1).isFailure)
         assertTrue(api.recommendPlaylists(LxSearchSource.QISHUI).isFailure)
         assertEquals(0, calls)
