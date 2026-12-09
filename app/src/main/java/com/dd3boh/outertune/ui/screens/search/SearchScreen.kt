@@ -2,9 +2,9 @@ package com.dd3boh.outertune.ui.screens.search
 
 import android.util.Log
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,8 +15,6 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -43,15 +41,12 @@ import com.dd3boh.outertune.LocalDatabase
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.PauseSearchHistoryKey
-import com.dd3boh.outertune.constants.SearchSource
-import com.dd3boh.outertune.constants.SearchSourceKey
 import com.dd3boh.outertune.db.entities.SearchHistory
 import com.dd3boh.outertune.extensions.tabMode
 import com.dd3boh.outertune.ui.component.SearchBar
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.utils.dataStore
 import com.dd3boh.outertune.utils.get
-import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.ui.utils.songSearchRoute
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -64,8 +59,6 @@ fun SearchBarContainer(
     val context = LocalContext.current
     val database = LocalDatabase.current
     val focusManager = LocalFocusManager.current
-
-    var searchSource by rememberEnumPreference(SearchSourceKey, SearchSource.ONLINE)
 
     val searchBarFocusRequester = remember { FocusRequester() }
 
@@ -87,15 +80,11 @@ fun SearchBarContainer(
 
     val onSearch: (String) -> Unit = {
         if (it.isNotEmpty()) {
-            if (searchSource == SearchSource.LOCAL) {
-                focusManager.clearFocus(true)
-            } else {
-                onSearchActiveChange(false)
-                navController.navigate(songSearchRoute(it, navBackStackEntry?.arguments?.getString("source")))
-                if (context.dataStore[PauseSearchHistoryKey] != true) {
-                    database.query {
-                        insert(SearchHistory(query = it))
-                    }
+            onSearchActiveChange(false)
+            navController.navigate(songSearchRoute(it, navBackStackEntry?.arguments?.getString("source")))
+            if (context.dataStore[PauseSearchHistoryKey] != true) {
+                database.query {
+                    insert(SearchHistory(query = it))
                 }
             }
         }
@@ -144,10 +133,7 @@ fun SearchBarContainer(
                 Text(
                     text = stringResource(
                         if (!searchActive) R.string.search
-                        else when (searchSource) {
-                            SearchSource.LOCAL -> R.string.search_library
-                            SearchSource.ONLINE -> R.string.search_online_music
-                        }
+                        else R.string.search_unified_hint
                     )
                 )
             },
@@ -179,28 +165,12 @@ fun SearchBarContainer(
                 }
             },
             trailingIcon = {
-                if (searchActive) {
-                    if (query.text.isNotEmpty()) {
-                        IconButton(
-                            onClick = { onQueryChange(TextFieldValue("")) }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = null
-                            )
-                        }
-                    }
+                if (searchActive && query.text.isNotEmpty()) {
                     IconButton(
-                        onClick = {
-                            searchSource =
-                                if (searchSource == SearchSource.ONLINE) SearchSource.LOCAL else SearchSource.ONLINE
-                        }
+                        onClick = { onQueryChange(TextFieldValue("")) }
                     ) {
                         Icon(
-                            imageVector = when (searchSource) {
-                                SearchSource.LOCAL -> Icons.Rounded.LibraryMusic
-                                SearchSource.ONLINE -> Icons.Rounded.Language
-                            },
+                            imageVector = Icons.Rounded.Close,
                             contentDescription = null
                         )
                     }
@@ -210,35 +180,26 @@ fun SearchBarContainer(
             focusRequester = searchBarFocusRequester,
         ) {
             Log.v("SearchBarContainer", "SB-2")
-            Crossfade(
-                targetState = searchSource,
-                label = "",
+            // 本地与在线已整合到统一搜索结果页，不再提供本地/在线模式切换入口。
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .navigationBarsPadding()
-            ) { searchSource ->
-                when (searchSource) {
-                    SearchSource.LOCAL -> LocalSearchScreen(
-                        query = query.text,
-                        navController = navController,
-                        onDismiss = { onSearchActiveChange(false) },
-                    )
-
-                    SearchSource.ONLINE -> OnlineSearchScreen(
-                        query = query.text,
-                        onQueryChange = onQueryChange,
-                        navController = navController,
-                        onSearch = {
-                            navController.navigate(songSearchRoute(it, navBackStackEntry?.arguments?.getString("source")))
-                            if (context.dataStore[PauseSearchHistoryKey] != true) {
-                                database.query {
-                                    insert(SearchHistory(query = it))
-                                }
+            ) {
+                OnlineSearchScreen(
+                    query = query.text,
+                    onQueryChange = onQueryChange,
+                    navController = navController,
+                    onSearch = {
+                        navController.navigate(songSearchRoute(it, navBackStackEntry?.arguments?.getString("source")))
+                        if (context.dataStore[PauseSearchHistoryKey] != true) {
+                            database.query {
+                                insert(SearchHistory(query = it))
                             }
-                        },
-                        onDismiss = { onSearchActiveChange(false) },
-                    )
-                }
+                        }
+                    },
+                    onDismiss = { onSearchActiveChange(false) },
+                )
             }
         }
     }

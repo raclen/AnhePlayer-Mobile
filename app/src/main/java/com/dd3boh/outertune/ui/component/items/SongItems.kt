@@ -98,6 +98,7 @@ fun SongListItem(
     thumbnailSize: Int,
     onPlay: () -> Unit,
     dragHandleModifier: Modifier? = null,
+    trailingBadge: @Composable RowScope.() -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val menuState = LocalMenuState.current
@@ -144,6 +145,7 @@ fun SongListItem(
                         onCheckedChange = onSelectedChange
                     )
                 } else {
+                    trailingBadge()
                     IconButton(
                         onClick = {
                             if (showMenu) {

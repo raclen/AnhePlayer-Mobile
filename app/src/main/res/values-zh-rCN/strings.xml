@@ -23,6 +23,7 @@
     <string name="most_played_artists">最常播放的音乐人</string>
     <string name="most_played_albums">最常播放的专辑</string>
     <string name="search">搜索</string>
+    <string name="search_unified_hint">搜索歌曲、歌手或歌单…</string>
     <string name="search_online_music">搜索在线音乐…</string>
     <string name="search_library">搜索媒体库…</string>
     <string name="filter_library">媒体库</string>
