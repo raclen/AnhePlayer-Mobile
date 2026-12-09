@@ -16,7 +16,7 @@ import android.net.NetworkRequest
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 
-class NetworkConnectivityObserver(context: Context) {
+class NetworkConnectivityObserver(context: Context, private val defaultNetworkOnly: Boolean = false) {
     private val connectivityManager =
         context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
 
@@ -31,13 +31,21 @@ class NetworkConnectivityObserver(context: Context) {
         override fun onLost(network: Network) {
             _networkStatus.trySend(false)
         }
+
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+            if (defaultNetworkOnly) _networkStatus.trySend(capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
+        }
     }
 
     init {
-        val request = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .build()
-        connectivityManager.registerNetworkCallback(request, networkCallback)
+        if (defaultNetworkOnly) {
+            connectivityManager.registerDefaultNetworkCallback(networkCallback)
+        } else {
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            connectivityManager.registerNetworkCallback(request, networkCallback)
+        }
     }
 
     fun unregister() {

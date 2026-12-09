@@ -12,12 +12,14 @@ import com.dd3boh.outertune.constants.LxSourceQualityKey
 import com.dd3boh.outertune.constants.LxSourceScriptKey
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.utils.dataStore
-import com.dd3boh.outertune.utils.get
 import com.whl.quickjs.android.QuickJSLoader
 import com.whl.quickjs.wrapper.QuickJSContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -49,7 +51,6 @@ import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.UUID
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
@@ -62,6 +63,7 @@ object LxSourceRuntime {
     private const val HTTP_MAX_TIMEOUT_MS = 60_000L
     private const val HTTP_MAX_BODY_BYTES = 2L * 1024 * 1024
     private const val EXTRA_REQUEST_TIMEOUT_MS = 15_000L
+    private const val INITIALIZATION_TIMEOUT_MS = 15_000L
     private const val DEFAULT_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
@@ -70,11 +72,33 @@ object LxSourceRuntime {
         .readTimeout(HTTP_MAX_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .writeTimeout(HTTP_MAX_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .build()
-    private var thread: HandlerThread? = null
-    private var handler: Handler? = null
-    private var context: QuickJSContext? = null
-    private var loadedScriptHash: String? = null
-    private var bridge: LxBridgeDispatcher? = null
+    private var runtime: ScriptRuntime? = null
+
+    private class ScriptRuntime(val hash: String) {
+        val thread = HandlerThread("LxSourceRuntime").apply { start() }
+        val handler = Handler(thread.looper)
+        val ready = CompletableDeferred<LxBridgeDispatcher>()
+        // QuickJS 的创建和销毁只在所属线程；停用时可先关闭已发布的回调分发器。
+        var context: QuickJSContext? = null
+        @Volatile var bridge: LxBridgeDispatcher? = null
+        @Volatile var closed = false
+
+        fun close() {
+            closed = true
+            ready.completeExceptionally(IllegalStateException("洛雪音源已切换"))
+            bridge?.close()
+            if (!handler.post(::releaseOnRuntimeThread)) thread.quitSafely()
+        }
+
+        fun releaseOnRuntimeThread() {
+            bridge?.close()
+            bridge = null
+            runCatching { context?.destroy() }
+                .onFailure { Log.w(TAG, "销毁洛雪音源运行时失败：${it.javaClass.simpleName}") }
+            context = null
+            thread.quitSafely()
+        }
+    }
 
     fun initialize(context: Context) {
         appContext = context.applicationContext
@@ -92,7 +116,7 @@ object LxSourceRuntime {
         val source = metadata.source ?: error("歌曲缺少洛雪来源信息")
         val musicInfo = metadata.sourceData?.let { lxJson.parseToJsonElement(it).jsonObject.toScriptMusicInfo() }
             ?: error("歌曲缺少洛雪音源参数")
-        val quality = qualityOverride ?: appContext.dataStore.get(LxSourceQualityKey, DEFAULT_QUALITY)
+        val quality = qualityOverride ?: appContext.dataStore.data.first()[LxSourceQualityKey] ?: DEFAULT_QUALITY
         val data = buildJsonObject {
             put("source", source)
             put("action", "musicUrl")
@@ -155,46 +179,54 @@ object LxSourceRuntime {
     }
 
     /** 读取用户激活的音源脚本；未导入时给出明确配置提示，不再回退内置音源 */
-    private fun requireScript(): String =
+    private suspend fun requireScript(): String =
         getActiveScript()
             ?: error("尚未导入洛雪音源，请前往「设置 → 洛雪音源」导入音源脚本")
 
     /** 获取当前激活的音源脚本，优先从多音源列表读取激活项，平滑回退单音源键 */
-    private fun getActiveScript(): String? {
-        val rawList = appContext.dataStore[LxSourceListKey]
+    private suspend fun getActiveScript(): String? {
+        val settings = appContext.dataStore.data.first()
+        val rawList = settings[LxSourceListKey]
         if (!rawList.isNullOrBlank()) {
             val list = runCatching {
                 lxJson.decodeFromString<List<LxSourceItem>>(rawList)
             }.getOrDefault(emptyList())
-            val activeId = appContext.dataStore[LxActiveSourceIdKey]
+            val activeId = settings[LxActiveSourceIdKey]
             val activeItem = list.find { it.id == activeId } ?: list.firstOrNull()
             if (activeItem != null && activeItem.script.isNotBlank()) {
                 return activeItem.script
             }
         }
-        return appContext.dataStore[LxSourceScriptKey]?.takeIf(String::isNotBlank)
+        return settings[LxSourceScriptKey]?.takeIf(String::isNotBlank)
+    }
+
+    private suspend fun ensureLoaded(script: String): LxBridgeDispatcher {
+        val hash = script.sha256()
+        currentCoroutineContext().ensureActive()
+        val instance = runtimeFor(script, hash)
+        // 单首歌的暂停/超时结束自己的等待，不销毁正被下载或预取共用的脚本。
+        return withTimeoutOrNull(INITIALIZATION_TIMEOUT_MS) { instance.ready.await() }
+            ?: error("洛雪音源初始化超时")
     }
 
     @Synchronized
-    private fun ensureLoaded(script: String): LxBridgeDispatcher {
-        val scriptHash = script.sha256()
-        if (loadedScriptHash == scriptHash) bridge?.let { return it }
-        destroyRuntime()
-        QuickJSLoader.init()
+    private fun runtimeFor(script: String, hash: String): ScriptRuntime {
+        runtime?.takeIf { it.hash == hash && !it.closed }?.let { return it }
+        runtime?.close()
+        val instance = ScriptRuntime(hash)
+        runtime = instance
         val runtimeKey = UUID.randomUUID().toString()
-        val runtimeThread = HandlerThread("LxSourceRuntime").apply { start() }
-        val runtimeHandler = Handler(runtimeThread.looper)
-        thread = runtimeThread
-        handler = runtimeHandler
-        val ready = CompletableDeferred<LxBridgeDispatcher>()
+        val runtimeHandler = instance.handler
         // 部分音源会把脚本头部 @version 上报服务端做指纹校验，固定版本号会被判定为伪造脚本
         // （如「独家音源 v8」返回 403 脚本指纹验证失败），这里按脚本头部真实版本传入
         val scriptVersion = LxSourceNameResolver.parseMeta(script).version
             ?.takeIf { it.isNotBlank() } ?: "1.0.0"
         val posted = runtimeHandler.post {
+            if (instance.closed) return@post
             try {
+                QuickJSLoader.init()
                 val js = QuickJSContext.create()
-                context = js
+                instance.context = js
                 val dispatcher = LxBridgeDispatcher(
                     post = runtimeHandler::post,
                     invoke = { action, data, ownerKey ->
@@ -204,7 +236,8 @@ object LxSourceRuntime {
                         Log.w(TAG, "洛雪桥接失败 action=$action reason=$reason httpStatus=${httpStatus ?: "-"}")
                     },
                 )
-                bridge = dispatcher
+                instance.bridge = dispatcher
+                if (instance.closed) return@post
                 js.setConsole(object : QuickJSContext.Console {
                     override fun log(info: String) { Log.d(TAG, info) }
                     override fun info(info: String) { Log.i(TAG, info) }
@@ -217,18 +250,15 @@ object LxSourceRuntime {
                     runtimeKey, "outertune_lx", "AnhePlayer 洛雪音源", "", scriptVersion, "", "", script
                 )
                 js.evaluate(script)
-                ready.complete(dispatcher)
-            } catch (throwable: Throwable) {
-                ready.completeExceptionally(IllegalStateException("加载洛雪音源失败：${throwable.message}", throwable))
+                instance.ready.complete(dispatcher)
+            } catch (_: Throwable) {
+                instance.closed = true
+                instance.ready.completeExceptionally(IllegalStateException("加载洛雪音源失败"))
+                instance.releaseOnRuntimeThread()
             }
         }
-        return try {
-            check(posted) { "加载洛雪音源失败：运行时不可用" }
-            kotlinx.coroutines.runBlocking { ready.await() }.also { loadedScriptHash = scriptHash }
-        } catch (e: Exception) {
-            destroyRuntime()
-            throw e
-        }
+        if (!posted) instance.close()
+        return instance
     }
 
     private fun createNativeBridge(js: QuickJSContext, runtimeHandler: Handler, runtimeKey: String, bridge: LxBridgeDispatcher) {
@@ -429,46 +459,6 @@ object LxSourceRuntime {
             "text/plain; charset=utf-8"
         }
         return (raw ?: fallback).toMediaTypeOrNull()
-    }
-
-    /**
-     * 销毁 QuickJS 运行时
-     *
-     * QuickJS 要求 create/destroy 必须在同一个线程，所以销毁动作必须回到运行时自己的
-     * HandlerThread 上执行，否则会抛 "Must be call same thread in QuickJSContext.create"。
-     */
-    private fun destroyRuntime() {
-        val js = context
-        val handlerThread = thread
-        val runtimeHandler = handler
-        bridge?.close()
-        bridge = null
-        context = null
-        thread = null
-        handler = null
-        loadedScriptHash = null
-
-        if (runtimeHandler == null) {
-            runCatching { js?.destroy() }
-                .onFailure { Log.w(TAG, "销毁洛雪音源运行时失败: ${it.message}") }
-            handlerThread?.quitSafely()
-            return
-        }
-
-        val done = CountDownLatch(1)
-        val posted = runtimeHandler.post {
-            try {
-                runCatching { js?.destroy() }
-                    .onFailure { Log.w(TAG, "销毁洛雪音源运行时失败: ${it.message}") }
-            } finally {
-                handlerThread?.quitSafely()
-                done.countDown()
-            }
-        }
-        if (!posted || !done.await(3, TimeUnit.SECONDS)) {
-            Log.w(TAG, "销毁洛雪音源运行时超时，强制释放资源")
-            handlerThread?.quitSafely()
-        }
     }
 
     private fun String.sha256() = MessageDigest.getInstance("SHA-256")

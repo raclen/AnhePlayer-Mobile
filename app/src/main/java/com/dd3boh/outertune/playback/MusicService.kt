@@ -17,8 +17,12 @@ import android.database.SQLException
 import android.media.AudioManager
 import android.media.audiofx.AudioEffect
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Binder
+import android.os.SystemClock
 import android.util.Log
+import android.util.LruCache
 import android.widget.Toast
 import androidx.core.content.getSystemService
 import androidx.core.net.toUri
@@ -41,6 +45,8 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource.HttpDataSourceException
+import androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR
@@ -106,7 +112,9 @@ import com.dd3boh.outertune.models.MultiQueueObject
 import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.playback.queues.Queue
-import com.dd3boh.outertune.source.lx.LxSourceRuntime
+import com.dd3boh.outertune.source.PlaybackUrlResolutionException
+import com.dd3boh.outertune.source.SourceCapabilities
+import com.dd3boh.outertune.source.SourceResolver
 import com.dd3boh.outertune.utils.AppLogManager
 import com.dd3boh.outertune.utils.CoilBitmapLoader
 import com.dd3boh.outertune.utils.NetworkConnectivityObserver
@@ -141,9 +149,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
 import java.io.IOException
-import java.net.ConnectException
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
+import java.io.InterruptedIOException
 import java.time.LocalDate
 import java.time.LocalDateTime
 import javax.inject.Inject
@@ -163,6 +169,7 @@ class MusicService : MediaLibraryService(),
     private val offloadScope = CoroutineScope(playerCoroutine)
     private var audioFocusJob: Job? = null
     private var queueLoadJob: Job? = null
+    private var networkWatchJob: Job? = null
 
     // Critical player components
     @Inject
@@ -190,9 +197,8 @@ class MusicService : MediaLibraryService(),
     private lateinit var mediaSession: MediaLibrarySession
 
     // Player components
-    lateinit var connectivityObserver: NetworkConnectivityObserver
+    private lateinit var connectivityObserver: NetworkConnectivityObserver
     val waitingForNetworkConnection = MutableStateFlow(false)
-    private val isNetworkConnected = MutableStateFlow(true)
 
     lateinit var sleepTimer: SleepTimer
 
@@ -225,11 +231,20 @@ class MusicService : MediaLibraryService(),
     private val conceptStreams = java.util.concurrent.ConcurrentHashMap<String, ConceptStreamCache>()
     private val conceptRetries = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
-    /** 在线歌曲解析出的流地址缓存（30 分钟），过期由 onPlayerError 清理后重新解析 */
+    /** 在线歌曲解析出的地址只在内存中短期复用。 */
     private val songUrlCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
+    // 路由由加载线程实际选出，不在主线程或看门狗里额外扫描下载目录。
+    private val onlinePlaybackRoutes = LruCache<Uri, Boolean>(64)
 
-    /** 直链过期后重新解析地址的次数（每首歌一次，防止死循环） */
-    private val sourceUrlRetries = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    // 歌曲可以重复入队；恢复只认当前原生队列窗口，不能用歌曲 ID 代替条目身份。
+    private data class MusicTarget(val windowUid: Any, val mediaId: String, val locator: Uri?)
+    private class OnlineAttempt(val target: MusicTarget, now: Long, position: Long) {
+        val progress = OnlinePlaybackProgress(now, position)
+    }
+
+    private var onlineAttempt: OnlineAttempt? = null
+    private var musicWatchdog: Job? = null
+    private var waitingNetworkTarget: MusicTarget? = null
 
     private var previousTransitionId: String? = null
 
@@ -252,7 +267,7 @@ class MusicService : MediaLibraryService(),
         }
     }
 
-    private fun notifyPlaybackError(error: PlaybackException? = null) {
+    private fun notifyPlaybackError(error: PlaybackException? = null, safeDetail: String? = null) {
         val dismissedDay = playbackErrorDialogDismissedDay
             ?: dataStore.get(PlaybackErrorDialogDismissedDayKey, Long.MIN_VALUE).also {
                 playbackErrorDialogDismissedDay = it
@@ -260,8 +275,8 @@ class MusicService : MediaLibraryService(),
         // 每次错误都按设备本地自然日判断，跨天无需重启即可恢复提醒。
         if (dismissedDay == LocalDate.now().toEpochDay()) return
 
-        val currentSong = currentMediaMetadata.value
-            ?: player.currentMetadata
+        val currentSong = player.currentMetadata
+            ?: currentMediaMetadata.value?.takeIf { it.id == player.currentMediaItem?.mediaId }
             ?: player.currentMediaItem?.mediaId?.let { id ->
                 queueBoard.value.getCurrentQueue()?.findSong(id)
             }
@@ -281,7 +296,7 @@ class MusicService : MediaLibraryService(),
             else -> "当前平台"
         }
 
-        val detail = if (com.dd3boh.outertune.source.SourceCapabilities.isConcept(source) && error != null) {
+        val detail = safeDetail ?: if (SourceCapabilities.isConcept(source) && error != null) {
             com.dd3boh.outertune.source.kugou.KugouPlaybackProtocol.safeFailure(error)
         } else null
 
@@ -293,7 +308,7 @@ class MusicService : MediaLibraryService(),
             isLocal = isLocal,
             detailMessage = detail,
             errorCode = error?.errorCode,
-            errorMessage = error?.message,
+            errorMessage = detail,
         )
     }
 
@@ -308,7 +323,9 @@ class MusicService : MediaLibraryService(),
         val handleAudioFocus = handlesAudioFocus()
 
         player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(createDataSourceFactory()))
+            .setMediaSourceFactory(
+                DefaultMediaSourceFactory(createDataSourceFactory()).setLoadErrorHandlingPolicy(MusicLoadErrorPolicy())
+            )
             .setRenderersFactory(createRenderersFactory(isGaplessOffloadAllowed))
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -401,6 +418,17 @@ class MusicService : MediaLibraryService(),
         controllerFuture.addListener({ controllerFuture.get() }, MoreExecutors.directExecutor())
 
         connectivityManager = getSystemService()!!
+        connectivityObserver = NetworkConnectivityObserver(this, defaultNetworkOnly = true)
+        networkWatchJob = scope.launch {
+            connectivityObserver.networkStatus.collect {
+                val target = waitingNetworkTarget ?: return@collect
+                if (!hasNetwork()) return@collect
+                clearNetworkWait()
+                if (player.playWhenReady && !playbackHandoff.isRadioSelected && target == currentMusicTarget()) {
+                    player.prepare()
+                }
+            }
+        }
 
         currentSong.collect(scope) {
             updateNotification()
@@ -464,29 +492,6 @@ class MusicService : MediaLibraryService(),
             }
 
 
-            // network connectivity
-            try {
-                connectivityObserver.unregister()
-            } catch (e: UninitializedPropertyAccessException) {
-                // lol
-            }
-            connectivityObserver = NetworkConnectivityObserver(this@MusicService)
-
-            offloadScope.launch {
-                connectivityObserver.networkStatus.collect { isConnected ->
-                    isNetworkConnected.value = isConnected
-
-                    if (isConnected && waitingForNetworkConnection.value) {
-                        withContext(Dispatchers.Main) {
-                            if (waitingForNetworkConnection.value && !playbackHandoff.isRadioSelected) {
-                                waitingForNetworkConnection.value = false
-                                player.prepare()
-                                player.play()
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 
@@ -753,7 +758,6 @@ class MusicService : MediaLibraryService(),
         }
         return ResolvingDataSource.Factory(routingFactory) { dataSpec ->
             val mediaId = dataSpec.key ?: error("No media id")
-            Log.d(TAG, "PLAYING: song id = $mediaId")
 
             var song = queueBoard.value.getCurrentQueue()?.findSong(dataSpec.key ?: "")
             if (song == null) { // in the case of resumption, queueBoard may not be ready yet
@@ -787,6 +791,7 @@ class MusicService : MediaLibraryService(),
             }
             downloadUtil.localMgr.getFilePathIfExists(mediaId)?.let { downloadedFile ->
                 Log.d(TAG, "PLAYING: downloaded file")
+                if (SourceCapabilities.isLx(song?.source)) onlinePlaybackRoutes.put(dataSpec.uri, false)
                 return@Factory dataSpec.withUri(downloadedFile)
             }
             // local song
@@ -806,6 +811,7 @@ class MusicService : MediaLibraryService(),
                 }
             }
 
+            if (SourceCapabilities.isLx(song?.source)) onlinePlaybackRoutes.put(dataSpec.uri, true)
             val isCache = playerCache.isCached(mediaId, dataSpec.position, CHUNK_LENGTH)
             if (isCache) {
                 Log.d(TAG, "PLAYING: remote song (cache = true)")
@@ -813,7 +819,7 @@ class MusicService : MediaLibraryService(),
                 return@Factory dataSpec
             }
 
-            songUrlCache[mediaId]?.takeIf { it.second > System.currentTimeMillis() }?.let {
+            songUrlCache[mediaId]?.takeIf { it.second > SystemClock.elapsedRealtime() }?.let {
                 Log.d(TAG, "PLAYING: remote song (temp cache)")
                 offloadScope.launch { recoverSong(mediaId) }
                 return@Factory dataSpec.withUri(it.first.toUri())
@@ -822,10 +828,16 @@ class MusicService : MediaLibraryService(),
             Log.d(TAG, "PLAYING: remote song (online fetch)")
 
             if (song?.source != null) {
-                val streamUrl = runBlocking(Dispatchers.IO) {
-                    com.dd3boh.outertune.source.SourceResolver.resolve(song)
+                val streamUrl = try {
+                    // Media3 丢弃该加载时会中断加载线程，runBlocking 将取消传给当前取流任务。
+                    runBlocking(Dispatchers.IO) { SourceResolver.resolve(song) }
+                } catch (_: InterruptedException) {
+                    throw InterruptedIOException("播放取流已取消")
+                } catch (_: CancellationException) {
+                    throw InterruptedIOException("播放取流已取消")
                 }
-                songUrlCache[mediaId] = streamUrl to System.currentTimeMillis() + 30 * 60 * 1000L
+                if (Thread.currentThread().isInterrupted) throw InterruptedIOException("播放取流已取消")
+                songUrlCache[mediaId] = streamUrl to SystemClock.elapsedRealtime() + 30 * 60 * 1000L
                 return@Factory dataSpec.withUri(streamUrl.toUri())
             }
 
@@ -938,12 +950,104 @@ class MusicService : MediaLibraryService(),
         )
     }
 
-    fun waitOnNetworkError() {
+    private fun currentMusicTarget(): MusicTarget? {
+        val item = player.currentMediaItem ?: return null
+        val timeline = player.currentTimeline
+        val index = player.currentMediaItemIndex
+        if (index !in 0 until timeline.windowCount) return null
+        return MusicTarget(timeline.getWindow(index, Timeline.Window()).uid, item.mediaId, item.localConfiguration?.uri)
+    }
+
+    private fun MusicTarget.usesOnlineStream(): Boolean = locator?.let { onlinePlaybackRoutes.get(it) } == true
+
+    private fun hasNetwork(): Boolean = connectivityManager.getNetworkCapabilities(connectivityManager.activeNetwork)
+        ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+
+    private fun waitOnNetworkError(target: MusicTarget) {
+        if (waitingNetworkTarget == target) return
+        waitingNetworkTarget = target
         waitingForNetworkConnection.value = true
         Toast.makeText(this@MusicService, getString(R.string.wait_to_reconnect), Toast.LENGTH_LONG).show()
     }
 
-    fun skipOnError(error: PlaybackException? = null) {
+    private fun clearNetworkWait() {
+        waitingNetworkTarget = null
+        waitingForNetworkConnection.value = false
+    }
+
+    private fun cancelMusicWatchdog() {
+        musicWatchdog?.cancel()
+        musicWatchdog = null
+        onlineAttempt = null
+    }
+
+    private fun reconcileMusicWatchdog() {
+        val target = currentMusicTarget()
+        val song = player.currentMetadata
+        if (target == null || song == null || song.isLocal || !SourceCapabilities.isLx(song.source) ||
+            playbackHandoff.isRadioSelected || !player.playWhenReady ||
+            player.playbackState != Player.STATE_BUFFERING && player.playbackState != Player.STATE_READY
+        ) {
+            cancelMusicWatchdog()
+            return
+        }
+        if (onlineAttempt?.target != target) cancelMusicWatchdog()
+        val now = SystemClock.elapsedRealtime()
+        val attempt = onlineAttempt ?: OnlineAttempt(target, now, player.currentPosition).also { onlineAttempt = it }
+        if (player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+            attempt.progress.suspendClock(now)
+        } else {
+            attempt.progress.resumeClock(now, player.currentPosition)
+        }
+        if (musicWatchdog != null) return
+        musicWatchdog = scope.launch {
+            while (onlineAttempt === attempt && player.playWhenReady &&
+                !playbackHandoff.isRadioSelected && currentMusicTarget() == target
+            ) {
+                if (target.usesOnlineStream() &&
+                    player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
+                    (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
+                ) {
+                    val hadProgress = attempt.progress.hasPlayed
+                    val timeout = attempt.progress.sample(SystemClock.elapsedRealtime(), player.currentPosition, player.isPlaying)
+                    if (!hadProgress && attempt.progress.hasPlayed) {
+                        consecutivePlaybackErr = 0
+                        playbackErrorDialogInfo.value = null
+                    }
+                    if (timeout != null) {
+                        onMusicTimeout(attempt, timeout)
+                        return@launch
+                    }
+                }
+                delay(500)
+            }
+        }
+    }
+
+    private fun onMusicTimeout(attempt: OnlineAttempt, timeout: OnlinePlaybackProgress.Timeout) {
+        if (onlineAttempt !== attempt || currentMusicTarget() != attempt.target || !player.playWhenReady) return
+        val detail = when (timeout) {
+            OnlinePlaybackProgress.Timeout.STARTUP -> "歌曲起播超时，点击播放可重新取流。"
+            OnlinePlaybackProgress.Timeout.STALL -> "歌曲播放长时间没有进展，点击播放可从断点重试。"
+        }
+        AppLogManager.w(TAG, "在线歌曲播放超时 stage=${timeout.name}")
+        songUrlCache.remove(attempt.target.mediaId)
+        // 停止当前加载但保留原生队列和断点；仅 pause 不会释放卡住的加载任务。
+        player.stop()
+        if (currentMusicTarget() != attempt.target || !player.playWhenReady || playbackHandoff.isRadioSelected) return
+        if (!hasNetwork()) {
+            waitOnNetworkError(attempt.target)
+            return
+        }
+        handlePlaybackFailure(PlaybackException(detail, null, PlaybackException.ERROR_CODE_TIMEOUT), detail)
+    }
+
+    private fun handlePlaybackFailure(error: PlaybackException, detail: String? = null) {
+        if (dataStore.get(SkipOnErrorKey, false)) skipOnError(error, detail)
+        else stopOnError(error, detail)
+    }
+
+    private fun skipOnError(error: PlaybackException, detail: String?) {
         /**
          * Auto skip to the next media item on error.
          *
@@ -964,12 +1068,12 @@ class MusicService : MediaLibraryService(),
 
         player.pause()
         consecutivePlaybackErr = 0
-        notifyPlaybackError(error)
+        notifyPlaybackError(error, detail)
     }
 
-    fun stopOnError(error: PlaybackException? = null) {
+    private fun stopOnError(error: PlaybackException, detail: String?) {
         player.pause()
-        notifyPlaybackError(error)
+        notifyPlaybackError(error, detail)
     }
 
 
@@ -977,16 +1081,38 @@ class MusicService : MediaLibraryService(),
 
     override fun onPlayerError(error: PlaybackException) {
         super.onPlayerError(error)
-        if (playbackHandoff.isRadioSelected) return
+        val currentError = player.playerError ?: return
+        if (playbackHandoff.isRadioSelected || currentError !== error) return
+        val target = currentMusicTarget() ?: return
+        val errorPeriod = currentError.mediaPeriodId?.periodUid
+        if (errorPeriod != null) {
+            val timeline = player.currentTimeline
+            val index = player.currentPeriodIndex
+            if (index !in 0 until timeline.periodCount || timeline.getUidOfPeriod(index) != errorPeriod) return
+        }
 
-        val conceptId = currentMediaMetadata.value?.takeIf {
-            com.dd3boh.outertune.source.SourceCapabilities.isConcept(it.source)
-        }?.id
+        val metadata = player.currentMetadata
+        val conceptId = target.mediaId.takeIf { SourceCapabilities.isConcept(metadata?.source) }
+        val lxSong = metadata != null && !metadata.isLocal && SourceCapabilities.isLx(metadata.source)
+        val httpError = generateSequence(error.cause) { it.cause }.filterIsInstance<HttpDataSourceException>().firstOrNull()
+        val invalidResponse = httpError as? InvalidResponseCodeException
+        val expiredLink = invalidResponse?.takeIf {
+            lxSong && it.dataSpec.key == target.mediaId && isExpiredLxLink(it.responseCode, target.mediaId)
+        }
+        // 即使刷新次数用尽或已经暂停，也不让同一个失败地址被手动重试重新使用。
+        if (expiredLink != null) {
+            songUrlCache[target.mediaId]?.takeIf { it.first == expiredLink.dataSpec.uri.toString() }?.let {
+                songUrlCache.remove(target.mediaId, it)
+            }
+        }
+        if (!player.playWhenReady) return
+        val connected = hasNetwork()
+
         if (conceptId != null && error.errorCode in 2000..2999) {
-            AppLogManager.w(TAG, "酷狗概念版播放错误（${error.errorCode}）：${error.message ?: "未知错误"}")
+            AppLogManager.w(TAG, "酷狗概念版播放错误 code=${error.errorCode}")
             val cached = conceptStreams[conceptId]
             val attempts = conceptRetries[conceptId] ?: 0
-            if (cached != null && attempts < 2 && isNetworkConnected.value &&
+            if (cached != null && attempts < 2 && connected &&
                 com.dd3boh.outertune.source.kugou.KugouConcept.accountState.value.status == com.dd3boh.outertune.source.kugou.KugouAccountStatus.SIGNED_IN) {
                 conceptRetries[conceptId] = attempts + 1
                 if (cached.candidate + 1 < cached.stream.urls.size) {
@@ -997,66 +1123,53 @@ class MusicService : MediaLibraryService(),
                     conceptStreams.remove(conceptId)
                 }
                 player.prepare()
-                player.play()
                 return
             }
         }
 
-        // 洛雪在线歌曲直链过期（401/403/410）：清除缓存的过期地址并重新解析一次
-        val invalidResponse = generateSequence(error.cause) { it.cause }
-            .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
-            .firstOrNull()
-        val errorMetadata = currentMediaMetadata.value
-        val errorMediaId = errorMetadata?.id
-        if (invalidResponse != null &&
-            invalidResponse.responseCode in EXPIRED_DIRECT_LINK_CODES &&
-            errorMediaId != null &&
-            errorMetadata != null &&
-            errorMetadata.source != null &&
-            !com.dd3boh.outertune.source.SourceCapabilities.isConcept(errorMetadata.source)
-        ) {
-            val attempts = sourceUrlRetries[errorMediaId] ?: 0
-            if (attempts < 1) {
-                sourceUrlRetries[errorMediaId] = attempts + 1
-                AppLogManager.w(
-                    TAG,
-                    "在线播放直链过期（${invalidResponse.responseCode}），重新解析播放地址：$errorMediaId",
-                )
-                songUrlCache.remove(errorMediaId)
-                val position = player.currentPosition.coerceAtLeast(0L)
-                player.prepare()
-                player.seekTo(position)
-                player.play()
-                return
+        val resolveError = generateSequence(error.cause) { it.cause }.filterIsInstance<PlaybackUrlResolutionException>().firstOrNull()
+        val attempt = onlineAttempt?.takeIf { it.target == target }
+        val usesOnlineStream = lxSong && (target.usesOnlineStream() || resolveError != null)
+        val mediaTimedOut = usesOnlineStream && (error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT ||
+            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT)
+        if (mediaTimedOut) {
+            songUrlCache[target.mediaId]?.takeIf { httpError == null || it.first == httpError.dataSpec.uri.toString() }?.let {
+                songUrlCache.remove(target.mediaId, it)
             }
         }
-
-        // wait for reconnection
-        val isConnectionError = (error.cause?.cause is PlaybackException)
-                && (error.cause?.cause as PlaybackException).errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
-        if (!isNetworkConnected.value || isConnectionError) {
-            waitOnNetworkError()
+        if (!connected && (conceptId != null || usesOnlineStream || expiredLink != null)) {
+            waitOnNetworkError(target)
             return
         }
-        if (dataStore.get(SkipOnErrorKey, false)) {
-            skipOnError(error)
-        } else {
-            stopOnError(error)
+
+        if (expiredLink != null && player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+            val now = SystemClock.elapsedRealtime()
+            val position = player.currentPosition
+            val active = attempt ?: OnlineAttempt(target, now, position).also { onlineAttempt = it }
+            if (active.progress.tryRefresh(now, position)) {
+                AppLogManager.w(TAG, "在线播放直链失效，重新取流 http=${expiredLink.responseCode}")
+                // 准备同一原生条目会保留当前断点；不要再次调用 play 覆盖用户意图。
+                player.prepare()
+                return
+            }
         }
 
         if (conceptId != null) conceptStreams.remove(conceptId)
-        AppLogManager.e(
-            TAG,
-            "播放器错误（${error.errorCode}）：${error.message ?: "未知错误"}，原因：${error.cause?.message ?: "无"}",
-            error
-        )
+        val detail = when {
+            resolveError?.timedOut == true -> "音源取流超时，请稍后重试。"
+            resolveError != null -> "无法获取有效的播放地址，请检查音源后重试。"
+            mediaTimedOut && attempt?.progress?.hasPlayed == true -> "歌曲缓冲超时，点击播放可从断点重试。"
+            mediaTimedOut -> "歌曲起播超时，点击播放可重新取流。"
+            else -> null
+        }
+        AppLogManager.e(TAG, "播放器错误 code=${error.errorCode} stage=${if (resolveError != null) "resolve" else "media"}")
+        handlePlaybackFailure(error, detail)
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
-        if (isPlaying) {
+        // 普通在线项等时间轴推进后再清除失败状态。
+        if (isPlaying && currentMusicTarget()?.usesOnlineStream() != true) {
             playbackErrorDialogInfo.value = null
-            // 真正出声后清除该曲的直链重试计数，下次过期可再次自动恢复
-            currentMediaMetadata.value?.id?.let { sourceUrlRetries.remove(it) }
         }
         if (!isPlaying && player.currentMediaItem != null) {
             val pos = player.currentPosition
@@ -1067,7 +1180,18 @@ class MusicService : MediaLibraryService(),
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-        if (playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST &&
+        if (!playWhenReady && !player.playWhenReady) {
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) queueLoadJob?.cancel()
+            val attempt = onlineAttempt
+            val target = currentMusicTarget()
+            clearNetworkWait()
+            cancelMusicWatchdog()
+            if (target?.usesOnlineStream() == true &&
+                player.playbackState == Player.STATE_BUFFERING &&
+                (attempt?.progress?.hasPlayed != true || attempt.progress.refreshing)
+            ) player.stop()
+        }
+        if (playWhenReady && player.playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST &&
             player.currentMediaItem != null
         ) {
             playbackHandoff.selectMusic()
@@ -1076,12 +1200,16 @@ class MusicService : MediaLibraryService(),
 
     private fun pauseForRadio() {
         queueLoadJob?.cancel()
-        waitingForNetworkConnection.value = false
         player.pause()
+        clearNetworkWait()
+        cancelMusicWatchdog()
     }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         super.onMediaItemTransition(mediaItem, reason)
+        val wasWaitingForNetwork = waitingNetworkTarget != null
+        clearNetworkWait()
+        cancelMusicWatchdog()
         playbackErrorDialogInfo.value = null
         if (mediaItem?.mediaId != previousTransitionId) {
             mediaItem?.mediaId?.let { conceptRetries.remove(it) }
@@ -1092,9 +1220,11 @@ class MusicService : MediaLibraryService(),
             consecutivePlaybackErr--
         }
 
-        if (player.isPlaying && reason == MEDIA_ITEM_TRANSITION_REASON_SEEK) {
+        if (mediaItem != null && player.playWhenReady && reason == MEDIA_ITEM_TRANSITION_REASON_SEEK &&
+            wasWaitingForNetwork && player.playbackState == STATE_IDLE && !playbackHandoff.isRadioSelected
+        ) {
+            // 断网等待时用户主动切曲，按新条目独立加载，让下一首离线副本也能立即播放。
             player.prepare()
-            player.play()
         }
 
         // Auto load more songs
@@ -1140,6 +1270,13 @@ class MusicService : MediaLibraryService(),
         }
     }
 
+    override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+        val attempt = onlineAttempt ?: return
+        if (attempt.target == currentMusicTarget()) {
+            attempt.progress.rebase(SystemClock.elapsedRealtime(), newPosition.positionMs, reason == Player.DISCONTINUITY_REASON_SEEK)
+        }
+    }
+
     override fun onEvents(player: Player, events: Player.Events) {
         if (events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED)) {
             val isBufferingOrReady =
@@ -1148,14 +1285,14 @@ class MusicService : MediaLibraryService(),
                 openAudioEffectSession()
             } else {
                 closeAudioEffectSession()
-                if (!player.playWhenReady) {
-                    waitingForNetworkConnection.value = false
-                }
             }
         }
         if (events.containsAny(EVENT_TIMELINE_CHANGED, EVENT_POSITION_DISCONTINUITY)) {
             currentMediaMetadata.value = player.currentMetadata
         }
+        if (events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED,
+                Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION, EVENT_TIMELINE_CHANGED)
+        ) reconcileMusicWatchdog()
     }
 
     override fun onPlaybackStatsReady(eventTime: AnalyticsListener.EventTime, playbackStats: PlaybackStats) {
@@ -1246,6 +1383,10 @@ class MusicService : MediaLibraryService(),
     override fun onDestroy() {
         Log.i(TAG, "Terminating MusicService.")
         playbackHandoff.onRadioSelected = null
+        cancelMusicWatchdog()
+        clearNetworkWait()
+        networkWatchJob?.cancel()
+        if (::connectivityObserver.isInitialized) connectivityObserver.unregister()
         audioFocusJob?.cancel()
         queueLoadJob?.cancel()
         deInitQueue()
@@ -1253,6 +1394,7 @@ class MusicService : MediaLibraryService(),
         if (::equalizerController.isInitialized) {
             equalizerController.release()
         }
+        player.removeListener(this)
         mediaSession.player.stop()
         mediaSession.release()
         mediaSession.player.release()
@@ -1295,9 +1437,6 @@ class MusicService : MediaLibraryService(),
         const val CHUNK_LENGTH = 512 * 1024L
 
         const val COMMAND_GET_BINDER = "GET_BINDER"
-
-        /** 直链过期的状态码：清缓存并重新解析，而不是按普通播放错误处理 */
-        private val EXPIRED_DIRECT_LINK_CODES = setOf(401, 403, 410)
     }
 }
 

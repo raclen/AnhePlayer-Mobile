@@ -26,6 +26,7 @@ import com.dd3boh.outertune.db.MusicDatabase
 import com.dd3boh.outertune.db.entities.PlaylistEntity
 import com.dd3boh.outertune.db.entities.Song
 import com.dd3boh.outertune.extensions.metadata
+import com.dd3boh.outertune.extensions.playbackLocatorUri
 import com.dd3boh.outertune.extensions.toMediaItem
 import com.dd3boh.outertune.extensions.toggleRepeatMode
 import com.dd3boh.outertune.extensions.toggleShuffleMode
@@ -475,7 +476,7 @@ class MediaLibrarySessionCallback @Inject constructor(
 
     private fun com.dd3boh.outertune.models.MediaMetadata.toMediaItem(isPlayable: Boolean = true, isBrowsable: Boolean = false) = MediaItem.Builder()
         .setMediaId(id)
-        .setUri(id)
+        .setUri(playbackLocatorUri(id, source))
         .setCustomCacheKey(id)
         .setTag(this)
         .setMediaMetadata(
