@@ -201,17 +201,6 @@ object RadioPlayerManager {
                     }
                 }
 
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    // 真正开始出声才确认起播成功并清零重试预算，
-                    // 避免「已就绪但音频未起播」时提前重置预算造成无限重连
-                    if (isPlaying) {
-                        _playbackState.value = RadioPlaybackState.PLAYING
-                        retryCount = 0
-                        retryJob?.cancel()
-                        _errorMessage.value = null
-                    }
-                }
-
                 override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                     if (playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST &&
                         player.currentMediaItem != null
@@ -219,14 +208,20 @@ object RadioPlayerManager {
                         playbackHandoff.selectRadio()
                     }
                     if (player.playbackState == Player.STATE_READY) {
+                        // 已就绪但尚未真正出声：保持缓冲态，等 onIsPlayingChanged 确认起播后再算成功
                         _playbackState.value =
-                            if (playWhenReady) RadioPlaybackState.PLAYING else RadioPlaybackState.PAUSED
+                            if (playWhenReady) RadioPlaybackState.BUFFERING else RadioPlaybackState.PAUSED
                     }
                 }
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     if (isPlaying) {
+                        // 真正开始出声才确认起播成功并清零重试预算，
+                        // 避免「已就绪但音频未起播」时提前重置预算造成无限重连
                         _playbackState.value = RadioPlaybackState.PLAYING
+                        retryCount = 0
+                        retryJob?.cancel()
+                        _errorMessage.value = null
                     } else if (_playbackState.value == RadioPlaybackState.PLAYING) {
                         _playbackState.value = RadioPlaybackState.PAUSED
                     }
