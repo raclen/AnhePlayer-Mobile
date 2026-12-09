@@ -62,7 +62,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -131,15 +130,16 @@ import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.utils.rememberPreference
 import com.dd3boh.outertune.viewmodels.LocalPlaylistViewModel
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
+// 与旧版保存的歌曲 ID 区分，同时保留原有的选择状态保存类型。
+private val PlaylistSong.selectionKey: String get() = "playlist-entry:${map.id}"
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LocalPlaylistScreen(
     navController: NavController,
@@ -181,9 +181,7 @@ fun LocalPlaylistScreen(
     var query by rememberSaveable(stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue())
     }
-    var searchQuery by rememberSaveable(stateSaver = TextFieldValue.Saver) {
-        mutableStateOf(TextFieldValue())
-    }
+    var appliedQuery by rememberSaveable { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(isSearching) {
         if (isSearching) {
@@ -191,21 +189,18 @@ fun LocalPlaylistScreen(
         }
     }
 
-    LaunchedEffect(query) {
-        snapshotFlow { searchQuery }.debounce { 300L }.collectLatest {
-            if (searchQuery.text != query.text) {
-                searchQuery = query
+    val queryText = if (isSearching) query.text else ""
+    LaunchedEffect(queryText) {
+        if (queryText.isNotEmpty()) delay(300L)
+        appliedQuery = queryText
+    }
 
-                if (!searchQuery.text.isEmpty()) {
-                    mutableSongs.clear()
-                    mutableSongs.addAll(
-                        playlistWithSongs.second.filter { song ->
-                            song.song.title.contains(searchQuery.text, ignoreCase = true) || song.song.artists.fastAny {
-                                it.name.contains(searchQuery.text, ignoreCase = true)
-                            }
-                        }
-                    )
-                }
+    val allSongs = mutableSongs.toList()
+    val filterText = if (queryText.isEmpty()) "" else appliedQuery
+    val visibleSongs = remember(allSongs, filterText) {
+        if (filterText.isEmpty()) allSongs else allSongs.filter { song ->
+            song.song.title.contains(filterText, ignoreCase = true) || song.song.artists.fastAny {
+                it.name.contains(filterText, ignoreCase = true)
             }
         }
     }
@@ -221,12 +216,10 @@ fun LocalPlaylistScreen(
 
     val editable = true
 
-    LaunchedEffect(playlistWithSongs.second, isSearching) {
-        if (!isSearching) {
-            mutableSongs.apply {
-                clear()
-                addAll(playlistWithSongs.second)
-            }
+    LaunchedEffect(playlistWithSongs.second) {
+        mutableSongs.apply {
+            clear()
+            addAll(playlistWithSongs.second)
         }
     }
 
@@ -411,7 +404,7 @@ fun LocalPlaylistScreen(
                     // songs
                     val thumbnailSize = (ListThumbnailSize.value * density.density).roundToInt()
                     itemsIndexed(
-                        items = mutableSongs,
+                        items = visibleSongs,
                         key = { _, song -> song.map.id },
                         contentType = { _, song -> CONTENT_TYPE_SONG },
                     ) { index, song ->
@@ -434,20 +427,20 @@ fun LocalPlaylistScreen(
                                 onSelectedChange = {
                                     inSelectMode = true
                                     if (it) {
-                                        selection.add(song.song.id)
+                                        selection.add(song.selectionKey)
                                     } else {
-                                        selection.remove(song.song.id)
+                                        selection.remove(song.selectionKey)
                                     }
                                 },
                                 inSelectMode = inSelectMode,
-                                isSelected = selection.contains(song.song.id),
+                                isSelected = selection.contains(song.selectionKey),
 
                                 onPlay = {
-                                    AppLogManager.crashTrail.play(SongListEntry.PLAYLIST, mutableSongs.size, index)
+                                    AppLogManager.crashTrail.play(SongListEntry.PLAYLIST, visibleSongs.size, index)
                                     playerConnection.playQueue(
                                         ListQueue(
                                             title = playlistWithSongs.first!!.playlist.name,
-                                            items = mutableSongs.map { it.song.toMediaMetadata() },
+                                            items = visibleSongs.map { it.song.toMediaMetadata() },
                                             startIndex = index,
                                             playlistId = playlistWithSongs.first?.playlist?.browseId
                                         )
@@ -566,15 +559,15 @@ fun LocalPlaylistScreen(
         )
 
         FloatingFooter(inSelectMode) {
+            // 和歌曲列表共用筛选结果；按歌单条目 ID 区分重复歌曲。
+            val visibleSongsByKey = remember(visibleSongs) { visibleSongs.associateBy { it.selectionKey } }
             SelectHeader(
                 navController = navController,
-                selectedItems = selection.mapNotNull { id ->
-                    playlistWithSongs.second.find { it.song.id == id }?.song
-                }.map { it.toMediaMetadata() },
-                totalItemCount = playlistWithSongs.second.map { it.song }.size,
+                selectedItems = selection.mapNotNull { visibleSongsByKey[it]?.song?.toMediaMetadata() },
+                totalItemCount = visibleSongs.size,
                 onSelectAll = {
                     selection.clear()
-                    selection.addAll(playlistWithSongs.second.map { it.song }.map { it.song.id })
+                    selection.addAll(visibleSongsByKey.keys)
                 },
                 onDeselectAll = { selection.clear() },
                 menuState = menuState,
