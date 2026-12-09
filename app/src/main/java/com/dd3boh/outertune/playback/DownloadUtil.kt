@@ -17,6 +17,7 @@ import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.downloadManager.DownloadDirectoryManagerOt
 import com.dd3boh.outertune.playback.downloadManager.DownloadEvent
 import com.dd3boh.outertune.playback.downloadManager.DownloadHttpException
+import com.dd3boh.outertune.playback.downloadManager.DownloadInvalidContentException
 import com.dd3boh.outertune.playback.downloadManager.DownloadManagerOt
 import com.dd3boh.outertune.source.lx.LxSourceRuntime
 import com.dd3boh.outertune.utils.dataStore
@@ -61,6 +62,13 @@ data class DownloadFailure(
 
 data class DownloadMetadataNotice(val title: String, val warning: DownloadMetadataWarning)
 
+/** 实际保存音质与请求不一致时的告知（降档回退不静默） */
+data class DownloadQualityNotice(
+    val title: String,
+    val requestedQuality: String,
+    val actualQuality: String,
+)
+
 /** 直接将洛雪解析后的音频写入用户选择的下载目录，不使用 Media3 下载缓存。 */
 @Singleton
 class DownloadUtil @Inject constructor(
@@ -86,6 +94,11 @@ class DownloadUtil @Inject constructor(
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
     val downloadMetadataNotices = _downloadMetadataNotices.asSharedFlow()
+    private val _downloadQualityNotices = MutableSharedFlow<DownloadQualityNotice>(
+        extraBufferCapacity = 8,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+    val downloadQualityNotices = _downloadQualityNotices.asSharedFlow()
 
     var localMgr = DownloadDirectoryManagerOt(
         context,
@@ -265,6 +278,8 @@ class DownloadUtil @Inject constructor(
                 database.transaction { insert(pending.song) }
                 val quality = pending.currentQuality
                 val audio = LxSourceRuntime.resolveAudio(pending.song, qualityOverride = quality)
+                // 记录实际解析到的音质，成功后与请求音质对比，降档时提示用户
+                pending.actualQuality = audio.quality
                 downloadMgr.enqueue(
                     mediaId = mediaId,
                     url = audio.url,
@@ -309,6 +324,19 @@ class DownloadUtil @Inject constructor(
             }
         }
         downloads.update { it + (mediaId to downloadedAt) }
+        // 实际音质与请求不一致（降档回退）时如实告知，避免用户误以为拿到了所选音质
+        pending?.let { request ->
+            val actual = request.actualQuality
+            if (actual != null && actual != request.requestedQuality) {
+                _downloadQualityNotices.tryEmit(
+                    DownloadQualityNotice(
+                        title = request.song.title,
+                        requestedQuality = request.requestedQuality,
+                        actualQuality = actual,
+                    ),
+                )
+            }
+        }
         // 只有实际保存成功，才反馈「音频已保存但附加信息未写入」。
         if (metadataWarning != null) {
             val title = pending?.song?.title ?: database.song(mediaId).first()?.song?.title.orEmpty()
@@ -362,6 +390,9 @@ class DownloadUtil @Inject constructor(
                 context.getString(R.string.download_error_http, error.responseCode)
             }
 
+        error is DownloadInvalidContentException ->
+            context.getString(R.string.download_error_invalid_content)
+
         error is TimeoutCancellationException -> context.getString(R.string.download_error_resolve_timeout)
         error is SocketTimeoutException -> context.getString(R.string.download_error_timeout)
         error is UnknownHostException -> context.getString(R.string.download_error_network)
@@ -385,10 +416,20 @@ class DownloadUtil @Inject constructor(
     }
 
     /**
-     * 失利降级：HTTP 404（某音质没资源）或音源解析失败时换下一档音质重试
+     * 失利降级：HTTP 404（某音质没资源）时换下一档音质重试；
+     * HTTP 401/403/410（直链过期）时保持音质、重新解析地址后重试一次。
      */
     private fun retryDownload(mediaId: String, error: Throwable): Boolean {
         val pending = pendingDownloadRequests[mediaId] ?: return false
+
+        if (error is DownloadHttpException && error.responseCode in EXPIRED_DIRECT_LINK_CODES) {
+            if (!pending.canRetryDirectLink()) return false
+            pending.markDirectLinkRetry()
+            Log.w(tag, "下载直链过期（${error.responseCode}），重新取址重试：$mediaId")
+            startDownload(mediaId)
+            return true
+        }
+
         if (!isRetryableDownloadError(error)) return false
         if (!pending.moveToNextQuality()) return false
 
@@ -440,20 +481,53 @@ class DownloadUtil @Inject constructor(
 
 private const val DEFAULT_DOWNLOAD_QUALITY = "320k"
 
+private const val HTTP_UNAUTHORIZED = 401
+private const val HTTP_FORBIDDEN = 403
+private const val HTTP_GONE = 410
+
+/** 直链过期的状态码：保持音质重新解析地址，而不是降档 */
+private val EXPIRED_DIRECT_LINK_CODES = setOf(HTTP_UNAUTHORIZED, HTTP_FORBIDDEN, HTTP_GONE)
+
+/** 音质键的展示名 */
+internal fun downloadQualityDisplayName(quality: String): String = when (quality) {
+    "flac24bit" -> "Hi-Res"
+    "flac" -> "无损"
+    "320k" -> "320k"
+    "128k" -> "128k"
+    else -> quality
+}
+
 private class PendingDownloadRequest(
     val song: MediaMetadata,
     private val qualities: List<String>,
 ) {
     private var qualityIndex = 0
+    private var directLinkRetries = 0
+
+    /** 实际解析到的音质（成功后用于降档提示） */
+    var actualQuality: String? = null
 
     val currentQuality: String
         get() = qualities[qualityIndex]
+
+    /** 用户最初请求的音质（用于对比是否发生降档） */
+    val requestedQuality: String
+        get() = qualities.first()
 
     @Synchronized
     fun moveToNextQuality(): Boolean {
         if (qualityIndex >= qualities.lastIndex) return false
         qualityIndex++
         return true
+    }
+
+    /** 直链过期后重建地址的机会（每任务一次，防止死循环） */
+    @Synchronized
+    fun canRetryDirectLink(): Boolean = directLinkRetries < 1
+
+    @Synchronized
+    fun markDirectLinkRetry() {
+        directLinkRetries++
     }
 }
 

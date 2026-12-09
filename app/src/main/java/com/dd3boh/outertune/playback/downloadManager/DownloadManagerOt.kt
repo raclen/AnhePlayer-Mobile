@@ -34,6 +34,9 @@ sealed class DownloadEvent {
 
 class DownloadHttpException(val responseCode: Int) : IOException("HTTP $responseCode")
 
+/** 下载内容不是可识别的音频：错误页、加密容器或空文件 */
+class DownloadInvalidContentException(message: String) : IOException(message)
+
 class DownloadManagerOt(
     private val local: DownloadDirectoryManagerOt,
     private val stagingDir: File,
@@ -77,6 +80,18 @@ class DownloadManagerOt(
                 .header("User-Agent", DOWNLOAD_USER_AGENT)
                 .header("Accept", "*/*")
                 .build()
+            // 拒绝平台加密容器直链（下载回来无法播放，也无法写入标签）
+            val urlPath = request.url.encodedPath.lowercase(java.util.Locale.ROOT)
+            if (ENCRYPTED_EXTENSIONS.any { urlPath.endsWith(it) }) {
+                _events.tryEmit(
+                    DownloadEvent.Failure(
+                        mediaId,
+                        DownloadInvalidContentException("音源返回加密格式，已拒绝下载"),
+                    ),
+                )
+                jobs.remove(mediaId)
+                return@launch
+            }
             var rawTempFile: File? = null
             var stagedFile: File? = null
             var taggedFile: File? = null
@@ -136,10 +151,17 @@ class DownloadManagerOt(
                 }
 
                 val tempFile = rawTempFile ?: throw IOException("Missing temporary download file")
+                if (tempFile.length() < 4L) {
+                    throw DownloadInvalidContentException("下载文件为空或过短")
+                }
                 val header = tempFile.inputStream().use { input ->
                     val buf = ByteArray(16)
                     val read = input.read(buf)
                     if (read > 0) buf.copyOf(read) else ByteArray(0)
+                }
+                // 严格校验：只接受已知音频魔数，拒绝错误页、加密数据与空文件
+                if (!AudioFormatDetector.hasAudioMagic(header, contentType)) {
+                    throw DownloadInvalidContentException("下载内容不是有效音频（可能是加密格式或错误页）")
                 }
                 val realExtension = AudioFormatDetector.detectExtension(
                     headerBytes = header,
@@ -263,6 +285,12 @@ class DownloadManagerOt(
 
         private const val DOWNLOAD_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+
+        /** 平台加密容器扩展名：即使服务器忽略请求直接返回，也拒绝写入用户目录 */
+        private val ENCRYPTED_EXTENSIONS = listOf(
+            ".mflac", ".mflac0", ".mgg", ".mgg1", ".mggl", ".mmp4",
+            ".qmcflac", ".qmcogg", ".qmc0", ".qmc2", ".qmc3", ".ncm", ".kwm",
+        )
     }
 }
 

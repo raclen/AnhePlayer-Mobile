@@ -138,6 +138,7 @@ import com.dd3boh.outertune.db.MusicDatabase
 import com.dd3boh.outertune.extensions.tabMode
 import com.dd3boh.outertune.playback.DownloadMetadataWarning
 import com.dd3boh.outertune.playback.DownloadUtil
+import com.dd3boh.outertune.playback.downloadQualityDisplayName
 import com.dd3boh.outertune.playback.MediaControllerViewModel
 import com.dd3boh.outertune.playback.MusicService
 import com.dd3boh.outertune.playback.PlayerConnection
@@ -438,6 +439,22 @@ class MainActivity : ComponentActivity() {
                     }
                     snackbarHostState.showSnackbar(
                         message = getString(R.string.download_metadata_partial, notice.title, getString(part)),
+                        withDismissAction = true,
+                        duration = SnackbarDuration.Long,
+                    )
+                }
+            }
+
+            LaunchedEffect(Unit) {
+                downloadUtil.downloadQualityNotices.collect { notice ->
+                    snapshotFlow { isActivityResumed && hasActivityWindowFocus }.first { it }
+                    snackbarHostState.showSnackbar(
+                        message = getString(
+                            R.string.download_quality_fallback,
+                            notice.title,
+                            downloadQualityDisplayName(notice.actualQuality),
+                            downloadQualityDisplayName(notice.requestedQuality),
+                        ),
                         withDismissAction = true,
                         duration = SnackbarDuration.Long,
                     )

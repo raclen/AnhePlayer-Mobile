@@ -19,6 +19,12 @@ internal object AudioFormatDetector {
         return normalizeExtension(fallbackExtension)
     }
 
+    /** 严格校验：文件头是否为已知音频容器（用于下载完成后拒绝错误页/加密格式/空文件） */
+    fun hasAudioMagic(headerBytes: ByteArray, contentType: String? = null): Boolean {
+        if (headerBytes.size < 4) return false
+        return detectByMagic(headerBytes, contentType) != null
+    }
+
     fun mimeTypeForExtension(extension: String): String = when (extension.removePrefix(".").lowercase(Locale.ROOT)) {
         "flac" -> "audio/flac"
         "mp3" -> "audio/mpeg"

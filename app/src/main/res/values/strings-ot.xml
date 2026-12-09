@@ -265,6 +265,8 @@
     <string name="download_error_timeout">连接超时</string>
     <string name="download_error_no_directory">未设置下载目录，请先在设置里选择</string>
     <string name="download_error_save">文件保存失败</string>
+    <string name="download_error_invalid_content">下载内容不是有效音频（可能是加密格式或错误页）</string>
+    <string name="download_quality_fallback">《%1$s》按 %2$s 音质保存（请求 %3$s）</string>
     <string name="clear_downloads_confirm">确定要移除所有下载内容吗？只会移除主下载文件夹中的下载内容。</string>
     <string name="clear_image_cache_confirm">确定要清除图像缓存吗？所有现有相册缩略图都将被删除。</string>
     <string name="dl_calculate_size">点击以计算下载大小</string>

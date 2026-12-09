@@ -176,12 +176,15 @@ object RadioPlayerManager {
                         }
                         Player.STATE_READY -> {
                             stopStallWatchdog()
-                            if (player.playWhenReady) {
-                                _playbackState.value = RadioPlaybackState.PLAYING
-                                retryCount = 0
-                                retryJob?.cancel()
-                            } else {
-                                _playbackState.value = RadioPlaybackState.PAUSED
+                            when {
+                                player.isPlaying -> {
+                                    _playbackState.value = RadioPlaybackState.PLAYING
+                                    retryCount = 0
+                                    retryJob?.cancel()
+                                }
+                                // 已就绪但尚未真正出声：保持缓冲态，等 onIsPlayingChanged 确认起播后再算成功
+                                player.playWhenReady -> _playbackState.value = RadioPlaybackState.BUFFERING
+                                else -> _playbackState.value = RadioPlaybackState.PAUSED
                             }
                             _errorMessage.value = null
                         }
@@ -195,6 +198,17 @@ object RadioPlayerManager {
                                 _playbackState.value = RadioPlaybackState.IDLE
                             }
                         }
+                    }
+                }
+
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    // 真正开始出声才确认起播成功并清零重试预算，
+                    // 避免「已就绪但音频未起播」时提前重置预算造成无限重连
+                    if (isPlaying) {
+                        _playbackState.value = RadioPlaybackState.PLAYING
+                        retryCount = 0
+                        retryJob?.cancel()
+                        _errorMessage.value = null
                     }
                 }
 
@@ -529,8 +543,15 @@ object RadioPlayerManager {
             // 处于缓冲状态持续超过 25 秒，通常说明底层 TCP socket 已假死（如息屏断网或弱网挂起）
             delay(25_000L)
             if (_playbackState.value == RadioPlaybackState.BUFFERING && exoPlayer?.playWhenReady == true) {
-                AppLogManager.w(TAG, "Radio buffering stalled for 25s, recovering connection...")
-                _errorMessage.value = "缓冲超时，正在重连..."
+                // 看门狗重连与错误重试共用同一预算，防止反复缓冲-重连无限循环
+                if (retryCount >= MAX_RETRIES) {
+                    _playbackState.value = RadioPlaybackState.ERROR
+                    _errorMessage.value = "多次重连失败，请检查网络或切换电台"
+                    return@launch
+                }
+                retryCount++
+                AppLogManager.w(TAG, "Radio buffering stalled for 25s, recovering connection (attempt $retryCount/$MAX_RETRIES)...")
+                _errorMessage.value = "缓冲超时，正在重连 ($retryCount/$MAX_RETRIES)..."
                 play(station, isRetry = true)
             }
         }

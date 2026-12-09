@@ -224,6 +224,13 @@ class MusicService : MediaLibraryService(),
     )
     private val conceptStreams = java.util.concurrent.ConcurrentHashMap<String, ConceptStreamCache>()
     private val conceptRetries = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    /** 在线歌曲解析出的流地址缓存（30 分钟），过期由 onPlayerError 清理后重新解析 */
+    private val songUrlCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
+
+    /** 直链过期后重新解析地址的次数（每首歌一次，防止死循环） */
+    private val sourceUrlRetries = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
     private var previousTransitionId: String? = null
 
     val playbackErrorDialogInfo = MutableStateFlow<com.dd3boh.outertune.models.PlaybackErrorDialogInfo?>(null)
@@ -739,7 +746,6 @@ class MusicService : MediaLibraryService(),
     }
 
     private fun createDataSourceFactory(): DataSource.Factory {
-        val songUrlCache = HashMap<String, Pair<String, Long>>()
         val cacheFactory = createCacheDataSource()
         val onlineFactory = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(OkHttpClient.Builder().build()))
         val routingFactory = DataSource.Factory {
@@ -996,6 +1002,35 @@ class MusicService : MediaLibraryService(),
             }
         }
 
+        // 洛雪在线歌曲直链过期（401/403/410）：清除缓存的过期地址并重新解析一次
+        val invalidResponse = generateSequence(error.cause) { it.cause }
+            .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+            .firstOrNull()
+        val errorMetadata = currentMediaMetadata.value
+        val errorMediaId = errorMetadata?.id
+        if (invalidResponse != null &&
+            invalidResponse.responseCode in EXPIRED_DIRECT_LINK_CODES &&
+            errorMediaId != null &&
+            errorMetadata != null &&
+            errorMetadata.source != null &&
+            !com.dd3boh.outertune.source.SourceCapabilities.isConcept(errorMetadata.source)
+        ) {
+            val attempts = sourceUrlRetries[errorMediaId] ?: 0
+            if (attempts < 1) {
+                sourceUrlRetries[errorMediaId] = attempts + 1
+                AppLogManager.w(
+                    TAG,
+                    "在线播放直链过期（${invalidResponse.responseCode}），重新解析播放地址：$errorMediaId",
+                )
+                songUrlCache.remove(errorMediaId)
+                val position = player.currentPosition.coerceAtLeast(0L)
+                player.prepare()
+                player.seekTo(position)
+                player.play()
+                return
+            }
+        }
+
         // wait for reconnection
         val isConnectionError = (error.cause?.cause is PlaybackException)
                 && (error.cause?.cause as PlaybackException).errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
@@ -1003,7 +1038,6 @@ class MusicService : MediaLibraryService(),
             waitOnNetworkError()
             return
         }
-
         if (dataStore.get(SkipOnErrorKey, false)) {
             skipOnError(error)
         } else {
@@ -1021,6 +1055,8 @@ class MusicService : MediaLibraryService(),
     override fun onIsPlayingChanged(isPlaying: Boolean) {
         if (isPlaying) {
             playbackErrorDialogInfo.value = null
+            // 真正出声后清除该曲的直链重试计数，下次过期可再次自动恢复
+            currentMediaMetadata.value?.id?.let { sourceUrlRetries.remove(it) }
         }
         if (!isPlaying && player.currentMediaItem != null) {
             val pos = player.currentPosition
@@ -1259,6 +1295,9 @@ class MusicService : MediaLibraryService(),
         const val CHUNK_LENGTH = 512 * 1024L
 
         const val COMMAND_GET_BINDER = "GET_BINDER"
+
+        /** 直链过期的状态码：清缓存并重新解析，而不是按普通播放错误处理 */
+        private val EXPIRED_DIRECT_LINK_CODES = setOf(401, 403, 410)
     }
 }
 
