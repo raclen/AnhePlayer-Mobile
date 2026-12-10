@@ -64,6 +64,8 @@ jobs:
       # 共用 WMA 组件只按发布 ABI 构建；main 的 Kotlin/单测路径不进入这里。
       - name: Build shared WMA native libraries
         if: env.BUILD_DEBUG_APK == 'true'
+        env:
+          ANDROID_NDK_HOME: /usr/local/lib/android/sdk/ndk/29.0.13113456
         run: |
           bash native/wma/build.sh android-arm64-v8a
           bash native/wma/build.sh android-armeabi-v7a
