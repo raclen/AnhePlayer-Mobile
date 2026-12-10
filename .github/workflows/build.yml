@@ -61,6 +61,13 @@ jobs:
           /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --channel=1 --install "cmake;3.31.6" "ndk;29.0.13113456"
           /usr/local/lib/android/sdk/cmake/3.31.6/bin/cmake --version
 
+      # 共用 WMA 组件只按发布 ABI 构建；main 的 Kotlin/单测路径不进入这里。
+      - name: Build shared WMA native libraries
+        if: env.BUILD_DEBUG_APK == 'true'
+        run: |
+          bash native/wma/build.sh android-arm64-v8a
+          bash native/wma/build.sh android-armeabi-v7a
+
       - name: Compile main and run jvm tests
         if: env.BUILD_DEBUG_APK == 'false'
         run: ./gradlew :app:compileCoreDebugKotlin :app:testCoreDebugUnitTest --no-daemon -Dkotlin.incremental=false --stacktrace -DskipFormatKtlint
@@ -68,6 +75,10 @@ jobs:
       - name: Build debug APK and run jvm tests
         if: env.BUILD_DEBUG_APK == 'true'
         run: ./gradlew assembleCoreDebug testCoreDebugUnitTest --stacktrace -DskipFormatKtlint
+
+      - name: Verify WMA native libraries and notices in both debug APKs
+        if: env.BUILD_DEBUG_APK == 'true'
+        run: python3 wma/verify-apks.py app/build/outputs/apk/core/debug
 
       - name: Run Android Lint
         if: env.BUILD_DEBUG_APK == 'true'

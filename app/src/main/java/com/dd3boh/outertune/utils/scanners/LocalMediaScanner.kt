@@ -13,6 +13,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.os.ext.SdkExtensions
 import android.provider.MediaStore
 import android.util.Log
@@ -47,6 +48,8 @@ import com.dd3boh.outertune.models.DirectoryTree
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.models.SongTempData
 import com.dd3boh.outertune.models.toMediaMetadata
+import com.dd3boh.outertune.playback.wma.DocumentWmaInput
+import com.dd3boh.outertune.playback.wma.isWmaName
 import com.dd3boh.outertune.ui.utils.ARTIST_SEPARATORS
 import com.dd3boh.outertune.ui.utils.MEDIA_PERMISSION_LEVEL
 import com.dd3boh.outertune.utils.closestAlbumMatch
@@ -54,6 +57,7 @@ import com.dd3boh.outertune.utils.closestMatch
 import com.dd3boh.outertune.utils.dataStore
 import com.dd3boh.outertune.utils.lmScannerCoroutine
 import com.dd3boh.outertune.utils.reportException
+import com.dd3boh.wma.WmaException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -76,6 +80,9 @@ private const val MIN_LOCAL_AUDIO_DURATION_SECONDS = 30
 
 class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
     private val TAG = LocalMediaScanner::class.simpleName.toString()
+    private val wmaTags = TagLibScanner()
+    // 只在当前扫描中保存已授权文档；持久化仍沿用原始 localPath。
+    private var wmaDocuments: Map<String, Uri> = emptyMap()
     private var advancedScannerImpl: MetadataScanner = when (scannerImpl) {
         ScannerImpl.TAGLIB -> TagLibScanner()
         ScannerImpl.FFMPEG_EXT -> if (ENABLE_FFMETADATAEX) FFmpegScanner() else TagLibScanner()
@@ -98,6 +105,17 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
     ): SongTempData {
         val path = file.absolutePath
         try {
+            if (isWmaName(file.name)) {
+                val document = wmaDocuments[path]
+                return wmaTags.readMetadata(file) {
+                    if (document == null) {
+                        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+                    } else {
+                        context.contentResolver.openFileDescriptor(document, "r")
+                            ?: throw IOException("无法打开授权的 WMA 文件")
+                    }
+                }
+            }
             if (!file.exists()) throw IOException("File not found")
 
             // decide which scanner to use
@@ -111,7 +129,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
             return ffmpegData
         } catch (e: Exception) {
             when (e) {
-                is IOException, is IllegalArgumentException, is IllegalStateException -> {
+                is IOException, is IllegalArgumentException, is IllegalStateException, is SecurityException -> {
                     if (SCANNER_DEBUG) {
                         e.printStackTrace()
                     }
@@ -167,6 +185,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
 
         val scanPaths = uriListFromString(scanPaths)
         val excludedScanPaths = uriListFromString(excludedScanPaths)
+        wmaDocuments = emptyMap()
 
         // 用户没配置扫描路径时，用内置默认目录（Music / Download）扫一遍，开箱即用
         val files = if (scanPaths.isEmpty()) {
@@ -176,12 +195,34 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                 excluded.isExcluded(file.path, null)
             }
         } else {
-            getScanFiles(scanPaths, excludedScanPaths, context).mapNotNull { fileFromUri(context, it) }
+            val documents = getScanFiles(scanPaths, excludedScanPaths, context)
+            val wmaFiles = registerWmaDocuments(documents)
+            documents.mapNotNull { fileFromUri(context, it) } + wmaFiles
         }
 
         scannerState.value = 0
         Log.i(TAG, "------------ SCAN: Finished Full Scanner ------------")
-        return files.filter { it.scanSizeBytes() != null }.distinct()
+        return files.filter { it.scanSizeBytes() != null || it.absolutePath in wmaDocuments }.distinct()
+    }
+
+    private fun registerWmaDocuments(documents: List<Uri>): List<File> {
+        val readable = linkedSetOf<File>()
+        val needsGrant = mutableMapOf<String, Uri>()
+        for (document in documents) {
+            val file = fileFromUri(context, document) ?: continue
+            if (!isWmaName(file.name) || file.path.contains("${File.separator}.")) continue
+            if (file.scanSizeBytes() == null) {
+                try {
+                    DocumentWmaInput(file.absolutePath, context.contentResolver, document).revision()
+                } catch (_: WmaException) {
+                    continue
+                }
+                needsGrant[file.absolutePath] = document
+            }
+            readable.add(file)
+        }
+        wmaDocuments = needsGrant
+        return readable.toList()
     }
 
     /**
@@ -714,8 +755,8 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
 
 
         val contentResolver: ContentResolver = context.contentResolver
-        val selectionBuilder = StringBuilder("${MediaStore.Audio.Media.IS_MUSIC} != 0")
-        val selectionArgs = mutableListOf<String>()
+        val selectionBuilder = StringBuilder("(${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.DATA} LIKE ?)")
+        val selectionArgs = mutableListOf("%.wma")
         // 未配置扫描路径时，用内置默认目录（Music / Download）
         val effectiveScanDirs = if (scanPaths.isEmpty()) {
             DEFAULT_MEDIA_DIRS.map { "/storage/emulated/0/$it" }
@@ -733,6 +774,8 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
         }
         selectionBuilder.append(")")
         val selection = selectionBuilder.toString()
+        val indexedWma = linkedSetOf<File>()
+        wmaDocuments = emptyMap()
 
         // Query for audio files
         val cursor = contentResolver.query(
@@ -774,7 +817,12 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                 currentCoroutineContext().ensureActive()
                 val path = cursor.getString(pathColumn) ?: continue
                 if (excludedFilter.isExcluded(path, null)) continue
-                val sizeBytes = File(path).scanSizeBytes() ?: continue
+                val file = File(path)
+                val sizeBytes = file.scanSizeBytes() ?: continue
+                if (isWmaName(file.name)) {
+                    indexedWma.add(file)
+                    continue
+                }
                 val id = SongEntity.generateSongId()
                 val name = cursor.getString(nameColumn) // file name
                 var title = cursor.getString(titleColumn) // song title
@@ -875,6 +923,19 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                         )
                     )
                 )
+            }
+        }
+
+        // 系统未归类为音乐的 WMA 仍可能在已授权目录中；只给 WMA 补这条扫描路径。
+        if (scanPaths.isNotEmpty()) {
+            indexedWma.addAll(registerWmaDocuments(getScanFiles(scanPaths, excludedScanPaths, context)))
+        }
+        for (file in indexedWma) {
+            currentCoroutineContext().ensureActive()
+            try {
+                mediaStoreSongs.add(advancedScan(file))
+            } catch (_: InvalidAudioFileException) {
+                // 损坏或不可读的单个文件不影响同目录的其他歌曲。
             }
         }
 

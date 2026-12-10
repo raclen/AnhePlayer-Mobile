@@ -50,6 +50,15 @@ jobs:
           /usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager --channel=1 --install "cmake;3.31.6" "ndk;29.0.13113456"
           /usr/local/lib/android/sdk/cmake/3.31.6/bin/cmake --version
 
+      - name: Build shared WMA native libraries
+        run: |
+          bash native/wma/build.sh android-arm64-v8a
+          bash native/wma/build.sh android-armeabi-v7a
+
+      # LGPL/GPL 合规：随 Release 提供对应 FFmpeg 源码归档。
+      - name: Package shared WMA source archive
+        run: bash native/wma/build.sh source
+
       - name: Setup signing configs
         if: env.HAS_RELEASE_SIGNING == 'true'
         run: |
@@ -67,6 +76,9 @@ jobs:
 
       - name: Build core release APK
         run: ./gradlew assembleCoreRelease
+
+      - name: Verify WMA native libraries and notices in both release APKs
+        run: python3 wma/verify-apks.py app/build/outputs/apk/core/release
 
       # 只留在本次 Actions 构建中，供按堆栈里的 r8-map-id 核对后使用 retrace。
       - name: Archive matching R8 mapping
@@ -141,5 +153,6 @@ jobs:
           body_path: release_notes.md
           files: |
             app/build/outputs/apk/core/release/*.apk
+            native/wma/.build/anhe-wma-source-ffmpeg-8.1.4.tar.xz
         env:
           GITHUB_TOKEN: ${{ secrets.REL_TOKEN || github.token }}

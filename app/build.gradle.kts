@@ -30,8 +30,8 @@ android {
         applicationId = "com.dd3boh.outertune"
         minSdk = 24
         targetSdk = 36
-        versionCode = 271
-        versionName = "2.0.71"
+        versionCode = 272
+        versionName = "2.0.72"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -236,12 +236,41 @@ android {
     }
 }
 
+// 共用 WMA 组件（FFmpeg 8.1.4）的第三方声明随包分发；文件由仓库 native/wma 提供。
+val wmaNoticeSource = rootProject.file("native/wma")
+val wmaNoticeOutput = layout.buildDirectory.dir("generated/wma-notices").get().asFile
+val generateWmaNotices = tasks.register("generateWmaNotices") {
+    val source = wmaNoticeSource
+    val output = wmaNoticeOutput
+    inputs.files(
+        source.resolve("NOTICE.md"),
+        source.resolve("LICENSE.LGPL-3.0"),
+        source.resolve("LICENSE.GPL-3.0"),
+    )
+    outputs.dir(output)
+    doLast {
+        val target = output.resolve("licenses")
+        target.mkdirs()
+        listOf(
+            "NOTICE.md" to "anhe-wma-NOTICE.md",
+            "LICENSE.LGPL-3.0" to "anhe-wma-LGPL-3.0.txt",
+            "LICENSE.GPL-3.0" to "anhe-wma-GPL-3.0.txt",
+        ).forEach { (from, to) ->
+            source.resolve(from).copyTo(target.resolve(to), overwrite = true)
+        }
+    }
+}
+android.sourceSets.getByName("main").assets.srcDir(wmaNoticeOutput)
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(generateWmaNotices) }
+
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {
     testImplementation(libs.junit)
+
+    implementation(project(":wma"))
 
     implementation(libs.guava)
     implementation(libs.coroutines.guava)

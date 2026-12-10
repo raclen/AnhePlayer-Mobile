@@ -39,7 +39,7 @@ AnhePlayer 可以播放手机里的音乐、导入洛雪歌单、浏览免登录
 
 | 入口 | 能做什么 | 播放需要什么 |
 | --- | --- | --- |
-| 本地音乐 | 按文件夹浏览 MP3、FLAC、OGG 等音乐；搜索歌名、歌手或专辑。重新扫描会从曲库移除失效条目，不删除磁盘文件。 | 手机里可读取的音频文件；不需要账号或音源脚本。 |
+| 本地音乐 | 按文件夹浏览 MP3、FLAC、OGG、WMA 等音乐；搜索歌名、歌手或专辑。重新扫描会从曲库移除失效条目，不删除磁盘文件。 | 手机里可读取的音频文件；不需要账号或音源脚本。WMA 首次播放会转成 PCM WAV 缓存。 |
 | 搜索 | 本地匹配优先；在线一次查一个平台。酷狗、网易云、QQ 音乐和酷我可搜歌曲或歌单并翻页，汽水仅提供首屏歌曲。 | 搜索不需要脚本；播放或下载在线歌曲需要支持该平台的洛雪音源。 |
 | 排行榜／热门歌单 | 从抽屉「在线」进入，不登录就能切换酷狗、网易云、QQ 音乐；热门歌单可按标签或「全部分类」筛选。 | 使用洛雪音源，不需要登录酷狗概念版账号。 |
 | 网易云推荐 | 扫码、内嵌网页登录或手动输入 Cookie 后，查看私人雷达、每日推荐和私人漫游/FM。 | 登录用于获取推荐；播放需支持网易云的洛雪音源，不会因此解锁会员音频。 |
@@ -50,6 +50,7 @@ AnhePlayer 可以播放手机里的音乐、导入洛雪歌单、浏览免登录
 
 - **启动首页：** 在 **设置 → 播放与界面 → 启动首页** 选择本地音乐（默认）、歌单、排行榜、热门歌单、网易云推荐、酷狗专区或电台。下次全新打开时生效，从后台返回不跳页。已隐藏的入口不能选；如果隐藏了原先选好的首页，下次启动会打开本地音乐。
 - **播放器：** 支持后台播放与媒体通知、多队列与重启恢复、Android Auto、均衡器、速度和音调调整。Material 3 界面可切换浅色／深色主题。优先读取本地音乐内嵌封面与歌词；没有内嵌歌词时，再按设置查找同目录或在线歌词，支持 LRC、TTML 等格式。
+- **本地 WMA：** 支持未加密的 WMA Standard、Pro 和 Lossless。系统未索引时，可在设置里添加文件所在的本机扫描目录（不新增权限）。首次播放在应用内生成 PCM WAV 缓存（最多 512 MiB），不会修改原文件或改变歌曲 ID，也不会清理正在读取的缓存。DRM、损坏或超限文件会提示原因。
 - **电台偏好：** 地区从电台首页选择，不需要定位权限。**设置 → 电台设置** 保留后台播放和自动重连选项；地区与分类不筛掉收藏。旧收藏保留，新国内电台收藏仅保存在本机，不混入桌面端的旧电台同步格式。
 - **更新与诊断：** 在 **关于** 页检查更新，按设备架构后台下载 APK，校验包名、版本、签名及可用的 SHA-256 后交给系统安装器。在 **设置 → 日志与错误排查** 可查看或复制崩溃记录和最近 20 条运行日志。
 
@@ -161,6 +162,17 @@ PowerShell 下设置同名环境变量，并使用 `./gradlew.bat` 执行对应�
 - PR、canary 与手动触发保留 Debug 构建流程。
 - 推送 `v*` tag 会触发正式构建，并根据 [CHANGELOG.md](./CHANGELOG.md) 的对应版本段落发布 GitHub Release。
 
+### 共用 WMA 原生组件
+
+`wma/` 是薄 JNI 模块，静态链接仓库根目录 `native/wma/` 的共用 C 组件（FFmpeg 8.1.4，只启用 ASF/WMA 解码与 FLAC/WAV 输出）。打包前需先构建对应 ABI 的静态库：
+
+```bash
+bash native/wma/build.sh android-arm64-v8a
+bash native/wma/build.sh android-armeabi-v7a
+```
+
+未配置 `native/wma/.build` 时 `:wma` 的 CMake 会直接报错提示命令。`bash native/wma/build.sh source` 生成对应 FFmpeg 源码归档，正式/预发布会随 Release 一并上传。
+
 ## 项目状态
 
 YouTube/InnerTube 登录、浏览、推荐、同步、队列、播放解析及构建模块均已移除，构建不再包含 `:innertube`。新增在线能力通过统一来源边界接入，不将平台专属类型传播到 UI 和播放队列。
@@ -183,12 +195,16 @@ app/src/main/java/com/dd3boh/outertune/
   db/                 Room 数据库和队列持久化
 app/src/main/assets/script/
   user-api-preload.js  洛雪 API 兼容桥接
+wma/                   WMA 薄 JNI 与 CMake（消费 native/wma 产物）
+native/wma/            共用 WMA C 组件与构建脚本（主代理维护）
 media/                本地 Media3 定制模块
 ```
 
 ## 许可证与致谢
 
 本项目沿用原 OuterTune/InnerTune 代码的 GPL-3.0 许可证。具体版权和第三方依赖请查看应用内开源许可页面及各模块源码头部声明。
+
+本地 WMA 解码使用共用 C 组件静态链接的 FFmpeg 8.1.4（LGPL-3.0-or-later，未启用 GPL 或 nonfree 组件）。完整声明与许可证文本随 APK 放在 `assets/licenses/anhe-wma-*`，对应源码归档随 Release 提供（`anhe-wma-source-ffmpeg-8.1.4.tar.xz`）。
 
 - [OuterTune](https://github.com/OuterTune/OuterTune)
 - [InnerTune](https://github.com/z-huang/InnerTune)

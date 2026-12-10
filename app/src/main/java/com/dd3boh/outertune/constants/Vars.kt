@@ -62,9 +62,10 @@ val DEFAULT_PLAYER_BACKGROUND =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PlayerBackgroundStyle.BLUR else PlayerBackgroundStyle.GRADIENT
 
 val scannerWhitelistExts = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-    listOf("dsf", "dff", "xm", "mod", "tta", "ape", "wv")
+    // WMA 在 SAF 里常被标成 application/octet-stream，靠扩展名补进扫描候选。
+    listOf("wma", "dsf", "dff", "xm", "mod", "tta", "ape", "wv")
 } else {
-    listOf("opus", "dsf", "dff", "xm", "mod", "tta", "ape", "wv")
+    listOf("wma", "opus", "dsf", "dff", "xm", "mod", "tta", "ape", "wv")
 }
 
 // true will not use multithreading for scanner

@@ -24,6 +24,7 @@ import com.dd3boh.outertune.ui.utils.ARTIST_SEPARATORS
 import com.dd3boh.outertune.ui.utils.EXTRACTOR_TAG
 import com.kyant.taglib.TagLib
 import java.io.File
+import java.io.IOException
 import java.lang.Integer.parseInt
 import java.time.Instant
 import java.time.LocalDate
@@ -39,10 +40,14 @@ class TagLibScanner : MetadataScanner {
      * @param file Full file path
      */
     override suspend fun getAllMetadataFromFile(file: File): SongTempData {
+        return readMetadata(file) { ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY) }
+    }
+
+    internal fun readMetadata(file: File, open: () -> ParcelFileDescriptor): SongTempData {
         if (EXTRACTOR_DEBUG)
             Log.v(EXTRACTOR_TAG, "Starting Full Extractor session on: ${file.absolutePath}")
 
-        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+        open().use { fd ->
             val songId = SongEntity.generateSongId()
             var rawTitle: String? = null
             var albumName: String? = null
@@ -65,7 +70,8 @@ class TagLibScanner : MetadataScanner {
 
 
             // Read audio properties
-            val audioProperties = TagLib.getAudioProperties(fd.dup().detachFd())!!
+            val audioProperties = TagLib.getAudioProperties(fd.dup().detachFd())
+                ?: throw IOException("无法读取音频属性")
             rawDuration = audioProperties.length
             channels = audioProperties.channels
             sampleRate = audioProperties.sampleRate
@@ -74,7 +80,7 @@ class TagLibScanner : MetadataScanner {
 
 
             // Read metadata
-            val metadata = TagLib.getMetadata(fd = fd.dup().detachFd(), readPictures = false)!!
+            val metadata = TagLib.getMetadata(fd = fd.dup().detachFd(), readPictures = false)
 
             /**
              * I have never seen such incomprehensible behaviour, and believe me, I have seen some
@@ -83,7 +89,7 @@ class TagLibScanner : MetadataScanner {
              * Why the everylovingfuck does this not work when you try to for each key????  but for
              * some assbackwards reason this mess works????? So much for trying to write optimized code
              */
-            metadata.propertyMap.forEach { key, value ->
+            metadata?.propertyMap?.forEach { key, value ->
                 value.forEach {
                     if (EXTRACTOR_DEBUG && DEBUG_SAVE_OUTPUT) {
                         allData += "\n$key: $it"

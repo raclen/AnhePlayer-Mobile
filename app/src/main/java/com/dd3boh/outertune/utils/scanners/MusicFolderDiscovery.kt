@@ -16,6 +16,7 @@ import android.provider.MediaStore
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import com.dd3boh.outertune.constants.scannerWhitelistExts
+import com.dd3boh.outertune.playback.wma.isWmaName
 import com.dd3boh.outertune.utils.reportException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -361,6 +362,8 @@ object MusicFolderDiscovery {
  * 是否为扫描器认可的音频文件（与 LocalMediaScanner.getScanFiles 的判定规则一致）
  */
 fun isAudioDocumentFile(file: DocumentFile): Boolean {
+    // 部分系统把授权目录里的 WMA 标成通用 MIME，或不返回 MIME。
+    if (file.name?.let(::isWmaName) == true) return true
     val mime = file.type ?: return false
     if (!mime.startsWith("audio") && file.name?.substringAfterLast('.') !in scannerWhitelistExts) {
         return false

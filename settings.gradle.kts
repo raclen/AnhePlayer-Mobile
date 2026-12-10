@@ -15,6 +15,7 @@ include(":lrclib")
 include(":material-color-utilities")
 include(":ffMetadataEx")
 include(":taglib")
+include(":wma")
 
 includeBuild(file("media").toPath().toRealPath().toAbsolutePath().toString()) {
     dependencySubstitution {

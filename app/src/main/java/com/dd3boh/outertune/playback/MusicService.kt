@@ -90,6 +90,7 @@ import com.dd3boh.outertune.constants.PersistentQueueKey
 import com.dd3boh.outertune.constants.PlaybackErrorDialogDismissedDayKey
 import com.dd3boh.outertune.constants.PlayerVolumeKey
 import com.dd3boh.outertune.constants.RepeatModeKey
+import com.dd3boh.outertune.constants.ScanPathsKey
 import com.dd3boh.outertune.constants.ShuffleModeKey
 import com.dd3boh.outertune.constants.SkipOnErrorKey
 import com.dd3boh.outertune.constants.SkipSilenceKey
@@ -112,6 +113,12 @@ import com.dd3boh.outertune.models.MultiQueueObject
 import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.playback.queues.Queue
+import com.dd3boh.outertune.playback.wma.DocumentWmaInput
+import com.dd3boh.outertune.playback.wma.FileWmaInput
+import com.dd3boh.outertune.playback.wma.WmaPlaybackCache
+import com.dd3boh.outertune.playback.wma.WmaPlaybackDataSource
+import com.dd3boh.outertune.playback.wma.authorizedWmaDocument
+import com.dd3boh.outertune.playback.wma.isWmaName
 import com.dd3boh.outertune.source.PlaybackUrlResolutionException
 import com.dd3boh.outertune.source.SourceCapabilities
 import com.dd3boh.outertune.source.SourceResolver
@@ -123,6 +130,10 @@ import com.dd3boh.outertune.utils.enumPreference
 import com.dd3boh.outertune.utils.get
 import com.dd3boh.outertune.utils.playerCoroutine
 import com.dd3boh.outertune.utils.reportException
+import com.dd3boh.outertune.utils.scanners.uriListFromString
+import com.dd3boh.wma.JniWmaPreparer
+import com.dd3boh.wma.WmaException
+import com.dd3boh.wma.WmaFailure
 import com.google.common.util.concurrent.MoreExecutors
 import dagger.hilt.android.AndroidEntryPoint
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
@@ -191,6 +202,11 @@ class MusicService : MediaLibraryService(),
     @Inject
     @PlayerCache
     lateinit var playerCache: SimpleCache
+
+    // 本地 WMA 首播缓存：512 MiB LRU，失败或取消都不发布半成品。
+    private val wmaPlaybackCache by lazy {
+        WmaPlaybackCache(JniWmaPreparer, File(cacheDir, "wma-pcm"))
+    }
 
     lateinit var player: ExoPlayer
     lateinit var equalizerController: EqualizerController
@@ -754,7 +770,10 @@ class MusicService : MediaLibraryService(),
         val cacheFactory = createCacheDataSource()
         val onlineFactory = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(OkHttpClient.Builder().build()))
         val routingFactory = DataSource.Factory {
-            KugouRoutingDataSource(cacheFactory.createDataSource(), onlineFactory.createDataSource())
+            WmaPlaybackDataSource(
+                KugouRoutingDataSource(cacheFactory.createDataSource(), onlineFactory.createDataSource()),
+                wmaPlaybackCache,
+            )
         }
         return ResolvingDataSource.Factory(routingFactory) { dataSpec ->
             val mediaId = dataSpec.key ?: error("No media id")
@@ -799,6 +818,16 @@ class MusicService : MediaLibraryService(),
                 if (song.isLocal) {
                     Log.d(TAG, "PLAYING: local song")
                     val file = File(song.localPath)
+                    if (isWmaName(file.name)) {
+                        val direct = FileWmaInput(file)
+                        val input = if (file.isFile && file.canRead()) direct else {
+                            val roots = uriListFromString(dataStore.get(ScanPathsKey, ""))
+                            authorizedWmaDocument(this, file, roots)?.let { uri ->
+                                DocumentWmaInput(file.absolutePath, contentResolver, uri)
+                            } ?: direct
+                        }
+                        return@Factory dataSpec.buildUpon().setCustomData(input).build()
+                    }
                     if (!file.exists()) {
                         throw PlaybackException(
                             "File not found",
@@ -806,7 +835,6 @@ class MusicService : MediaLibraryService(),
                             PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND
                         )
                     }
-
                     return@Factory dataSpec.withUri(file.toUri())
                 }
             }
@@ -1092,6 +1120,13 @@ class MusicService : MediaLibraryService(),
         }
 
         val metadata = player.currentMetadata
+        val wmaError = generateSequence(error.cause) { it.cause }.filterIsInstance<WmaException>().firstOrNull()
+        if (wmaError != null) {
+            if (player.playWhenReady && wmaError.failure != WmaFailure.CANCELLED) {
+                handlePlaybackFailure(error, wmaError.failure.message)
+            }
+            return
+        }
         val conceptId = target.mediaId.takeIf { SourceCapabilities.isConcept(metadata?.source) }
         val lxSong = metadata != null && !metadata.isLocal && SourceCapabilities.isLx(metadata.source)
         val httpError = generateSequence(error.cause) { it.cause }.filterIsInstance<HttpDataSourceException>().firstOrNull()

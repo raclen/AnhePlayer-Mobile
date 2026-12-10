@@ -1,0 +1,6 @@
+*.sh text eol=lf
+*.c text eol=lf
+*.h text eol=lf
+*.md text eol=lf
+LICENSE.* text eol=lf
+*.wma binary
