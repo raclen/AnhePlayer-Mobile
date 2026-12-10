@@ -124,6 +124,8 @@ import com.dd3boh.outertune.constants.DEFAULT_ENABLED_TABS
 import com.dd3boh.outertune.constants.DarkMode
 import com.dd3boh.outertune.constants.DarkModeKey
 import com.dd3boh.outertune.constants.StartupPage
+import com.dd3boh.outertune.constants.ShowQishuiZoneKey
+import com.dd3boh.outertune.constants.ShowQqZoneKey
 import com.dd3boh.outertune.constants.DynamicThemeKey
 import com.dd3boh.outertune.constants.EnabledTabsKey
 import com.dd3boh.outertune.constants.HighContrastKey
@@ -176,6 +178,8 @@ import com.dd3boh.outertune.ui.screens.library.LibraryPlaylistsScreen
 import com.dd3boh.outertune.ui.screens.library.LibraryScreen
 import com.dd3boh.outertune.ui.screens.library.LibrarySongsScreen
 import com.dd3boh.outertune.ui.screens.online.NeteaseRecommendScreen
+import com.dd3boh.outertune.ui.screens.online.QishuiMusicScreen
+import com.dd3boh.outertune.ui.screens.online.QqMusicScreen
 import com.dd3boh.outertune.ui.screens.online.RecommendSheetsScreen
 import com.dd3boh.outertune.ui.screens.online.ToplistScreen
 import com.dd3boh.outertune.ui.screens.playlist.AutoPlaylistScreen
@@ -191,6 +195,7 @@ import com.dd3boh.outertune.ui.screens.settings.LibrariesScreen
 import com.dd3boh.outertune.ui.screens.settings.LocalFoldersSettings
 import com.dd3boh.outertune.ui.screens.settings.LogSettingsScreen
 import com.dd3boh.outertune.ui.screens.settings.LxSourceSettings
+import com.dd3boh.outertune.ui.screens.settings.ExtensionsSettingsScreen
 import com.dd3boh.outertune.ui.screens.settings.RadioSettingsScreen
 import com.dd3boh.outertune.ui.screens.settings.SettingsScreen
 import com.dd3boh.outertune.ui.screens.settings.StorageSettings
@@ -496,6 +501,25 @@ class MainActivity : ComponentActivity() {
 
                 val navController = rememberNavController()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
+                val showQqZone = rememberPreference(ShowQqZoneKey, StartupPage.QQ.visibleByDefault)
+                val showQishuiZone = rememberPreference(ShowQishuiZoneKey, StartupPage.QISHUI.visibleByDefault)
+                val currentEntry = navBackStackEntry
+                val currentRoute = currentEntry?.destination?.route
+                val hiddenZone = when (currentRoute) {
+                    Screens.QqMusic.route -> !showQqZone.value
+                    Screens.Qishui.route -> !showQishuiZone.value
+                    else -> !showQqZone.value && currentRoute?.startsWith("online_playlist/") == true &&
+                        currentEntry.arguments?.getString("kind") == "account" &&
+                        currentEntry.arguments?.getString("source") == "tx"
+                }
+                LaunchedEffect(currentEntry, hiddenZone) {
+                    if (hiddenZone && currentEntry != null && navController.currentBackStackEntry == currentEntry) {
+                        navController.navigate(Screens.Songs.route) {
+                            popUpTo(currentEntry.destination.id) { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    }
+                }
                 fun isRadioRoute(route: String?) = route == Screens.Radio.route || route?.substringBefore('?') == RADIO_LIST_ROUTE
                 val isRadioDestination = isRadioRoute(navBackStackEntry?.destination?.route)
                 val appBarState = rememberTopAppBarState()
@@ -700,6 +724,12 @@ class MainActivity : ComponentActivity() {
                                     composable(Screens.NeteaseRecommend.route) {
                                         NeteaseRecommendScreen(navController)
                                     }
+                                    composable(Screens.QqMusic.route) {
+                                        if (showQqZone.value) QqMusicScreen(navController)
+                                    }
+                                    composable(Screens.Qishui.route) {
+                                        if (showQishuiZone.value) QishuiMusicScreen()
+                                    }
                                     composable(Screens.Download.route) {
                                         DownloadScreen(navController)
                                     }
@@ -801,7 +831,7 @@ class MainActivity : ComponentActivity() {
                                         OnlineSearchResult(navController)
                                     }
                                     composable(
-                                        route = "online_playlist/{source}/{id}?title={title}&kind={kind}&cover={cover}&subtitle={subtitle}&description={description}",
+                                        route = "online_playlist/{source}/{id}?title={title}&kind={kind}&cover={cover}&subtitle={subtitle}&description={description}&accountScope={accountScope}",
                                         arguments = listOf(
                                             navArgument("source") { type = NavType.StringType },
                                             navArgument("id") { type = NavType.StringType },
@@ -810,9 +840,14 @@ class MainActivity : ComponentActivity() {
                                             navArgument("cover") { type = NavType.StringType; defaultValue = "" },
                                             navArgument("subtitle") { type = NavType.StringType; defaultValue = "" },
                                             navArgument("description") { type = NavType.StringType; defaultValue = "" },
+                                            navArgument("accountScope") { type = NavType.StringType; defaultValue = "" },
                                         ),
-                                    ) {
-                                        com.dd3boh.outertune.ui.screens.search.OnlinePlaylistScreen(navController, scrollBehavior)
+                                    ) { entry ->
+                                        if (showQqZone.value || entry.arguments?.getString("kind") != "account" ||
+                                            entry.arguments?.getString("source") != "tx"
+                                        ) {
+                                            com.dd3boh.outertune.ui.screens.search.OnlinePlaylistScreen(navController, scrollBehavior)
+                                        }
                                     }
                                     composable(
                                         route = "album/{albumId}",
@@ -888,6 +923,9 @@ class MainActivity : ComponentActivity() {
                                     }
                                     composable("settings/radio") {
                                         RadioSettingsScreen(navController, scrollBehavior)
+                                    }
+                                    composable("settings/extensions") {
+                                        ExtensionsSettingsScreen(navController, scrollBehavior)
                                     }
                                     composable("settings/storage") {
                                         StorageSettings(navController, scrollBehavior)

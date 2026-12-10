@@ -3,6 +3,7 @@ package com.dd3boh.outertune.ui.utils
 import androidx.navigation.NavController
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.source.kugou.KUGOU_CONCEPT_SOURCE
+import com.dd3boh.outertune.source.lx.LxPlaylistInfo
 import com.dd3boh.outertune.utils.urlEncode
 
 val NavController.canNavigateUp: Boolean
@@ -21,10 +22,14 @@ fun songSearchRoute(query: String, source: String? = null): String {
     }
 }
 
-fun onlinePlaylistRoute(playlist: com.dd3boh.outertune.source.lx.LxPlaylistInfo): String = buildString {
+fun onlinePlaylistRoute(playlist: LxPlaylistInfo): String = buildString {
     append("online_playlist/${playlist.source.sourceId}/${playlist.id.urlEncode()}?title=${playlist.name.urlEncode()}")
     appendOnlineSummary(cover = playlist.thumbnailUrl, subtitle = playlist.creator.takeIf { it.isNotBlank() }?.let { "创建者：$it" })
 }
+
+// 私人歌单详情不把账号 ID、Cookie、标题或封面写入导航状态。
+internal fun accountPlaylistRoute(playlist: LxPlaylistInfo, accountScope: String): String =
+    "online_playlist/${playlist.source.sourceId}/${playlist.id.urlEncode()}?kind=account&accountScope=${accountScope.urlEncode()}"
 
 fun onlineToplistRoute(topList: com.dd3boh.outertune.source.lx.LxTopListInfo): String = buildString {
     append("online_playlist/${topList.source.sourceId}/${topList.id.urlEncode()}?title=${topList.name.urlEncode()}&kind=toplist")

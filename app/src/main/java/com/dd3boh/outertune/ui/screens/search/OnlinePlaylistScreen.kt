@@ -64,6 +64,7 @@ fun OnlinePlaylistScreen(
     viewModel: OnlinePlaylistViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
+    val displayTitle = state.accountTitle.ifBlank { viewModel.title }
     val playerConnection = LocalPlayerConnection.current ?: return
     val activeMetadata by playerConnection.mediaMetadata.collectAsState()
     val isPlaying by playerConnection.isPlaying.collectAsState()
@@ -77,7 +78,7 @@ fun OnlinePlaylistScreen(
     )
     val play: (Int) -> Unit = { index ->
         if (state.songs.isNotEmpty()) playerConnection.playQueue(ListQueue(
-            title = "${viewModel.title}（已加载歌曲）", items = state.songs, startIndex = index,
+            title = "$displayTitle（已加载歌曲）", items = state.songs, startIndex = index,
         ), replace = true)
     }
 
@@ -115,9 +116,9 @@ fun OnlinePlaylistScreen(
                 if (includeHeader) {
                     item(key = "header") { headerContent(Modifier) }
                 }
-                itemsIndexed(state.songs, key = { _, song -> song.id }) { index, song ->
+                itemsIndexed(state.songs, key = { index, song -> if (viewModel.isAccountPlaylist) index else song.id }) { index, song ->
                     OnlineSongRow(song, activeMetadata?.id, isPlaying, swipeEnabled, snackbarHostState, index = index + 1) {
-                        if (activeMetadata?.id == song.id) playerConnection.player.togglePlayPause()
+                        if (!viewModel.isAccountPlaylist && activeMetadata?.id == song.id) playerConnection.player.togglePlayPause()
                         else play(index)
                     }
                 }
@@ -131,6 +132,7 @@ fun OnlinePlaylistScreen(
                         error = state.error,
                         page = state.page,
                         loadedCount = state.songs.size,
+                        canRetry = state.canRetry,
                         onMore = viewModel::loadMore,
                     )
                 }
@@ -156,7 +158,7 @@ fun OnlinePlaylistScreen(
             songList(insetsPadding, true)
         }
         TopAppBar(
-            title = { Text(viewModel.title, maxLines = 1) },
+            title = { Text(displayTitle, maxLines = 1) },
             navigationIcon = { IconButton(onClick = { navController.navigateUp() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
             windowInsets = TopBarInsets,
             scrollBehavior = scrollBehavior,
@@ -172,6 +174,7 @@ private fun OnlineDetailFooter(
     error: String?,
     page: Int,
     loadedCount: Int,
+    canRetry: Boolean,
     onMore: () -> Unit,
 ) {
     Column(
@@ -194,7 +197,7 @@ private fun OnlineDetailFooter(
             }
             error != null -> {
                 Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                OutlinedButton(
+                if (canRetry) OutlinedButton(
                     onClick = onMore,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {

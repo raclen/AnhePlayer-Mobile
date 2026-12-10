@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -29,7 +30,6 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.SdCard
-import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -51,9 +51,6 @@ import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.AllowAudioMixingKey
 import com.dd3boh.outertune.constants.AutoMatchCoversKey
 import com.dd3boh.outertune.constants.AutoMatchLyricsKey
-import com.dd3boh.outertune.constants.ShowKugouKey
-import com.dd3boh.outertune.constants.ShowNeteaseRecommendKey
-import com.dd3boh.outertune.constants.ShowRadioKey
 import com.dd3boh.outertune.constants.StartupPage
 import com.dd3boh.outertune.constants.StartupPageKey
 import com.dd3boh.outertune.ui.component.PreferenceGroupTitle
@@ -114,29 +111,11 @@ fun SettingsScreen(
                 icon = { Icon(Icons.Rounded.MusicNote, null) },
                 onClick = { navController.navigate("settings/kugou") },
             )
-            val (showNeteaseRecommend, onShowNeteaseRecommendChange) = rememberPreference(ShowNeteaseRecommendKey, defaultValue = true)
-            SwitchPreference(
-                title = { Text("显示网易云推荐") },
-                description = if (showNeteaseRecommend) "在左侧菜单「在线」中显示网易云推荐（关闭后隐藏）" else "已在左侧菜单中隐藏（开启后在「在线」显示）",
-                icon = { Icon(Icons.Rounded.Waves, null) },
-                checked = showNeteaseRecommend,
-                onCheckedChange = onShowNeteaseRecommendChange,
-            )
-            val (showKugou, onShowKugouChange) = rememberPreference(ShowKugouKey, defaultValue = true)
-            SwitchPreference(
-                title = { Text("显示酷狗专区") },
-                description = if (showKugou) "在左侧菜单「在线」中显示酷狗专区（关闭后隐藏）" else "已在左侧菜单中隐藏（开启后在「在线」显示）",
-                icon = { Icon(Icons.Rounded.Headphones, null) },
-                checked = showKugou,
-                onCheckedChange = onShowKugouChange,
-            )
-            val (showRadio, onShowRadioChange) = rememberPreference(ShowRadioKey, defaultValue = true)
-            SwitchPreference(
-                title = { Text("显示电台") },
-                description = if (showRadio) "在左侧菜单「在线」中显示国内网络电台（关闭后隐藏）" else "已在左侧菜单中隐藏（开启后在「在线」显示）",
-                icon = { Icon(Icons.Rounded.Radio, null) },
-                checked = showRadio,
-                onCheckedChange = onShowRadioChange,
+            SettingsNavPreference(
+                title = { Text(stringResource(R.string.extension_settings)) },
+                description = stringResource(R.string.extension_settings_summary),
+                icon = { Icon(Icons.Rounded.Extension, null) },
+                onClick = { navController.navigate("settings/extensions") },
             )
             SettingsNavPreference(
                 title = { Text("电台设置") },

@@ -5,7 +5,8 @@ import androidx.datastore.preferences.core.Preferences
 internal enum class StartupPage(
     val route: String,
     val label: String,
-    private val visibilityKey: Preferences.Key<Boolean>? = null,
+    val visibilityKey: Preferences.Key<Boolean>? = null,
+    val visibleByDefault: Boolean = true,
 ) {
     LOCAL_MUSIC("songs", "本地音乐"),
     PLAYLISTS("playlists", "歌单"),
@@ -13,11 +14,13 @@ internal enum class StartupPage(
     HOT_PLAYLISTS("recommend-sheets", "热门歌单"),
     NETEASE("netease-recommend", "网易云推荐", ShowNeteaseRecommendKey),
     KUGOU("kugou", "酷狗专区", ShowKugouKey),
+    QQ("qq-music", "QQ 音乐", ShowQqZoneKey, visibleByDefault = false),
+    QISHUI("qishui", "汽水音乐", ShowQishuiZoneKey, visibleByDefault = false),
     RADIO("radio", "电台", ShowRadioKey);
 
     companion object {
         fun available(settings: Preferences) = entries.filter { page ->
-            page.visibilityKey?.let { settings[it] } != false
+            page.visibilityKey?.let { settings[it] } ?: page.visibleByDefault
         }
 
         fun selected(settings: Preferences) =

@@ -1,5 +1,6 @@
 package com.dd3boh.outertune.viewmodels
 
+import android.app.Application
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -8,7 +9,17 @@ import com.dd3boh.outertune.source.lx.LxDiscoverClient
 import com.dd3boh.outertune.source.lx.LxPlaylistClient
 import com.dd3boh.outertune.source.lx.LxSearchSource
 import com.dd3boh.outertune.source.lx.toMediaMetadata
+import com.dd3boh.outertune.source.netease.NETEASE_PLAYLIST_PAGE_SIZE
+import com.dd3boh.outertune.source.netease.NeteaseAccountStore
+import com.dd3boh.outertune.source.netease.NeteaseApi
+import com.dd3boh.outertune.source.netease.NeteaseLoginExpired
+import com.dd3boh.outertune.source.qq.QqAccountApi
+import com.dd3boh.outertune.source.qq.QqAccountStore
+import com.dd3boh.outertune.source.qq.QqLoginExpired
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -16,48 +27,114 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
-class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHandle) : ViewModel() {
+class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHandle, application: Application) : ViewModel() {
     private val source = LxSearchSource.entries.firstOrNull { it.sourceId == savedStateHandle.get<String>("source") }
     private val playlistId = savedStateHandle.get<String>("id").orEmpty()
     val isToplist = savedStateHandle.get<String>("kind") == "toplist"
-    val title = savedStateHandle.get<String>("title").orEmpty().ifBlank { if (isToplist) "在线排行榜" else "在线歌单" }
+    val isAccountPlaylist = savedStateHandle.get<String>("kind") == "account"
+    private val accountScope = savedStateHandle.get<String>("accountScope").orEmpty()
+    private val neteaseAccount = if (isAccountPlaylist && source == LxSearchSource.NETEASE) NeteaseAccountStore.getInstance(application) else null
+    private val qqAccount = if (isAccountPlaylist && source == LxSearchSource.QQ) QqAccountStore.getInstance(application) else null
+    private var trackIds: List<String>? = null
+    private var neteaseTitle = ""
+    private var loadJob: Job? = null
+    private var accountReady = !isAccountPlaylist
+    val title = if (isAccountPlaylist) "我的歌单" else savedStateHandle.get<String>("title").orEmpty()
+        .ifBlank { if (isToplist) "在线排行榜" else "在线歌单" }
     val sourceName = source?.displayName.orEmpty()
     val sourceLabel = if (isToplist) "${sourceName}排行榜" else "${sourceName}歌单"
     val coverUrl = savedStateHandle.get<String>("cover")?.takeIf { it.startsWith("https://") }
     val subtitle = savedStateHandle.get<String>("subtitle").orEmpty()
     val description = savedStateHandle.get<String>("description").orEmpty()
-    private val mutableState = MutableStateFlow(OnlinePlaylistState())
+    private val mutableState = MutableStateFlow(OnlinePlaylistState(loading = isAccountPlaylist))
     val state = mutableState.asStateFlow()
 
-    init { loadMore() }
+    init {
+        if (!isAccountPlaylist) loadMore() else viewModelScope.launch {
+            neteaseAccount?.awaitSession()
+            qqAccount?.awaitSession()
+            if (!matchesAccount()) {
+                invalidateAccount()
+                return@launch
+            }
+            accountReady = true
+            mutableState.value = OnlinePlaylistState()
+            loadMore()
+            neteaseAccount?.session?.collect { if (it?.scopeId != accountScope) invalidateAccount() }
+            qqAccount?.session?.collect { if (it?.scopeId != accountScope) invalidateAccount() }
+        }
+    }
+
+    private fun matchesAccount(): Boolean = accountScope.isNotBlank() &&
+        (neteaseAccount?.session?.value?.scopeId == accountScope || qqAccount?.session?.value?.scopeId == accountScope)
+
+    private fun invalidateAccount() {
+        accountReady = false
+        loadJob?.cancel()
+        trackIds = null
+        neteaseTitle = ""
+        mutableState.value = OnlinePlaylistState(error = "账号已退出或切换，请返回歌单列表", canRetry = false)
+    }
 
     fun loadMore() {
         val previous = mutableState.value
-        if (previous.loading || (previous.page > 0 && !previous.hasMore)) return
+        if (!accountReady || previous.loading || (previous.page > 0 && !previous.hasMore)) return
         val selectedSource = source
         if (selectedSource == null || playlistId.isBlank()) {
             mutableState.update { it.copy(error = if (isToplist) "排行榜参数无效" else "歌单参数无效") }
             return
         }
+        if (isAccountPlaylist && !matchesAccount()) {
+            invalidateAccount()
+            return
+        }
+        val netease = neteaseAccount?.session?.value
+        val qq = qqAccount?.session?.value
         mutableState.update { it.copy(loading = true, error = null) }
-        viewModelScope.launch {
-            val result = if (isToplist) {
-                LxDiscoverClient.topListSongs(playlistId, selectedSource, previous.page + 1)
-            } else {
-                LxPlaylistClient.songs(playlistId, selectedSource, previous.page + 1)
-            }
-            result
-                .onSuccess { page ->
-                    mutableState.value = OnlinePlaylistState(
-                        songs = (previous.songs + page.items.map { it.toMediaMetadata() }).distinctBy { it.id },
-                        page = previous.page + 1, hasMore = page.hasMore,
-                    )
-                }
-                .onFailure { error ->
-                    mutableState.update {
-                        it.copy(loading = false, error = error.message ?: if (isToplist) "排行榜加载失败" else "歌单加载失败")
+        loadJob = viewModelScope.launch {
+            try {
+                var title = previous.accountTitle
+                val page = when {
+                    netease != null -> {
+                        val ids = trackIds ?: NeteaseApi.getPlaylistTrackIds(netease.cookie, playlistId).getOrThrow()
+                            .let { detail ->
+                                neteaseTitle = detail.title
+                                detail.ids.also { trackIds = it }
+                            }
+                        title = neteaseTitle
+                        val offset = previous.page * NETEASE_PLAYLIST_PAGE_SIZE
+                        val pageIds = ids.drop(offset).take(NETEASE_PLAYLIST_PAGE_SIZE)
+                        NeteaseApi.getPlaylistSongs(netease.cookie, pageIds, offset + pageIds.size < ids.size).getOrThrow()
                     }
+                    qq != null -> QqAccountApi.playlistSongs(qq, playlistId, previous.remoteOffset).getOrThrow().let {
+                        title = it.title.ifBlank { title }
+                        it.songs
+                    }
+                    isToplist -> LxDiscoverClient.topListSongs(playlistId, selectedSource, previous.page + 1).getOrThrow()
+                    else -> LxPlaylistClient.songs(playlistId, selectedSource, previous.page + 1).getOrThrow()
                 }
+                ensureActive()
+                if (isAccountPlaylist && !matchesAccount()) return@launch
+                val combined = previous.songs + page.items.map { it.toMediaMetadata() }
+                mutableState.value = OnlinePlaylistState(
+                    songs = if (isAccountPlaylist) combined else combined.distinctBy { it.id },
+                    page = previous.page + 1, hasMore = page.hasMore,
+                    remoteOffset = previous.remoteOffset + page.items.size,
+                    accountTitle = title,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: NeteaseLoginExpired) {
+                neteaseAccount?.logout(expectedScope = accountScope)
+                invalidateAccount()
+            } catch (e: QqLoginExpired) {
+                if (qq != null) qqAccount.logout(expected = qq)
+                invalidateAccount()
+            } catch (e: Exception) {
+                mutableState.update {
+                    it.copy(loading = false, error = e.message ?: if (isToplist) "排行榜加载失败" else "歌单加载失败")
+                }
+            }
         }
     }
 }
@@ -68,4 +145,7 @@ data class OnlinePlaylistState(
     val hasMore: Boolean = false,
     val loading: Boolean = false,
     val error: String? = null,
+    val canRetry: Boolean = true,
+    val remoteOffset: Int = 0,
+    val accountTitle: String = "",
 )

@@ -1,0 +1,221 @@
+package com.dd3boh.outertune.ui.screens.online
+
+import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.net.Uri
+import android.view.View
+import android.webkit.CookieManager
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.dd3boh.outertune.source.account.MusicWebSession
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+internal fun MusicWebLoginPane(
+    session: MusicWebSession,
+    onSubmitCookie: suspend (String) -> String?,
+    manualCheck: Int,
+    reload: Int,
+    modifier: Modifier = Modifier,
+) {
+    val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val submit by rememberUpdatedState(onSubmitCookie)
+    var view by remember { mutableStateOf<WebView?>(null) }
+    var cookies by remember { mutableStateOf<CookieManager?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var failure by remember { mutableStateOf(false) }
+    var verifying by remember { mutableStateOf(false) }
+    var verificationError by remember { mutableStateOf<String?>(null) }
+    var pollsLeft by remember { mutableIntStateOf(150) }
+    var pollCycle by remember { mutableIntStateOf(0) }
+    var lastManualCheck by remember { mutableIntStateOf(manualCheck) }
+    var lastReload by remember { mutableIntStateOf(reload) }
+    val tried = remember { mutableSetOf<String>() }
+
+    fun verify(manual: Boolean) {
+        if (verifying || (!manual && (verificationError != null || failure))) return
+        val manager = cookies ?: return
+        val candidate = session.cookies(manager, view?.url).firstOrNull { manual || it.identity !in tried }
+        if (candidate == null) {
+            if (manual) verificationError = "还没有检测到登录，请先在官方网页完成授权"
+            return
+        }
+        tried.add(candidate.identity)
+        verifying = true
+        verificationError = null
+        scope.launch {
+            verificationError = submit(candidate.header)
+            verifying = false
+        }
+    }
+
+    fun reloadPage() {
+        if (verifying) return
+        verificationError = null
+        failure = false
+        pollsLeft = 150
+        pollCycle++
+        view?.loadUrl(session.entryUrl)
+    }
+
+    LaunchedEffect(lifecycle, pollCycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            // 移动页可在不导航的情况下写入 Cookie。只在前台等待，退出当前页即停止。
+            while (pollsLeft > 0) {
+                verify(manual = false)
+                pollsLeft--
+                delay(1_200)
+            }
+        }
+    }
+    LaunchedEffect(manualCheck) {
+        if (lastManualCheck != manualCheck) {
+            lastManualCheck = manualCheck
+            verify(manual = true)
+        }
+    }
+    LaunchedEffect(reload) {
+        if (lastReload != reload) {
+            lastReload = reload
+            reloadPage()
+        }
+    }
+
+    Box(modifier.fillMaxSize()) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            onRelease = { released ->
+                view = null
+                cookies = null
+                released.stopLoading()
+                released.webViewClient = WebViewClient()
+                released.destroy()
+            },
+            update = { it.visibility = if (verifying || verificationError != null || failure) View.INVISIBLE else View.VISIBLE },
+            factory = { context ->
+                WebView(context).apply {
+                    view = this
+                    cookies = session.createCookieManager(this)
+                    settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        allowFileAccess = false
+                        allowContentAccess = false
+                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        val agent = userAgentString.replace("; wv", "")
+                        userAgentString = if (session.widePage || "Mobile" in agent) agent
+                            else agent.replace(" Safari/", " Mobile Safari/")
+                        useWideViewPort = true
+                        loadWithOverviewMode = session.widePage
+                        setSupportZoom(session.widePage)
+                        builtInZoomControls = session.widePage
+                        displayZoomControls = false
+                    }
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean =
+                            request.isForMainFrame && !session.allowsNavigation(request.url)
+
+                        override fun onPageStarted(v: WebView, url: String, favicon: Bitmap?) {
+                            if (!session.allowsNavigation(Uri.parse(url))) {
+                                v.stopLoading()
+                                loading = false
+                                failure = true
+                                return
+                            }
+                            loading = true
+                            failure = false
+                        }
+
+                        override fun onPageFinished(v: WebView, url: String) {
+                            loading = false
+                        }
+
+                        override fun onReceivedError(v: WebView, request: WebResourceRequest, error: WebResourceError) {
+                            if (request.isForMainFrame) failure = true
+                        }
+
+                        override fun onReceivedHttpError(v: WebView, request: WebResourceRequest, error: WebResourceResponse) {
+                            if (request.isForMainFrame) failure = true
+                        }
+                    }
+                    loadUrl(session.entryUrl)
+                }
+            },
+        )
+
+        if (loading && !failure && verificationError == null && !verifying) {
+            LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
+        }
+        if (failure || verifying || verificationError != null) {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (verifying) CircularProgressIndicator()
+                    Text(
+                        when {
+                            verifying -> "正在验证账号…"
+                            verificationError != null -> verificationError.orEmpty()
+                            else -> "官方登录页暂时无法加载，请检查网络后重试"
+                        },
+                        textAlign = TextAlign.Center,
+                    )
+                    if (!verifying) {
+                        FlowRow(horizontalArrangement = Arrangement.Center) {
+                            if (verificationError != null) {
+                                Button(onClick = { verify(manual = true) }) { Text("重试验证") }
+                                TextButton(onClick = { verificationError = null }) { Text("返回网页") }
+                            } else {
+                                Button(onClick = ::reloadPage) { Text("重新加载") }
+                            }
+                        }
+                    }
+                }
+            }
+        } else if (pollsLeft == 0 && !loading) {
+            TextButton(onClick = { verify(manual = true) }, modifier = Modifier.align(Alignment.BottomCenter)) {
+                Text("已完成网页登录，点击验证")
+            }
+        }
+    }
+}

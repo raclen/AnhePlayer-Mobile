@@ -14,7 +14,7 @@ class StartupPageTest {
     }
 
     @Test
-    fun exactlySevenRoutesCanBeSelected() {
+    fun sevenExistingRoutesCanBeSelectedByDefault() {
         val routes = listOf("songs", "playlists", "toplist", "recommend-sheets", "netease-recommend", "kugou", "radio")
         assertEquals(routes, StartupPage.available(preferencesOf()).map { it.route })
         for (route in routes) {
@@ -27,10 +27,20 @@ class StartupPageTest {
         val switches = listOf(ShowNeteaseRecommendKey to StartupPage.NETEASE, ShowKugouKey to StartupPage.KUGOU, ShowRadioKey to StartupPage.RADIO)
         for ((key, page) in switches) {
             val hidden = preferencesOf(StartupPageKey to page.route, key to false)
-            assertEquals(StartupPage.entries - page, StartupPage.available(hidden))
+            assertEquals(StartupPage.available(preferencesOf()) - page, StartupPage.available(hidden))
             assertEquals(StartupPage.LOCAL_MUSIC, StartupPage.selected(hidden))
             assertEquals(page, StartupPage.selected(preferencesOf(StartupPageKey to page.route, key to true)))
             assertEquals(StartupPage.PLAYLISTS, StartupPage.selected(preferencesOf(StartupPageKey to "playlists", key to false)))
+        }
+    }
+
+    @Test
+    fun optInZonesAreIndependentlyHiddenAndAreNotSelectedWhenDisabled() {
+        for ((key, page) in listOf(ShowQqZoneKey to StartupPage.QQ, ShowQishuiZoneKey to StartupPage.QISHUI)) {
+            assertEquals(StartupPage.LOCAL_MUSIC, StartupPage.selected(preferencesOf(StartupPageKey to page.route)))
+            val enabled = preferencesOf(key to true, StartupPageKey to page.route)
+            assertEquals(page, StartupPage.selected(enabled))
+            assertEquals(setOf(page), StartupPage.available(enabled).toSet() - StartupPage.available(preferencesOf()).toSet())
         }
     }
 

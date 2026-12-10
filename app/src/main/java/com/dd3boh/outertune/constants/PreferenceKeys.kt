@@ -25,6 +25,8 @@ val StartupPageKey = stringPreferencesKey("startupPage")
 val SlimNavBarKey = booleanPreferencesKey("slimNavBar")
 val ShowKugouKey = booleanPreferencesKey("showKugou")
 val ShowNeteaseRecommendKey = booleanPreferencesKey("showNeteaseRecommend")
+val ShowQqZoneKey = booleanPreferencesKey("showQqZone")
+val ShowQishuiZoneKey = booleanPreferencesKey("showQishuiZone")
 val ShowRadioKey = booleanPreferencesKey("showRadio")
 
 /**

@@ -27,7 +27,7 @@ internal suspend fun verifyNeteaseProfile(
     val profile = json["profile"] as? JsonObject
     val account = json["account"] as? JsonObject
     val uid = listOfNotNull(profile?.text("userId"), account?.text("id"))
-        .firstOrNull { (it.toLongOrNull() ?: 0) > 0 } ?: throw IOException()
+        .firstOrNull(::isNeteaseId) ?: throw IOException()
     Result.success(
         NeteaseAccountProfile(
             userId = uid,

@@ -58,7 +58,6 @@ data class NeteaseRadarResult(
     val title: String = "私人雷达",
     val description: String = "根据你的音乐口味定制，每天更新",
     val coverUrl: String? = null,
-    val isFallback: Boolean = false,
     val songs: List<NeteaseSongItem> = emptyList()
 )
 

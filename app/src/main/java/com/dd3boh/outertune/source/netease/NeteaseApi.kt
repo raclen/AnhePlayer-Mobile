@@ -1,5 +1,8 @@
 package com.dd3boh.outertune.source.netease
 
+import com.dd3boh.outertune.source.lx.LxMusicInfo
+import com.dd3boh.outertune.source.lx.LxPage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -10,6 +13,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -19,7 +23,7 @@ import kotlin.coroutines.resumeWithException
 /**
  * 网易云音乐 API 客户端
  *
- * 实现了二维码登录、状态轮询、用户信息获取、每日推荐歌曲、私人雷达以及私人漫游。
+ * 网易云账号验证、每日推荐、私人雷达和账号歌单。
  */
 object NeteaseApi {
     private const val USER_AGENT =
@@ -29,7 +33,10 @@ object NeteaseApi {
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
-        .followRedirects(true)
+        .callTimeout(18, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .retryOnConnectionFailure(false)
         .build()
 
     private fun weapiRequest(path: String, data: JSONObject, cookie: String): Request {
@@ -46,6 +53,8 @@ object NeteaseApi {
             .url(NETEASE_ORIGIN + path)
             .post(body)
             .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json")
+            .header("Accept-Language", "zh-CN,zh;q=0.9")
             .header("Referer", "$NETEASE_ORIGIN/")
             .header("Origin", NETEASE_ORIGIN)
 
@@ -56,19 +65,48 @@ object NeteaseApi {
         return reqBuilder.build()
     }
 
-    private fun postWeapi(path: String, data: JSONObject, cookie: String = ""): Pair<JSONObject, List<String>> {
-        httpClient.newCall(weapiRequest(path, data, cookie)).execute().use { response ->
-            val setCookies = response.headers("Set-Cookie")
-            val respBody = response.body?.string().orEmpty()
-            if (!response.isSuccessful && response.code != 301) {
-                throw IOException("HTTP ${response.code}: $respBody")
+    private suspend fun execute(request: Request): Pair<String, List<String>> = suspendCancellableCoroutine { continuation ->
+        val call = httpClient.newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (continuation.isActive) continuation.resumeWithException(e)
             }
-            val json = runCatching { JSONObject(respBody) }.getOrElse {
-                JSONObject().put("code", response.code).put("raw", respBody)
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use {
+                    if (!continuation.isActive) return
+                    continuation.resumeWith(runCatching {
+                        if (it.code == 401) throw NeteaseLoginExpired()
+                        if (!it.isSuccessful) throw IOException()
+                        val source = it.body.source()
+                        if (source.request(6_000_001)) throw IOException()
+                        source.readUtf8() to it.headers("Set-Cookie")
+                    })
+                }
             }
-            return Pair(json, setCookies)
-        }
+        })
     }
+
+    private suspend fun postWeapi(path: String, data: JSONObject, cookie: String = ""): Pair<JSONObject, List<String>> {
+        val (body, cookies) = execute(weapiRequest(path, data, cookie))
+        val json = JSONObject(body)
+        if (json.optInt("code") in setOf(301, 401)) throw NeteaseLoginExpired()
+        return json to cookies
+    }
+
+    private suspend fun <T> withNeteaseResult(message: String, block: suspend () -> T): Result<T> =
+        withContext(Dispatchers.IO) {
+            try {
+                Result.success(block())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: NeteaseLoginExpired) {
+                Result.failure(e)
+            } catch (_: Exception) {
+                Result.failure(IOException(message))
+            }
+        }
 
     private fun extractCookieValue(cookieHeader: String, name: String): String {
         val regex = Regex("""(?:^|;\s*)$name=([^;]*)""")
@@ -78,15 +116,11 @@ object NeteaseApi {
     /**
      * 生成登录二维码的 unikey
      */
-    suspend fun createQrKey(): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
-            val (json, _) = postWeapi("/weapi/login/qrcode/unikey", JSONObject().put("type", 1))
-            val unikey = json.optString("unikey")
-            if (unikey.isBlank()) {
-                throw IOException(json.optString("message", "获取二维码 Key 失败"))
-            }
-            unikey
-        }
+    suspend fun createQrKey(): Result<String> = withNeteaseResult("获取登录二维码失败，请重试") {
+        val (json, _) = postWeapi("/weapi/login/qrcode/unikey", JSONObject().put("type", 1))
+        val unikey = json.optString("unikey")
+        if (unikey.isBlank()) throw IOException()
+        unikey
     }
 
     /**
@@ -115,13 +149,12 @@ object NeteaseApi {
                     }
                     QrLoginStatus.Success(combinedCookie)
                 }
-                else -> {
-                    val msg = json.optString("message", "未知状态码: $code")
-                    QrLoginStatus.Error(msg)
-                }
+                else -> QrLoginStatus.Error("获取扫码状态失败")
             }
-        } catch (e: Exception) {
-            QrLoginStatus.Error(e.message ?: "网络请求失败")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            QrLoginStatus.Error("获取扫码状态失败")
         }
     }
 
@@ -131,37 +164,22 @@ object NeteaseApi {
     suspend fun getProfile(cookie: String): Result<NeteaseAccountProfile> = withContext(Dispatchers.IO) {
         verifyNeteaseProfile {
             if (cookie.isBlank()) throw NeteaseLoginExpired()
-            val call = httpClient.newCall(weapiRequest("/weapi/w/nuser/account/get", JSONObject(), cookie))
-            suspendCancellableCoroutine { continuation ->
-                continuation.invokeOnCancellation { call.cancel() }
-                call.enqueue(object : Callback {
-                    override fun onFailure(call: Call, e: IOException) = continuation.resumeWithException(e)
-                    override fun onResponse(call: Call, response: Response) {
-                        response.use {
-                            if (!continuation.isActive) return
-                            continuation.resumeWith(runCatching {
-                                if (it.code == 401) throw NeteaseLoginExpired()
-                                if (!it.isSuccessful) throw IOException()
-                                it.body?.string().orEmpty()
-                            })
-                        }
-                    }
-                })
-            }
+            execute(weapiRequest("/weapi/w/nuser/account/get", JSONObject(), cookie)).first
         }
     }
 
     /**
      * 获取每日推荐歌曲
      */
-    suspend fun getDailyRecommendSongs(cookie: String): Result<List<NeteaseSongItem>> = withContext(Dispatchers.IO) {
-        runCatching {
-            if (cookie.isBlank()) throw IOException("需要登录网易云音乐后查看每日推荐")
+    suspend fun getDailyRecommendSongs(cookie: String): Result<List<NeteaseSongItem>> =
+        withNeteaseResult("获取网易云每日推荐失败，请重试") {
+            if (cookie.isBlank()) throw NeteaseLoginExpired()
             val data = JSONObject().put("offset", 0).put("total", true).put("limit", 30)
             val (json, _) = postWeapi("/weapi/v3/discovery/recommend/songs", data, cookie)
+            if (json.optInt("code") != 200) throw IOException()
             val dailySongsArray = json.optJSONObject("data")?.optJSONArray("dailySongs")
                 ?: json.optJSONArray("recommend")
-                ?: throw IOException(json.optString("message", "获取每日推荐歌曲失败"))
+                ?: throw IOException()
 
             val list = mutableListOf<NeteaseSongItem>()
             for (i in 0 until dailySongsArray.length()) {
@@ -170,139 +188,63 @@ object NeteaseApi {
             }
             list
         }
-    }
 
-    /**
-     * 获取私人漫游（私人 FM）歌曲
-     */
-    suspend fun getPrivateFmSongs(cookie: String): Result<List<NeteaseSongItem>> = withContext(Dispatchers.IO) {
-        runCatching {
-            if (cookie.isBlank()) throw IOException("需要登录网易云音乐后收听私人漫游")
-            val data = JSONObject().put("offset", 0).put("total", true).put("limit", 30)
-            val (json, _) = postWeapi("/weapi/v1/radio/get", data, cookie)
-            val songsArray = json.optJSONArray("data")
-                ?: json.optJSONObject("data")?.optJSONArray("songs")
-                ?: json.optJSONArray("songs")
-                ?: throw IOException("获取私人漫游歌曲失败")
-
-            val list = mutableListOf<NeteaseSongItem>()
-            for (i in 0 until songsArray.length()) {
-                val item = songsArray.optJSONObject(i) ?: continue
-                val songObj = item.optJSONObject("songInfo") ?: item.optJSONObject("song") ?: item
-                parseSong(songObj)?.let { list.add(it) }
-            }
-            list
+    internal suspend fun getUserPlaylists(cookie: String, uid: String, offset: Int): Result<NeteasePlaylistPage> =
+        withNeteaseResult("加载网易云账号歌单失败，请重试") {
+            require(isNeteaseId(uid) && offset in 0..100_000)
+            val body = JSONObject().put("uid", uid).put("offset", offset)
+                .put("limit", NETEASE_PLAYLIST_PAGE_SIZE).put("includeVideo", false)
+            val (response, _) = execute(weapiRequest("/weapi/user/playlist", body, cookie))
+            NeteasePlaylists.userPage(response, offset)
         }
-    }
+
+    internal suspend fun getPlaylistTrackIds(cookie: String, playlistId: String): Result<NeteasePlaylistTracks> =
+        withNeteaseResult("加载网易云歌单失败，请重试") {
+            require(isNeteaseId(playlistId))
+            val data = JSONObject().put("id", playlistId).put("n", 1).put("s", 0)
+            val (response, _) = execute(weapiRequest("/weapi/v6/playlist/detail", data, cookie))
+            NeteasePlaylists.trackIds(response, playlistId)
+        }
+
+    internal suspend fun getPlaylistSongs(cookie: String, ids: List<String>, hasMore: Boolean): Result<LxPage<LxMusicInfo>> =
+        withNeteaseResult("加载网易云歌单歌曲失败，请重试") {
+            require(ids.size <= NETEASE_PLAYLIST_PAGE_SIZE && ids.all(::isNeteaseId))
+            if (ids.isEmpty()) return@withNeteaseResult LxPage(emptyList(), false)
+            val url = "$NETEASE_ORIGIN/api/song/detail/".toHttpUrl().newBuilder()
+                .addQueryParameter("ids", ids.distinct().joinToString(prefix = "[", postfix = "]")).build()
+            val request = Request.Builder().url(url).header("Referer", "$NETEASE_ORIGIN/")
+                .header("User-Agent", USER_AGENT).header("Cookie", cookie).build()
+            NeteasePlaylists.songs(execute(request).first, ids, hasMore)
+        }
 
     /**
      * 获取私人雷达歌单及歌曲
      */
-    suspend fun getPrivateRadar(cookie: String): Result<NeteaseRadarResult> = withContext(Dispatchers.IO) {
-        runCatching {
-            if (cookie.isBlank()) throw IOException("需要登录网易云音乐后探索私人雷达")
-
-            var radarPlaylistId: String? = null
-            var radarTitle = "私人雷达"
-            var radarDesc = "根据你的音乐口味定制，每天更新"
-            var radarCover: String? = null
-
-            // 1. 先在每日推荐歌单里找「私人雷达」
-            try {
-                val (recJson, _) = postWeapi("/weapi/v1/discovery/recommend/resource", JSONObject(), cookie)
-                val recList = recJson.optJSONArray("recommend")
-                if (recList != null) {
-                    for (i in 0 until recList.length()) {
-                        val pl = recList.optJSONObject(i) ?: continue
-                        val name = pl.optString("name")
-                        if (name.contains("私人雷达")) {
-                            radarPlaylistId = pl.optString("id")
-                            radarTitle = name
-                            radarDesc = pl.optString("copywriter").ifBlank { pl.optString("description") }
-                            radarCover = pl.optString("picUrl").ifBlank { pl.optString("coverImgUrl") }
-                            break
-                        }
-                    }
-                }
-            } catch (_: Exception) {
-            }
-
-            // 2. 找不到时从用户歌单找
-            if (radarPlaylistId.isNullOrBlank()) {
-                val profile = getProfile(cookie).getOrNull()
-                if (profile != null && profile.userId.isNotBlank()) {
-                    try {
-                        val userPlData = JSONObject().put("uid", profile.userId).put("offset", 0).put("limit", 100)
-                        val (userPlJson, _) = postWeapi("/weapi/user/playlist", userPlData, cookie)
-                        val plArray = userPlJson.optJSONArray("playlist")
-                        if (plArray != null) {
-                            for (i in 0 until plArray.length()) {
-                                val pl = plArray.optJSONObject(i) ?: continue
-                                val name = pl.optString("name")
-                                if (name.contains("私人雷达")) {
-                                    radarPlaylistId = pl.optString("id")
-                                    radarTitle = name
-                                    radarDesc = pl.optString("description")
-                                    radarCover = pl.optString("coverImgUrl")
-                                    break
-                                }
-                            }
-                        }
-                    } catch (_: Exception) {
-                    }
-                }
-            }
-
-            // 3. 固定默认私人雷达歌单 ID 兜底尝试
-            if (radarPlaylistId.isNullOrBlank()) {
-                radarPlaylistId = "3136952023"
-            }
-
-            // 4. 拉取歌单歌曲详情
-            try {
-                val detailData = JSONObject().put("id", radarPlaylistId).put("n", 1000).put("s", 8)
-                val (detailJson, _) = postWeapi("/weapi/v6/playlist/detail", detailData, cookie)
-                val playlist = detailJson.optJSONObject("playlist")
-                if (playlist != null) {
-                    val name = playlist.optString("name").ifBlank { radarTitle }
-                    val desc = playlist.optString("description").ifBlank { radarDesc }
-                    val cover = playlist.optString("coverImgUrl").ifBlank { radarCover }
-                    val tracksArray = playlist.optJSONArray("tracks")
-
-                    val songs = mutableListOf<NeteaseSongItem>()
-                    if (tracksArray != null) {
-                        for (i in 0 until tracksArray.length()) {
-                            val track = tracksArray.optJSONObject(i) ?: continue
-                            parseSong(track)?.let { songs.add(it) }
-                        }
-                    }
-
-                    if (songs.isNotEmpty()) {
-                        return@runCatching NeteaseRadarResult(
-                            playlistId = radarPlaylistId,
-                            title = name,
-                            description = desc,
-                            coverUrl = cover?.replace("http://", "https://"),
-                            isFallback = false,
-                            songs = songs
-                        )
-                    }
-                }
-            } catch (_: Exception) {
-            }
-
-            // 5. 最终兜底：使用每日推荐歌曲模拟雷达
-            val fallbackDaily = getDailyRecommendSongs(cookie).getOrDefault(emptyList())
+    suspend fun getPrivateRadar(cookie: String): Result<NeteaseRadarResult> =
+        withNeteaseResult("未能加载当前账号的私人雷达，请稍后重试") {
+            if (cookie.isBlank()) throw NeteaseLoginExpired()
+            // 私人雷达必须来自该账号的推荐，不能用固定公开歌单或每日推荐冒充。
+            val (recommend, _) = postWeapi("/weapi/v1/discovery/recommend/resource", JSONObject(), cookie)
+            if (recommend.optInt("code") != 200) throw IOException()
+            val rows = recommend.optJSONArray("recommend") ?: throw IOException()
+            val radar = (0 until rows.length()).asSequence().mapNotNull(rows::optJSONObject)
+                .firstOrNull { it.optString("name") == "私人雷达" && isNeteaseId(it.optString("id")) }
+                ?: return@withNeteaseResult NeteaseRadarResult(description = "当前账号暂无私人雷达")
+            val id = radar.optString("id")
+            val (detail, _) = postWeapi("/weapi/v6/playlist/detail", JSONObject().put("id", id).put("n", 50).put("s", 0), cookie)
+            val playlist = detail.optJSONObject("playlist") ?: throw IOException()
+            if (detail.optInt("code") != 200 || playlist.optString("id") != id) throw IOException()
+            val tracks = playlist.optJSONArray("tracks") ?: throw IOException()
+            val songs = (0 until tracks.length()).mapNotNull { tracks.optJSONObject(it)?.let(::parseSong) }
             NeteaseRadarResult(
-                playlistId = radarPlaylistId,
-                title = "私人雷达 (推荐好歌)",
-                description = "为你定制的早安灵感与每日私人推荐",
-                coverUrl = fallbackDaily.firstOrNull()?.coverUrl,
-                isFallback = true,
-                songs = fallbackDaily
+                playlistId = id,
+                title = playlist.optString("name").ifBlank { "私人雷达" },
+                description = playlist.optString("description").ifBlank { radar.optString("copywriter") },
+                coverUrl = playlist.optString("coverImgUrl").ifBlank { radar.optString("picUrl") }
+                    .replaceFirst("http://", "https://").takeIf { it.startsWith("https://") },
+                songs = songs,
             )
         }
-    }
 
     private fun parseSong(songObj: JSONObject): NeteaseSongItem? {
         val id = songObj.optString("id").takeIf { it.isNotBlank() } ?: return null

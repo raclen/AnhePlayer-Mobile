@@ -48,6 +48,15 @@
     <string name="radio">电台</string>
     <string name="radio_settings">电台设置</string>
     <string name="radio_settings_summary">后台播放与自动重连</string>
+    <string name="extension_settings">扩展功能</string>
+    <string name="extension_settings_summary">管理侧栏的音乐专区和电台入口</string>
+    <string name="extension_visibility_group">侧栏入口</string>
+    <string name="extension_visibility_hint">隐藏只影响侧栏和可选启动首页，不会退出账号或清除数据。</string>
+    <string name="extension_netease_summary">私人雷达、每日推荐和我的歌单</string>
+    <string name="extension_kugou_summary">酷狗概念版专区</string>
+    <string name="extension_qq_summary">猜你喜欢和我的歌单</string>
+    <string name="extension_qishui_summary">账号暂未接入，不影响汽水音乐搜索</string>
+    <string name="extension_radio_summary">浏览和收听网络电台</string>
     <string name="shuffle">随机播放</string>
     <string name="reset">重置</string>
     <string name="details">详情</string>
@@ -287,6 +296,8 @@
     <string name="toplist">排行榜</string>
     <string name="recommend_sheets">热门歌单</string>
     <string name="netease_recommend">网易云推荐</string>
+    <string name="qq_music_zone">QQ 音乐</string>
+    <string name="qishui_music_zone">汽水音乐</string>
     <string name="download_manager">下载管理</string>
     <string name="local_music">本地音乐</string>
     <string name="recent_played">最近播放</string>

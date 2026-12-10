@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Sensors
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.runtime.Immutable
@@ -48,6 +49,8 @@ sealed class Screens(
     data object NeteaseRecommend : Screens(R.string.netease_recommend, Icons.Rounded.Waves, StartupPage.NETEASE.route)
     data object Download : Screens(R.string.download_manager, Icons.Rounded.Download, "download")
     data object Kugou : Screens(R.string.kugou_zone, Icons.Rounded.Headphones, StartupPage.KUGOU.route)
+    data object QqMusic : Screens(R.string.qq_music_zone, Icons.Rounded.MusicNote, StartupPage.QQ.route)
+    data object Qishui : Screens(R.string.qishui_music_zone, Icons.Rounded.Sensors, StartupPage.QISHUI.route)
     data object Radio : Screens(R.string.radio, Icons.Rounded.Radio, StartupPage.RADIO.route)
     data object Library : Screens(R.string.library, Icons.Rounded.LibraryMusic, "library")
     data object Settings : Screens(R.string.settings, Icons.Rounded.Settings, "settings")

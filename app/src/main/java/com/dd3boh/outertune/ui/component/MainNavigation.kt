@@ -72,7 +72,10 @@ import androidx.compose.ui.unit.sp
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.ShowKugouKey
 import com.dd3boh.outertune.constants.ShowNeteaseRecommendKey
+import com.dd3boh.outertune.constants.ShowQishuiZoneKey
+import com.dd3boh.outertune.constants.ShowQqZoneKey
 import com.dd3boh.outertune.constants.ShowRadioKey
+import com.dd3boh.outertune.constants.StartupPage
 import com.dd3boh.outertune.constants.TopBarInsets
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.screens.Screens
@@ -89,7 +92,7 @@ private data class MenuItem(
  * 主导航左侧侧边栏抽屉
  *
  * 结构对齐 PC 端：
- * - 在线分组（支持折叠展开）：排行榜、热门歌单、网易云推荐（可配置隐藏）、酷狗专区（可配置隐藏）、电台（可配置隐藏）
+ * - 在线分组：排行榜、热门歌单、各平台专区和电台。
  * - 本地分组（支持折叠展开）：本地音乐、下载管理、最近播放
  * - 歌单
  * - 设置
@@ -103,7 +106,11 @@ fun MainNavigationDrawer(
 ) {
     val (showKugou) = rememberPreference(ShowKugouKey, defaultValue = true)
     val (showNeteaseRecommend) = rememberPreference(ShowNeteaseRecommendKey, defaultValue = true)
+    val (showQq) = rememberPreference(ShowQqZoneKey, defaultValue = StartupPage.QQ.visibleByDefault)
+    val (showQishui) = rememberPreference(ShowQishuiZoneKey, defaultValue = StartupPage.QISHUI.visibleByDefault)
     val (showRadio) = rememberPreference(ShowRadioKey, defaultValue = true)
+    val qqTitle = stringResource(Screens.QqMusic.titleId)
+    val qishuiTitle = stringResource(Screens.Qishui.titleId)
 
     var onlineExpanded by rememberSaveable { mutableStateOf(true) }
     var localExpanded by rememberSaveable { mutableStateOf(true) }
@@ -112,7 +119,7 @@ fun MainNavigationDrawer(
     val dividerSpacing = if (compact) 3.dp else 6.dp
 
     // 在线项定义
-    val onlineItems = remember(showKugou, showNeteaseRecommend, showRadio) {
+    val onlineItems = remember(showKugou, showNeteaseRecommend, showQq, showQishui, showRadio, qqTitle, qishuiTitle) {
         buildList {
             add(
                 MenuItem(
@@ -152,6 +159,12 @@ fun MainNavigationDrawer(
                         }
                     )
                 )
+            }
+            if (showQq) {
+                add(MenuItem(Screens.QqMusic.route, qqTitle, Screens.QqMusic.icon) { it == Screens.QqMusic.route })
+            }
+            if (showQishui) {
+                add(MenuItem(Screens.Qishui.route, qishuiTitle, Screens.Qishui.icon) { it == Screens.Qishui.route })
             }
             if (showRadio) {
                 add(
@@ -439,6 +452,8 @@ fun MainNavigationTopBar(
         Screens.RecommendSheets.route -> stringResource(R.string.recommend_sheets)
         Screens.NeteaseRecommend.route -> stringResource(R.string.netease_recommend)
         Screens.Kugou.route -> stringResource(R.string.kugou_zone)
+        Screens.QqMusic.route -> stringResource(R.string.qq_music_zone)
+        Screens.Qishui.route -> stringResource(R.string.qishui_music_zone)
         Screens.Settings.route -> stringResource(R.string.settings)
         "settings/about" -> stringResource(R.string.about)
         else -> return

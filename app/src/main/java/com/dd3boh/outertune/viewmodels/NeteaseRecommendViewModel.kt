@@ -5,12 +5,16 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.dd3boh.outertune.source.lx.LxPlaylistInfo
 import com.dd3boh.outertune.source.netease.NeteaseAccountProfile
 import com.dd3boh.outertune.source.netease.NeteaseAccountStore
 import com.dd3boh.outertune.source.netease.NeteaseApi
+import com.dd3boh.outertune.source.netease.NeteaseLoginExpired
 import com.dd3boh.outertune.source.netease.NeteaseRadarResult
+import com.dd3boh.outertune.source.netease.NeteaseSession
 import com.dd3boh.outertune.source.netease.NeteaseSongItem
 import com.dd3boh.outertune.source.netease.QrLoginStatus
+import com.dd3boh.outertune.source.netease.neteaseWebLogin
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -19,6 +23,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -30,7 +35,7 @@ import javax.inject.Inject
 enum class NeteaseTab(val title: String) {
     RADAR("私人雷达"),
     DAILY("每日推荐"),
-    FM("私人漫游")
+    PLAYLISTS("我的歌单")
 }
 
 data class QrUiState(
@@ -44,13 +49,18 @@ data class QrUiState(
 )
 
 data class NeteaseRecommendUiState(
+    val profile: NeteaseAccountProfile? = null,
+    val accountScope: String? = null,
     val currentTab: NeteaseTab = NeteaseTab.RADAR,
     val isLoading: Boolean = false,
     val error: String? = null,
     val radarResult: NeteaseRadarResult = NeteaseRadarResult(),
     val dailySongs: List<NeteaseSongItem> = emptyList(),
-    val fmSongs: List<NeteaseSongItem> = emptyList(),
+    val playlists: List<LxPlaylistInfo> = emptyList(),
+    val playlistNextOffset: Int? = null,
+    val playlistPageError: String? = null,
     val isLoginDialogOpen: Boolean = false,
+    val signingOut: Boolean = false,
     val qrState: QrUiState = QrUiState()
 )
 
@@ -59,29 +69,36 @@ class NeteaseRecommendViewModel @Inject constructor(
     application: Application
 ) : AndroidViewModel(application) {
     private val accountStore = NeteaseAccountStore.getInstance(application)
-    val profile: StateFlow<NeteaseAccountProfile?> = accountStore.profile
-    val cookie: StateFlow<String> = accountStore.cookie
 
     private val _uiState = MutableStateFlow(NeteaseRecommendUiState())
     val uiState: StateFlow<NeteaseRecommendUiState> = _uiState.asStateFlow()
 
     private var loadJob: Job? = null
     private var qrPollingJob: Job? = null
+    private var loadedAccount: NeteaseSession? = null
+    private val loadedTabs = mutableSetOf<NeteaseTab>()
 
     init {
         viewModelScope.launch {
-            accountStore.cookie.collect { currentCookie ->
-                if (currentCookie.isNotBlank()) {
-                    loadDataForTab(_uiState.value.currentTab)
+            accountStore.session.collect { session ->
+                val sameAccount = loadedAccount?.scopeId == session?.scopeId
+                loadedAccount = session
+                if (sameAccount) {
+                    _uiState.update { it.copy(profile = session?.profile) }
                 } else {
+                    loadJob?.cancel()
+                    loadedTabs.clear()
                     _uiState.update {
-                        it.copy(
-                            radarResult = NeteaseRadarResult(),
-                            dailySongs = emptyList(),
-                            fmSongs = emptyList(),
-                            error = null
+                        NeteaseRecommendUiState(
+                            profile = session?.profile,
+                            accountScope = session?.scopeId,
+                            currentTab = it.currentTab,
+                            isLoginDialogOpen = it.isLoginDialogOpen,
+                            signingOut = it.signingOut,
+                            qrState = it.qrState,
                         )
                     }
+                    loadDataForTab(_uiState.value.currentTab)
                 }
             }
         }
@@ -89,7 +106,7 @@ class NeteaseRecommendViewModel @Inject constructor(
 
     fun switchTab(tab: NeteaseTab) {
         if (_uiState.value.currentTab == tab) return
-        _uiState.update { it.copy(currentTab = tab, error = null) }
+        _uiState.update { it.copy(currentTab = tab, error = null, isLoading = false) }
         loadDataForTab(tab)
     }
 
@@ -97,69 +114,52 @@ class NeteaseRecommendViewModel @Inject constructor(
         loadDataForTab(_uiState.value.currentTab, force = true)
     }
 
-    private fun loadDataForTab(tab: NeteaseTab, force: Boolean = false) {
-        val currentCookie = accountStore.cookie.value
-        if (currentCookie.isBlank()) return
+    fun loadMorePlaylists() {
+        val state = _uiState.value
+        if (state.currentTab != NeteaseTab.PLAYLISTS || state.isLoading || state.error != null) return
+        val offset = state.playlistNextOffset ?: return
+        loadDataForTab(NeteaseTab.PLAYLISTS, force = true, offset = offset)
+    }
 
-        // 已经有数据且非强制刷新时，不重复发起网络请求
-        when (tab) {
-            NeteaseTab.RADAR -> if (!force && _uiState.value.radarResult.songs.isNotEmpty()) return
-            NeteaseTab.DAILY -> if (!force && _uiState.value.dailySongs.isNotEmpty()) return
-            NeteaseTab.FM -> if (!force && _uiState.value.fmSongs.isNotEmpty()) return
-        }
-
+    private fun loadDataForTab(tab: NeteaseTab, force: Boolean = false, offset: Int = 0) {
         loadJob?.cancel()
+        val session = loadedAccount ?: return
+        if (!force && tab in loadedTabs) return
+
         loadJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null) }
+            _uiState.update { it.copy(isLoading = true, error = null, playlistPageError = null) }
             try {
                 when (tab) {
                     NeteaseTab.RADAR -> {
-                        val res = NeteaseApi.getPrivateRadar(currentCookie)
-                        if (res.isSuccess) {
-                            val radar = res.getOrThrow()
-                            _uiState.update { it.copy(radarResult = radar, isLoading = false) }
-                        } else {
-                            _uiState.update {
-                                it.copy(
-                                    error = res.exceptionOrNull()?.message ?: "获取私人雷达失败",
-                                    isLoading = false
-                                )
-                            }
-                        }
+                        val radar = NeteaseApi.getPrivateRadar(session.cookie).getOrThrow()
+                        ensureActive()
+                        _uiState.update { it.copy(radarResult = radar, isLoading = false) }
                     }
                     NeteaseTab.DAILY -> {
-                        val res = NeteaseApi.getDailyRecommendSongs(currentCookie)
-                        if (res.isSuccess) {
-                            val songs = res.getOrThrow()
-                            _uiState.update { it.copy(dailySongs = songs, isLoading = false) }
-                        } else {
-                            _uiState.update {
-                                it.copy(
-                                    error = res.exceptionOrNull()?.message ?: "获取每日推荐失败",
-                                    isLoading = false
-                                )
-                            }
-                        }
+                        val songs = NeteaseApi.getDailyRecommendSongs(session.cookie).getOrThrow()
+                        ensureActive()
+                        _uiState.update { it.copy(dailySongs = songs, isLoading = false) }
                     }
-                    NeteaseTab.FM -> {
-                        val res = NeteaseApi.getPrivateFmSongs(currentCookie)
-                        if (res.isSuccess) {
-                            val songs = res.getOrThrow()
-                            _uiState.update { it.copy(fmSongs = songs, isLoading = false) }
-                        } else {
-                            _uiState.update {
-                                it.copy(
-                                    error = res.exceptionOrNull()?.message ?: "获取私人漫游失败",
-                                    isLoading = false
-                                )
-                            }
+                    NeteaseTab.PLAYLISTS -> {
+                        val page = NeteaseApi.getUserPlaylists(session.cookie, session.profile.userId, offset).getOrThrow()
+                        ensureActive()
+                        _uiState.update {
+                            val items = if (offset == 0) page.items else (it.playlists + page.items).distinctBy { p -> p.id }
+                            it.copy(playlists = items, playlistNextOffset = page.nextOffset, isLoading = false)
                         }
                     }
                 }
+                loadedTabs.add(tab)
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: NeteaseLoginExpired) {
+                accountStore.logout(expectedScope = session.scopeId)
             } catch (e: Exception) {
-                _uiState.update { it.copy(error = e.message ?: "网络请求失败", isLoading = false) }
+                val message = e.message ?: "网络请求失败"
+                _uiState.update {
+                    if (offset == 0) it.copy(error = message, isLoading = false)
+                    else it.copy(playlistPageError = message, isLoading = false)
+                }
             }
         }
     }
@@ -167,7 +167,7 @@ class NeteaseRecommendViewModel @Inject constructor(
     // ── 登录管理 ──
 
     fun openLoginDialog() {
-        _uiState.update { it.copy(isLoginDialogOpen = true) }
+        _uiState.update { if (it.signingOut) it else it.copy(isLoginDialogOpen = true) }
     }
 
     fun closeLoginDialog() {
@@ -247,7 +247,6 @@ class NeteaseRecommendViewModel @Inject constructor(
                         if (saveRes.isSuccess) {
                             delay(600)
                             closeLoginDialog()
-                            refreshCurrentTab()
                         } else {
                             _uiState.update {
                                 it.copy(
@@ -291,19 +290,25 @@ class NeteaseRecommendViewModel @Inject constructor(
         val result = accountStore.saveLogin(rawCookie)
         if (result.isFailure) return result.exceptionOrNull()?.message ?: "账号验证失败，请重试"
         closeLoginDialog()
-        refreshCurrentTab()
         return null
     }
 
     fun logout() {
-        accountStore.logout()
-        _uiState.update {
-            it.copy(
-                radarResult = NeteaseRadarResult(),
-                dailySongs = emptyList(),
-                fmSongs = emptyList(),
-                error = null
-            )
+        if (_uiState.value.signingOut) return
+        _uiState.update { it.copy(signingOut = true) }
+        viewModelScope.launch {
+            closeLoginDialog()
+            loadJob?.cancel()
+            accountStore.logout()
+            try {
+                neteaseWebLogin.clear()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // 即使设备的 WebView 不可用，也要退出播放器内的账号。
+            } finally {
+                _uiState.update { it.copy(signingOut = false) }
+            }
         }
     }
 

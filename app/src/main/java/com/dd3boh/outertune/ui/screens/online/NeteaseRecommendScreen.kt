@@ -24,12 +24,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.CalendarToday
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -39,7 +42,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -61,6 +63,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -76,32 +79,32 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
 import coil3.compose.AsyncImage
 import com.dd3boh.outertune.LocalDatabase
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.LocalSnackbarHostState
-import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
+import com.dd3boh.outertune.source.lx.LxPlaylistInfo
 import com.dd3boh.outertune.source.netease.NeteaseAccountProfile
 import com.dd3boh.outertune.source.netease.NeteaseSongItem
 import com.dd3boh.outertune.ui.component.CoverImage
+import com.dd3boh.outertune.ui.utils.accountPlaylistRoute
 import com.dd3boh.outertune.ui.utils.LandscapeDetailSplit
+import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
 import com.dd3boh.outertune.ui.utils.isLandscapeTwoPane
 import com.dd3boh.outertune.viewmodels.NeteaseRecommendViewModel
 import com.dd3boh.outertune.viewmodels.NeteaseTab
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.Calendar
 
 /**
  * 网易云音乐推荐专区
  *
- * 完整对齐 PC 版 AnhePlayer，支持网易云账号扫码登录、Cookie 同步、
- * 私人雷达、每日推荐歌曲以及私人漫游收听。
+ * 网易云账号登录、私人雷达、每日推荐歌曲与账号歌单。
  */
 @Composable
 fun NeteaseRecommendScreen(
@@ -113,9 +116,8 @@ fun NeteaseRecommendScreen(
     val snackbarHostState = LocalSnackbarHostState.current
     val scope = rememberCoroutineScope()
 
-    val profile by viewModel.profile.collectAsState()
     val uiState by viewModel.uiState.collectAsState()
-    val isLoggedIn = profile != null
+    val profile = uiState.profile
 
     val currentMediaMetadata by playerConnection?.mediaMetadata?.collectAsState()
         ?: remember { mutableStateOf(null) }
@@ -158,34 +160,22 @@ fun NeteaseRecommendScreen(
         val landscape = isLandscapeTwoPane()
 
         val (currentSongs, tabTitle, tabDesc, tabCover) = when (uiState.currentTab) {
-            NeteaseTab.RADAR -> {
-                val res = uiState.radarResult
-                Quadruple(res.songs, res.title, res.description, res.coverUrl)
-            }
-            NeteaseTab.DAILY -> {
-                Quadruple(
-                    uiState.dailySongs,
-                    "每日推荐",
-                    "每天 06:00 精选更新，早安专属好歌",
-                    uiState.dailySongs.firstOrNull()?.coverUrl
-                )
-            }
-            NeteaseTab.FM -> {
-                Quadruple(
-                    uiState.fmSongs,
-                    "私人漫游 FM",
-                    "顺着你的喜好流淌的无界电台",
-                    uiState.fmSongs.firstOrNull()?.coverUrl
-                )
-            }
+            NeteaseTab.RADAR -> uiState.radarResult.let { Quadruple(it.songs, it.title, it.description, it.coverUrl) }
+            NeteaseTab.DAILY -> Quadruple(
+                uiState.dailySongs, "每日推荐", "每天更新，发现专属好歌", uiState.dailySongs.firstOrNull()?.coverUrl,
+            )
+            NeteaseTab.PLAYLISTS -> Quadruple(emptyList(), "我的歌单", "浏览在网易云创建或收藏的歌单", null)
         }
-
-        val tabRowContent: @Composable () -> Unit = {
+        val isPlaylists = uiState.currentTab == NeteaseTab.PLAYLISTS
+        val login = viewModel::openLoginDialog
+        val refresh = viewModel::refreshCurrentTab
+        val openPlaylist: (LxPlaylistInfo) -> Unit = {
+            uiState.accountScope?.let { scope -> navController.navigate(accountPlaylistRoute(it, scope)) }
+        }
+        val tabs: @Composable () -> Unit = {
             PrimaryTabRow(
                 selectedTabIndex = uiState.currentTab.ordinal,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)),
             ) {
                 NeteaseTab.entries.forEach { tab ->
                     Tab(
@@ -196,269 +186,100 @@ fun NeteaseRecommendScreen(
                             val icon = when (tab) {
                                 NeteaseTab.RADAR -> Icons.Rounded.Radio
                                 NeteaseTab.DAILY -> Icons.Rounded.Whatshot
-                                NeteaseTab.FM -> Icons.Rounded.Waves
+                                NeteaseTab.PLAYLISTS -> Icons.AutoMirrored.Rounded.QueueMusic
                             }
                             Icon(icon, contentDescription = null, Modifier.size(18.dp))
-                        }
+                        },
                     )
                 }
             }
         }
-
-        if (landscape) {
-            if (isLoggedIn && profile != null) {
-                LandscapeDetailSplit(
-                    insetsPadding = insets,
-                    leftWeight = 0.39f,
-                    leftContent = {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            LoggedInHeader(
-                                profile = profile!!,
-                                onRefresh = { viewModel.refreshCurrentTab() },
-                                onLogoutClick = { showLogoutConfirm = true }
-                            )
-                            TabBanner(
-                                title = tabTitle,
-                                description = tabDesc,
-                                coverUrl = tabCover,
-                                songCount = currentSongs.size,
-                                tab = uiState.currentTab,
-                                onPlayAll = { playSongs(currentSongs, 0, tabTitle) },
-                                onShufflePlay = {
-                                    playSongs(currentSongs.shuffled(), 0, "$tabTitle (随机)")
-                                }
-                            )
-                        }
-                    },
-                    rightContent = { listPadding ->
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = listPadding,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            item("tabs") { tabRowContent() }
-                            if (uiState.isLoading) {
-                                item("loading") {
-                                    LinearProgressIndicator(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(4.dp))
-                                    )
-                                }
-                            }
-                            uiState.error?.let { err ->
-                                item("error") {
-                                    Card(
-                                        colors = CardDefaults.cardColors(
-                                            containerColor = MaterialTheme.colorScheme.errorContainer
-                                        ),
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(14.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Text(
-                                                text = err,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            TextButton(onClick = { viewModel.refreshCurrentTab() }) {
-                                                Text("重试")
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                            if (currentSongs.isNotEmpty()) {
-                                itemsIndexed(
-                                    items = currentSongs,
-                                    key = { _, song -> "wy_${song.id}" }
-                                ) { index, song ->
-                                    val isCurrent = currentMediaMetadata?.id == "wy_${song.id}"
-                                    NeteaseSongListItem(
-                                        index = index + 1,
-                                        song = song,
-                                        isActive = isCurrent,
-                                        isPlaying = isCurrent && isPlaying,
-                                        onClick = { playSongs(currentSongs, index, tabTitle) }
-                                    )
-                                }
-                            } else if (!uiState.isLoading && uiState.error == null) {
-                                item("empty_tab") {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 40.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = "暂无推荐曲目，请点击刷新重试",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                )
-            } else {
-                LandscapeDetailSplit(
-                    insetsPadding = insets,
-                    leftWeight = 0.45f,
-                    leftContent = {
-                        Box(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
-                            UnloggedHeroCard(onLoginClick = { viewModel.openLoginDialog() })
-                        }
-                    },
-                    rightContent = { listPadding ->
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = listPadding,
-                        ) {
-                            item("unlogged_features") {
-                                UnloggedFeaturesList(onLoginClick = { viewModel.openLoginDialog() })
-                            }
-                        }
-                    }
-                )
-            }
-        } else {
+        val accountHeader: @Composable () -> Unit = {
+            if (profile != null) LoggedInHeader(profile, refresh) { showLogoutConfirm = true }
+            else UnloggedHeroCard(onLoginClick = login)
+        }
+        val banner: @Composable () -> Unit = {
+            TabBanner(
+                title = tabTitle,
+                description = tabDesc,
+                coverUrl = tabCover,
+                songCount = currentSongs.size,
+                tab = uiState.currentTab,
+                onPlayAll = { playSongs(currentSongs, 0, tabTitle) },
+                onShufflePlay = { playSongs(currentSongs.shuffled(), 0, "$tabTitle (随机)") },
+            )
+        }
+        val list: @Composable (PaddingValues, Boolean) -> Unit = { padding, includeHeader ->
+            val listState = key(uiState.currentTab) { rememberLazyListState() }
+            LoadMoreOnScroll(
+                listState,
+                enabled = isPlaylists && uiState.playlists.isNotEmpty() && uiState.playlistNextOffset != null &&
+                    !uiState.isLoading && uiState.error == null && uiState.playlistPageError == null,
+                onLoadMore = viewModel::loadMorePlaylists,
+            )
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = contentPadding,
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                contentPadding = padding,
+                verticalArrangement = Arrangement.spacedBy(if (landscape) 10.dp else 14.dp),
             ) {
-                // 1. 用户账号栏 / 登录引导卡片
-                item("account_header") {
-                    if (isLoggedIn && profile != null) {
-                        LoggedInHeader(
-                            profile = profile!!,
-                            onRefresh = { viewModel.refreshCurrentTab() },
-                            onLogoutClick = { showLogoutConfirm = true }
-                        )
-                    } else {
-                        UnloggedHeroCard(
-                            onLoginClick = { viewModel.openLoginDialog() }
-                        )
-                    }
-                }
-
-                // 2. 如果已登录，展示分类 Tabs 与核心音乐列表
-                if (isLoggedIn) {
-                    item("tabs") { tabRowContent() }
-
-                    // 加载中进度条
-                    if (uiState.isLoading) {
-                        item("loading") {
-                            LinearProgressIndicator(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(4.dp))
-                            )
-                        }
-                    }
-
-                    // 错误提示与重试
-                    uiState.error?.let { err ->
+                if (includeHeader) item("account_header") { accountHeader() }
+                if (profile == null) {
+                    item("unlogged_features") { UnloggedFeaturesList(onLoginClick = login) }
+                } else {
+                    item("tabs") { tabs() }
+                    if (uiState.isLoading) item("loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                    uiState.error?.let { message ->
                         item("error") {
-                            Card(
-                                colors = CardDefaults.cardColors(
-                                    containerColor = MaterialTheme.colorScheme.errorContainer
-                                ),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = err,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onErrorContainer,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    TextButton(onClick = { viewModel.refreshCurrentTab() }) {
-                                        Text("重试")
-                                    }
-                                }
-                            }
+                            MusicZoneErrorRow(message, onRetry = refresh)
                         }
                     }
-
-                    // 3. Tab 横幅与快捷操作栏
-                    item("tab_banner") {
-                        TabBanner(
-                            title = tabTitle,
-                            description = tabDesc,
-                            coverUrl = tabCover,
-                            songCount = currentSongs.size,
-                            tab = uiState.currentTab,
-                            onPlayAll = {
-                                playSongs(currentSongs, 0, tabTitle)
-                            },
-                            onShufflePlay = {
-                                val shuffled = currentSongs.shuffled()
-                                playSongs(shuffled, 0, "$tabTitle (随机)")
+                    if (includeHeader) item("tab_banner") { banner() }
+                    if (isPlaylists) {
+                        items(uiState.playlists, key = { it.id }) { playlist ->
+                            MusicZonePlaylistRow(playlist) { openPlaylist(playlist) }
+                        }
+                        if (!uiState.isLoading && uiState.error == null) {
+                            val pageError = uiState.playlistPageError
+                            if (pageError != null) item("page_error") {
+                                MusicZoneErrorRow(pageError, onRetry = viewModel::loadMorePlaylists)
+                            } else if (uiState.playlistNextOffset != null) item("more") {
+                                OutlinedButton(onClick = viewModel::loadMorePlaylists, modifier = Modifier.fillMaxWidth()) {
+                                    Text("加载更多歌单")
+                                }
+                            } else if (uiState.playlists.isEmpty()) item("empty_playlists") {
+                                Text("暂未创建或收藏歌单", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                        )
-                    }
-
-                    // 4. 歌曲列表项
-                    if (currentSongs.isNotEmpty()) {
-                        itemsIndexed(
-                            items = currentSongs,
-                            key = { _, song -> "wy_${song.id}" }
-                        ) { index, song ->
+                        }
+                    } else {
+                        itemsIndexed(currentSongs) { index, song ->
                             val isCurrent = currentMediaMetadata?.id == "wy_${song.id}"
                             NeteaseSongListItem(
-                                index = index + 1,
-                                song = song,
-                                isActive = isCurrent,
-                                isPlaying = isCurrent && isPlaying,
-                                onClick = {
-                                    playSongs(currentSongs, index, tabTitle)
-                                }
+                                index = index + 1, song = song, isActive = isCurrent, isPlaying = isCurrent && isPlaying,
+                                onClick = { playSongs(currentSongs, index, tabTitle) },
                             )
                         }
-                    } else if (!uiState.isLoading && uiState.error == null) {
-                        item("empty_tab") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 40.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "暂无推荐曲目，请点击右上角刷新重试",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                        if (!uiState.isLoading && uiState.error == null && currentSongs.isEmpty()) item("empty_songs") {
+                            Text("暂无推荐曲目，可刷新重试", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                    }
-                } else {
-                    // 未登录状态下的特色功能介绍列表
-                    item("unlogged_features") {
-                        UnloggedFeaturesList(
-                            onLoginClick = { viewModel.openLoginDialog() }
-                        )
                     }
                 }
             }
+        }
+        if (landscape) {
+            LandscapeDetailSplit(
+                insetsPadding = insets,
+                leftWeight = if (profile == null) 0.45f else 0.39f,
+                leftContent = {
+                    Column(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        accountHeader()
+                        if (profile != null) banner()
+                    }
+                },
+                rightContent = { padding -> list(padding, false) },
+            )
+        } else {
+            list(contentPadding, true)
         }
 
         // 登录弹窗
@@ -477,7 +298,7 @@ fun NeteaseRecommendScreen(
             AlertDialog(
                 onDismissRequest = { showLogoutConfirm = false },
                 title = { Text("退出登录") },
-                text = { Text("确定要退出当前网易云音乐账号吗？退出后将无法查看专属私人雷达与每日推荐。") },
+                text = { Text("确定要退出当前网易云音乐账号吗？退出后将无法查看账号歌单和专属推荐。") },
                 confirmButton = {
                     Button(
                         onClick = {
@@ -684,7 +505,7 @@ private fun UnloggedHeroCard(
                 Spacer(Modifier.height(16.dp))
 
                 Text(
-                    text = "授权网易云音乐账号后，即可收听私人雷达、每日推荐和私人漫游。",
+                    text = "授权网易云音乐账号后，即可收听私人雷达与每日推荐，查看创建或收藏的歌单。",
                     modifier = Modifier.widthIn(max = 360.dp),
                     color = Color.White.copy(alpha = 0.9f),
                     style = MaterialTheme.typography.bodyMedium,
@@ -763,7 +584,7 @@ private fun TabBanner(
                             val icon = when (tab) {
                                 NeteaseTab.RADAR -> Icons.Rounded.Radio
                                 NeteaseTab.DAILY -> Icons.Rounded.CalendarToday
-                                NeteaseTab.FM -> Icons.Rounded.Waves
+                                NeteaseTab.PLAYLISTS -> Icons.AutoMirrored.Rounded.QueueMusic
                             }
                             Icon(
                                 icon,
@@ -820,8 +641,8 @@ private fun TabBanner(
                 )
             }
 
-            // 快捷播放动作条
-            Row(
+            // 歌单目录不建立播放队列，进入单张歌单后再选曲。
+            if (tab != NeteaseTab.PLAYLISTS) Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -1003,10 +824,10 @@ private fun UnloggedFeaturesList(
         )
 
         FeatureGuideItem(
-            icon = Icons.Rounded.Waves,
-            title = "私人漫游 FM",
-            desc = "随心开启个人电台，让喜欢的音乐不间断陪伴。",
-            tag = "无限电台",
+            icon = Icons.AutoMirrored.Rounded.QueueMusic,
+            title = "我的歌单",
+            desc = "浏览在网易云音乐创建或收藏的歌单。",
+            tag = "我的歌单",
             onClick = onLoginClick
         )
     }
