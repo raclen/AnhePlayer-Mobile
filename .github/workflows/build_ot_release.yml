@@ -146,6 +146,59 @@ jobs:
         env:
           TAG_NAME: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
 
+      - name: Generate release manifest for mirror update checks
+        if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - << 'EOF'
+          import glob, hashlib, json, os, re
+
+          tag = os.environ["TAG_NAME"].strip()
+          if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+              raise SystemExit(0)
+
+          apk_dir = "app/build/outputs/apk/core/release"
+          apks = sorted(glob.glob(os.path.join(apk_dir, "*.apk")))
+          if not apks:
+              raise SystemExit("No release APKs found")
+
+          notes = ""
+          if os.path.exists("release_notes.md"):
+              with open("release_notes.md", "r", encoding="utf-8") as f:
+                  notes = f.read()
+
+          base_url = "https://github.com/raclen/AnhePlayer-Mobile"
+          assets = []
+          for path in apks:
+              name = os.path.basename(path)
+              digest = hashlib.sha256()
+              with open(path, "rb") as f:
+                  for chunk in iter(lambda: f.read(65536), b""):
+                      digest.update(chunk)
+              assets.append({
+                  "name": name,
+                  "state": "uploaded",
+                  "size": os.path.getsize(path),
+                  "browser_download_url": f"{base_url}/releases/download/{tag}/{name}",
+                  "digest": f"sha256:{digest.hexdigest()}",
+              })
+
+          os.makedirs("release-manifest", exist_ok=True)
+          out_path = os.path.join("release-manifest", "latest-release.json")
+          manifest = [{
+              "tag_name": tag,
+              "draft": False,
+              "prerelease": False,
+              "html_url": f"{base_url}/releases/tag/{tag}",
+              "body": notes,
+              "assets": assets,
+          }]
+          with open(out_path, "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+          print(f"Generated {out_path} with {len(assets)} APKs")
+          EOF
+
       - name: Create github release draft
         uses: softprops/action-gh-release@v2
         with:
@@ -156,5 +209,6 @@ jobs:
           files: |
             app/build/outputs/apk/core/release/*.apk
             native/wma/.build/anhe-wma-source-ffmpeg-8.1.4.tar.xz
+            release-manifest/*.json
         env:
           GITHUB_TOKEN: ${{ secrets.REL_TOKEN || github.token }}

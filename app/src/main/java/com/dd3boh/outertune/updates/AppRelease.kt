@@ -12,6 +12,7 @@ import kotlinx.serialization.json.put
 
 const val APP_PROJECT_URL = "https://github.com/raclen/AnhePlayer-Mobile"
 internal const val APP_RELEASES_API = "https://api.github.com/repos/raclen/AnhePlayer-Mobile/releases?per_page=30"
+internal const val APP_LATEST_RELEASE_MANIFEST_URL = "$APP_PROJECT_URL/releases/latest/download/latest-release.json"
 
 data class AppReleaseAsset(
     val name: String,
@@ -98,6 +99,13 @@ internal fun compareVersions(left: String, right: String): Int {
 internal fun isNewerVersion(version: String, previousVersion: String): Boolean =
     normalizeVersion(version) != null && compareVersions(version, previousVersion) > 0
 
+internal fun compareReleases(left: AppRelease, right: AppRelease): Int =
+    compareVersions(left.version, right.version).takeIf { it != 0 }
+        ?: left.versionCode.compareTo(right.versionCode)
+
+internal fun isBetterRelease(candidate: AppRelease, current: AppRelease?): Boolean =
+    current == null || compareReleases(candidate, current) > 0
+
 /** 不依赖 GitHub 的 latest 标记；arm64 正式 APK 上传完成后，才视为该版本已发布。 */
 internal fun findLatestRelease(response: String, flavor: String): AppRelease? {
     val releases = Json.parseToJsonElement(response) as? JsonArray
@@ -114,10 +122,7 @@ internal fun findLatestRelease(response: String, flavor: String): AppRelease? {
             ?: return@mapNotNull null
         AppRelease(version, versionCode, releaseUrl, release.string("body").take(MAX_NOTES_LENGTH),
             assets.filter { it.versionCode == versionCode })
-    }.maxWithOrNull { left, right ->
-        compareVersions(left.version, right.version).takeIf { it != 0 }
-            ?: left.versionCode.compareTo(right.versionCode)
-    }
+    }.maxWithOrNull(::compareReleases)
 }
 
 private fun parseAssets(item: JsonObject, version: String, tag: String, flavor: String?): List<AppReleaseAsset> {
