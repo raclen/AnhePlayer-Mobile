@@ -297,12 +297,11 @@ object MusicFolderDiscovery {
             ?: listOf(Environment.getExternalStorageDirectory()?.absolutePath ?: "/storage/emulated/0")
 
         val directCounts = HashMap<String, Int>()
-        val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
         val cursor = context.contentResolver.query(
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
             arrayOf(MediaStore.Audio.Media.DATA),
-            selection,
-            null,
+            LocalMediaScanner.BUILTIN_MEDIA_STORE_SELECTION,
+            LocalMediaScanner.BUILTIN_MEDIA_STORE_SELECTION_ARGS,
             null,
         ) ?: throw IOException("无法读取系统音乐索引")
         cursor.use {
@@ -350,9 +349,6 @@ object MusicFolderDiscovery {
 
     /** 目录递归深度上限 */
     private const val MAX_DEPTH = 32
-
-    /** 内置默认扫描目录名 */
-    private val BUILTIN_MEDIA_DIRS = listOf("Music", "Download")
 
     /** 内置目录标记前缀 */
     private const val BUILTIN_URI_PREFIX = "builtin-abs:"

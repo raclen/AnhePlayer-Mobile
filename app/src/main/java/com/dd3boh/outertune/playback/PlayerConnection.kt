@@ -28,7 +28,9 @@ import com.dd3boh.outertune.extensions.getCurrentQueueIndex
 import com.dd3boh.outertune.extensions.getQueueWindows
 import com.dd3boh.outertune.extensions.metadata
 import com.dd3boh.outertune.lyrics.PlayerLyrics
+import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.playback.queues.Queue
+import com.dd3boh.outertune.playback.wma.isWmaName
 import com.dd3boh.outertune.source.lx.LxTrackMatcher
 import com.dd3boh.outertune.utils.LocalArtworkHelper
 import com.dd3boh.outertune.utils.dataStore
@@ -172,6 +174,23 @@ class PlayerConnection(
 
         scope.launch {
             mediaMetadata.value = player.currentMetadata ?: database.getResumptionQueue()?.getCurrentSong()
+        }
+
+        scope.launch {
+            mediaMetadata.collectLatest { metadata ->
+                if (metadata == null || !metadata.isLocal || metadata.artists.isNotEmpty()) return@collectLatest
+                val path = metadata.localPath?.takeIf(::isWmaName) ?: return@collectLatest
+                // 旧队列可能还在使用重扫前的快照，只更新当前曲目的显示，不重建播放队列。
+                val song = database.song(metadata.id).first {
+                    it != null && it.song.isLocal && it.song.localPath == path && it.artists.isNotEmpty()
+                } ?: return@collectLatest
+                val artists = song.artists.map { MediaMetadata.Artist(it.id, it.name, it.isLocal) }
+                mediaMetadata.update { current ->
+                    if (current != null && current.id == metadata.id && current.localPath == path &&
+                        current.isLocal && current.artists.isEmpty()
+                    ) current.copy(artists = artists) else current
+                }
+            }
         }
 
         scope.launch {

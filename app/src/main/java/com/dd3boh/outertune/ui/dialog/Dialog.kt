@@ -543,7 +543,8 @@ fun DetailsDialog(
             ) {
                 val details = mutableListOf(
                     stringResource(R.string.song_title) to mediaMetadata.title,
-                    stringResource(R.string.song_artists) to mediaMetadata.artists?.joinToString { it.name },
+                    stringResource(R.string.song_artists) to mediaMetadata.artists
+                        .filter { it.name.isNotBlank() }.joinToString { it.name }.takeIf { it.isNotEmpty() },
                     stringResource(R.string.media_id) to mediaMetadata.id,
                     stringResource(R.string.play_count) to currentPlayCount.toString()
                 )

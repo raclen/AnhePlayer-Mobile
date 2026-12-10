@@ -155,6 +155,13 @@ interface SongsDao {
     @Query("SELECT * FROM song WHERE isLocal = 1 and inLibrary IS NOT NULL")
     fun allLocalSongs(): List<Song>
 
+    @Query("""
+        SELECT id FROM song
+        WHERE isLocal = 1 AND inLibrary IS NOT NULL AND localPath = :path
+          AND NOT EXISTS (SELECT 1 FROM song_artist_map WHERE songId = song.id)
+    """)
+    fun localSongIdsWithoutArtists(path: String): List<String>
+
     @Transaction
     @Query("SELECT * FROM song WHERE isLocal = 1")
     fun allLocalDbSongs(): List<Song>

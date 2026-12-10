@@ -608,6 +608,8 @@ void ASF::File::read()
   if(!isValid())
     return;
 
+  // Android 的 dup 共享文件偏移；每次解析 ASF 都必须从文件头开始。
+  seek(0);
   if(readBlock(16) != headerGuid) {
     debug("ASF::File::read(): Not an ASF file.");
     setValid(false);

@@ -28,6 +28,7 @@
 
 #include "tstringlist.h"
 #include "tbytevectorlist.h"
+#include "tfilestream.h"
 #include "tpropertymap.h"
 #include "tag.h"
 #include "asffile.h"
@@ -43,6 +44,7 @@ class TestASF : public CppUnit::TestFixture
   CPPUNIT_TEST(testAudioProperties);
   CPPUNIT_TEST(testLosslessProperties);
   CPPUNIT_TEST(testRead);
+  CPPUNIT_TEST(testReadAgainOnSameStream);
   CPPUNIT_TEST(testSaveMultipleValues);
   CPPUNIT_TEST(testSaveStream);
   CPPUNIT_TEST(testSaveLanguage);
@@ -93,6 +95,30 @@ public:
   {
     ASF::File f(TEST_FILE_PATH_C("silence-1.wma"));
     CPPUNIT_ASSERT_EQUAL(String("test"), f.tag()->title());
+  }
+
+  void testReadAgainOnSameStream()
+  {
+    ScopedFileCopy copy("silence-1", ".wma");
+    const auto path = copy.fileName();
+    {
+      ASF::File f(path.c_str());
+      CPPUNIT_ASSERT(f.isValid());
+      f.tag()->setArtist("Test Artist");
+      CPPUNIT_ASSERT(f.save());
+    }
+
+    FileStream stream(path.c_str(), true);
+    {
+      ASF::File f(&stream);
+      CPPUNIT_ASSERT(f.isValid());
+      CPPUNIT_ASSERT(f.audioProperties());
+    }
+    CPPUNIT_ASSERT(stream.tell() > 0);
+    ASF::File f(&stream);
+    CPPUNIT_ASSERT(f.isValid());
+    CPPUNIT_ASSERT_EQUAL(String("test"), f.tag()->title());
+    CPPUNIT_ASSERT_EQUAL(String("Test Artist"), f.tag()->artist());
   }
 
   void testSaveMultipleValues()

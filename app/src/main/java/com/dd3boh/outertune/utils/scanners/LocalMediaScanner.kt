@@ -58,6 +58,7 @@ import com.dd3boh.outertune.utils.dataStore
 import com.dd3boh.outertune.utils.lmScannerCoroutine
 import com.dd3boh.outertune.utils.reportException
 import com.dd3boh.wma.WmaException
+import com.kyant.taglib.TagLib
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -187,9 +188,9 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
         val excludedScanPaths = uriListFromString(excludedScanPaths)
         wmaDocuments = emptyMap()
 
-        // 用户没配置扫描路径时，用内置默认目录（Music / Download）扫一遍，开箱即用
+        // 用户没配置扫描路径时，使用内置全盘音乐索引（MediaStore 直读，包含外置存储如 U 盘）
         val files = if (scanPaths.isEmpty()) {
-            Log.i(TAG, "未配置扫描路径，使用内置默认目录：${DEFAULT_MEDIA_DIRS.joinToString("/")}")
+            Log.i(TAG, "未配置扫描路径，使用内置全盘音乐索引")
             val excluded = ExcludedFolderFilter.fromUris(context, excludedScanPaths)
             getBuiltinMediaFiles(context).filterNot { file ->
                 excluded.isExcluded(file.path, null)
@@ -755,25 +756,12 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
 
 
         val contentResolver: ContentResolver = context.contentResolver
-        val selectionBuilder = StringBuilder("(${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.DATA} LIKE ?)")
-        val selectionArgs = mutableListOf("%.wma")
-        // 未配置扫描路径时，用内置默认目录（Music / Download）
         val effectiveScanDirs = if (scanPaths.isEmpty()) {
-            DEFAULT_MEDIA_DIRS.map { "/storage/emulated/0/$it" }
+            emptyList()
         } else {
             scanPaths.map { absoluteFilePathFromUri(context, it) ?: throw IOException("无法解析扫描目录") }
         }
-        effectiveScanDirs.forEachIndexed { index, convertedPath ->
-            if (index == 0) {
-                selectionBuilder.append(" AND (")
-            } else {
-                selectionBuilder.append(" OR ")
-            }
-            selectionBuilder.append("${MediaStore.Audio.Media.DATA} LIKE ?")
-            selectionArgs.add("${convertedPath.trimEnd('/')}/%")
-        }
-        selectionBuilder.append(")")
-        val selection = selectionBuilder.toString()
+        val (selection, selectionArgs) = buildMediaStoreScanSelection(effectiveScanDirs)
         val indexedWma = linkedSetOf<File>()
         wmaDocuments = emptyMap()
 
@@ -782,7 +770,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
             projection.toTypedArray(),
             selection,
-            selectionArgs.toTypedArray(),
+            selectionArgs,
             null
         ) ?: throw IOException("无法读取系统音乐索引")
         cursor.use { cursor ->
@@ -824,14 +812,28 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                     continue
                 }
                 val id = SongEntity.generateSongId()
-                val name = cursor.getString(nameColumn) // file name
-                var title = cursor.getString(titleColumn) // song title
-                val duration = cursor.getInt(durationColumn) / 1000
-                val artist = cursor.getString(artistColumn)
-                val album = cursor.getString(albumColumn)
+                val rawName = cursor.getString(nameColumn)
+                val rawTitle = cursor.getString(titleColumn)
+                val rawDuration = cursor.getInt(durationColumn) / 1000
+                val duration = if (rawDuration > 0) rawDuration else readDurationSecondsFallback(file) ?: 0
+                val rawArtist = cursor.getString(artistColumn)
+                val rawAlbum = cursor.getString(albumColumn)
                 val rawYear = cursor.getString(yearColumn)
                 val rawDateModified = cursor.getString(dateModifiedColumn)
-                val mime = cursor.getString(mimeColumn)
+                val rawMime = cursor.getString(mimeColumn)
+                val meta = normalizeMediaStoreAudioMeta(
+                    fileName = file.name,
+                    fileExtension = file.extension,
+                    displayName = rawName,
+                    title = rawTitle,
+                    artist = rawArtist,
+                    album = rawAlbum,
+                    mimeType = rawMime,
+                )
+                val name = meta.displayName
+                val title = meta.title
+                val album = meta.album
+                val mime = meta.mimeType
 
                 // extra stream info
                 var bitrate: Int? = null
@@ -850,11 +852,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                 }
 
                 if (SCANNER_DEBUG)
-                    Log.d(TAG, "ID: $id, Name: $name, ARTIST: $artist, PATH: $path")
-
-                if (title.isBlank()) { // songs with no title tag
-                    title = name.substringBeforeLast('.')
-                }
+                    Log.d(TAG, "ID: $id, Name: $name, ARTIST: $rawArtist, PATH: $path")
 
                 val year = rawYear?.toIntOrNull()
                 var dateModified: LocalDateTime? = null
@@ -870,13 +868,15 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                 val artistList = ArrayList<ArtistEntity>()
                 val genresList = ArrayList<GenreEntity>()
 
-
-                artist.split(ARTIST_SEPARATORS).forEach { artistVal ->
-                    artistList.add(ArtistEntity(ArtistEntity.generateArtistId(), artistVal, isLocal = true))
+                meta.artists.forEach { artistName ->
+                    artistList.add(ArtistEntity(ArtistEntity.generateArtistId(), artistName, isLocal = true))
                 }
 
                 genre?.split(ARTIST_SEPARATORS)?.forEach { genreVal ->
-                    genresList.add(GenreEntity(GenreEntity.generateGenreId(), genreVal, isLocal = true))
+                    val trimmed = genreVal.trim()
+                    if (trimmed.isNotEmpty()) {
+                        genresList.add(GenreEntity(GenreEntity.generateGenreId(), trimmed, isLocal = true))
+                    }
                 }
                 val albumID = AlbumEntity.generateAlbumId()
                 val albumEntity = if (album != null) AlbumEntity(
@@ -941,8 +941,10 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
 
         // TODO: duplicate songs with different paths will cycle through paths, causing it to be synced instead of ignored...
         val finalSongs = if (!refreshExisting) {
-            val allSongs = database.allLocalSongs().fastMapNotNull { it.song.localPath }.toSet()
-            ArrayList(mediaStoreSongs.filterNot { it.song.song.localPath in allSongs })
+            val existingSongs = database.allLocalSongs()
+            fillMissingWmaArtists(database, existingSongs, mediaStoreSongs)
+            val existingPaths = existingSongs.fastMapNotNull { it.song.localPath }.toSet()
+            ArrayList(mediaStoreSongs.filterNot { it.song.song.localPath in existingPaths })
         } else {
             mediaStoreSongs
         }
@@ -967,6 +969,38 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
         finalize(database)
         scannerState.value = 0
         Log.i(TAG, "------------ SYNC: Finished MediaStore FULL Library Sync ------------")
+    }
+
+    private suspend fun fillMissingWmaArtists(
+        database: MusicDatabase,
+        existingSongs: List<Song>,
+        scannedSongs: List<SongTempData>,
+    ) {
+        // 复用本轮已读取的 WMA 标签，只修复缺音乐人的旧条目，按原路径回填，不改歌曲本身。
+        val paths = existingSongs.mapNotNull { song ->
+            song.song.localPath?.takeIf { song.artists.isEmpty() && isWmaName(it) }
+        }.toSet()
+        if (paths.isEmpty()) return
+
+        for ((scanned, _) in scannedSongs) {
+            val path = scanned.song.localPath ?: continue
+            if (path !in paths || scanned.artists.isEmpty()) continue
+            currentCoroutineContext().ensureActive()
+            database.withTransaction {
+                val songIds = localSongIdsWithoutArtists(path)
+                if (songIds.isEmpty()) return@withTransaction
+                val artistIds = scanned.artists.mapNotNull { artist ->
+                    val name = artist.name.trim().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                    localArtistsByNameFuzzy(name).firstOrNull { it.name.equals(name, ignoreCase = true) }?.id
+                        ?: artist.id.also { insert(artist.copy(name = name)) }
+                }.distinct()
+                for (songId in songIds) {
+                    artistIds.forEachIndexed { position, artistId ->
+                        insert(SongArtistMap(songId, artistId, position))
+                    }
+                }
+            }
+        }
     }
 
     private suspend fun disableSongsByPath(validPaths: Set<String>, database: MusicDatabase) {
@@ -1173,22 +1207,89 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
          */
 
 
-        /** 内置默认扫描目录（用户未配置扫描路径时使用，MediaStore 直读，不需 SAF 授权） */
-        private val DEFAULT_MEDIA_DIRS = listOf("Music", "Download")
+        internal const val BUILTIN_MEDIA_STORE_SELECTION =
+            "${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.DATA} LIKE ?"
+        internal val BUILTIN_MEDIA_STORE_SELECTION_ARGS = arrayOf("%.wma")
+        private const val UNKNOWN_MEDIASTORE_TAG = "<unknown>"
+
+        internal data class MediaStoreAudioMeta(
+            val displayName: String,
+            val title: String,
+            val artists: List<String>,
+            val album: String?,
+            val mimeType: String,
+        )
+
+        /** 构造 MediaStore 查询条件；未指定目录时全盘扫描（含 U 盘等外置存储），不限定路径前缀。 */
+        internal fun buildMediaStoreScanSelection(scanDirs: List<String>): Pair<String, Array<String>> {
+            val selectionBuilder = StringBuilder("($BUILTIN_MEDIA_STORE_SELECTION)")
+            val selectionArgs = mutableListOf(*BUILTIN_MEDIA_STORE_SELECTION_ARGS)
+            if (scanDirs.isNotEmpty()) {
+                scanDirs.forEachIndexed { index, convertedPath ->
+                    if (index == 0) {
+                        selectionBuilder.append(" AND (")
+                    } else {
+                        selectionBuilder.append(" OR ")
+                    }
+                    selectionBuilder.append("${MediaStore.Audio.Media.DATA} LIKE ?")
+                    selectionArgs.add("${convertedPath.trimEnd('/')}/%")
+                }
+                selectionBuilder.append(")")
+            }
+            return selectionBuilder.toString() to selectionArgs.toTypedArray()
+        }
+
+        /** 规范化 Android MediaStore 返回的可空字段，避免旧系统缺省标签引发空指针或 <unknown> 脏数据。 */
+        internal fun normalizeMediaStoreAudioMeta(
+            fileName: String,
+            fileExtension: String,
+            displayName: String?,
+            title: String?,
+            artist: String?,
+            album: String?,
+            mimeType: String?,
+        ): MediaStoreAudioMeta {
+            val safeName = displayName?.takeIf { it.isNotBlank() } ?: fileName
+            val safeTitle = if (title.isNullOrBlank()) {
+                safeName.substringBeforeLast('.').ifBlank { safeName }
+            } else {
+                title
+            }
+            val safeArtists = if (!artist.isNullOrBlank() && artist != UNKNOWN_MEDIASTORE_TAG) {
+                artist.split(ARTIST_SEPARATORS).mapNotNull { part ->
+                    part.trim().takeIf { it.isNotEmpty() }
+                }
+            } else {
+                emptyList()
+            }
+            val safeAlbum = album?.takeIf { it.isNotBlank() && it != UNKNOWN_MEDIASTORE_TAG }
+            val safeMime = mimeType?.takeIf { it.isNotBlank() }
+                ?: "audio/${fileExtension.lowercase().ifBlank { "*" }}"
+            return MediaStoreAudioMeta(
+                displayName = safeName,
+                title = safeTitle,
+                artists = safeArtists,
+                album = safeAlbum,
+                mimeType = safeMime,
+            )
+        }
+
+        /** 部分车机 MediaStore 未写入音频时长时，尝试用 TagLib 补读秒数。 */
+        private fun readDurationSecondsFallback(file: File): Int? = runCatching {
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                TagLib.getAudioProperties(pfd.dup().detachFd())?.length?.div(1000)
+            }
+        }.getOrNull()
 
         /**
-         * 内置默认扫描：从 MediaStore 列出 Music / Download 下的音频
+         * 内置默认扫描：从 MediaStore 列出全盘音乐音频（含内部存储与 U 盘等外置卷）
          */
         private fun getBuiltinMediaFiles(context: Context): List<File> {
-            val selection = DEFAULT_MEDIA_DIRS.joinToString(" OR ") {
-                "${MediaStore.Audio.Media.DATA} LIKE ?"
-            }
-            val args = DEFAULT_MEDIA_DIRS.map { "%/${it}/%" }
             val cursor = context.contentResolver.query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                 arrayOf(MediaStore.Audio.Media.DATA),
-                selection,
-                args.toTypedArray(),
+                BUILTIN_MEDIA_STORE_SELECTION,
+                BUILTIN_MEDIA_STORE_SELECTION_ARGS,
                 null,
             ) ?: throw IOException("无法读取系统音乐索引")
             return cursor.use {
