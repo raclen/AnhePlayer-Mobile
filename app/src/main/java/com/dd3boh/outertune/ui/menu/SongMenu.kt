@@ -1,11 +1,15 @@
 package com.dd3boh.outertune.ui.menu
 
 import android.content.Intent
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
@@ -162,14 +166,12 @@ fun SongMenu(
 
     HorizontalDivider()
 
-    GridMenu(
-        contentPadding = PaddingValues(
-            start = 8.dp,
-            top = 8.dp,
-            end = 8.dp,
-            bottom = 8.dp + WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
-        )
-    ) {
+    val canManageCover = song.song.localPath != null
+    // 本地操作的数量会随专辑、音乐人以及入口变化；在线菜单沿用自适应列数。
+    val localActionCount = if (song.song.isLocal) {
+        6 + listOf(browseArtists.isNotEmpty(), albumRoute != null, playlistSong != null, event != null, canManageCover).count { it }
+    } else null
+    SongActionGrid(localActionCount) {
         GridMenuItem(
             icon = Icons.Rounded.PlayArrow,
             title = R.string.play
@@ -266,7 +268,7 @@ fun SongMenu(
         ) {
             showDetailsDialog = true
         }
-        if (song.song.localPath != null) {
+        if (canManageCover) {
             GridMenuItem(
                 icon = Icons.Rounded.Image,
                 title = R.string.cover_manage
@@ -385,6 +387,22 @@ fun SongMenu(
             onCoverUpdated = { newThumb ->
                 playerConnection.updateLocalCover(mediaMetadata.id, newThumb)
             },
+        )
+    }
+}
+
+@Composable
+private fun SongActionGrid(localActionCount: Int?, content: LazyGridScope.() -> Unit) {
+    val bottomInset = WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = if (localActionCount != null && maxWidth >= 600.dp) {
+            val maxColumns = ((maxWidth - 16.dp) / 120.dp).toInt()
+            GridCells.Fixed(minOf(maxColumns, (localActionCount + 1) / 2))
+        } else GridCells.Adaptive(120.dp)
+        GridMenu(
+            columns = columns,
+            contentPadding = PaddingValues(start = 8.dp, top = 8.dp, end = 8.dp, bottom = 8.dp + bottomInset),
+            content = content,
         )
     }
 }

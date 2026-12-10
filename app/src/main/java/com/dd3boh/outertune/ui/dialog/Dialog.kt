@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -41,6 +42,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -75,6 +77,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -87,6 +90,7 @@ import com.dd3boh.outertune.db.entities.FormatEntity
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.playback.DownloadedAudioDetails
 import com.dd3boh.outertune.ui.component.button.IconButton
+import com.dd3boh.outertune.ui.utils.fadingEdge
 import com.dd3boh.outertune.utils.scanners.readableSizeBytes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -172,6 +176,9 @@ fun DefaultDialog(
 fun ListDialog(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    title: String? = null,
+    maxWidth: Dp = Dp.Unspecified,
+    showCancelButton: Boolean = false,
     content: LazyListScope.() -> Unit,
 ) {
     Dialog(
@@ -179,7 +186,12 @@ fun ListDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            modifier = Modifier.padding(24.dp),
+            modifier = Modifier
+                .padding(24.dp)
+                .then(
+                    if (!maxWidth.value.isNaN()) Modifier.widthIn(max = maxWidth)
+                    else Modifier
+                ),
             shape = AlertDialogDefaults.shape,
             color = AlertDialogDefaults.containerColor,
             tonalElevation = AlertDialogDefaults.TonalElevation
@@ -188,6 +200,29 @@ fun ListDialog(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = modifier.padding(vertical = 24.dp)
             ) {
+                if (title != null || showCancelButton) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 8.dp)
+                    ) {
+                        Text(
+                            text = title.orEmpty(),
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (showCancelButton) {
+                            TextButton(onClick = onDismiss) {
+                                Text(stringResource(android.R.string.cancel))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                }
                 val lazyListState = rememberLazyListState()
                 LazyColumn(
                     state = lazyListState,
@@ -211,6 +246,7 @@ fun TextFieldDialog(
     keyboardType: KeyboardType = KeyboardType.Text,
     onDone: (String) -> Unit,
     onDismiss: () -> Unit,
+    label: @Composable (() -> Unit)? = null,
     extraContent: (@Composable () -> Unit)? = null,
 ) {
     val (textFieldValue, onTextFieldValueChange) = remember {
@@ -250,6 +286,7 @@ fun TextFieldDialog(
         TextField(
             value = textFieldValue,
             onValueChange = onTextFieldValueChange,
+            label = label,
             placeholder = placeholder,
             singleLine = singleLine,
             maxLines = maxLines,
@@ -536,45 +573,46 @@ fun DetailsDialog(
             }
         },
         text = {
+            val scrollState = rememberScrollState()
             Column(
                 modifier = Modifier
                     .sizeIn(minWidth = 280.dp, maxWidth = 560.dp)
-                    .verticalScroll(rememberScrollState())
+                    .then(if (scrollState.canScrollForward) Modifier.fadingEdge(bottom = 20.dp) else Modifier)
+                    .verticalScroll(scrollState)
+                    .padding(bottom = 12.dp)
             ) {
-                val details = mutableListOf(
+                val trackDetails = mutableListOf(
                     stringResource(R.string.song_title) to mediaMetadata.title,
                     stringResource(R.string.song_artists) to mediaMetadata.artists
                         .filter { it.name.isNotBlank() }.joinToString { it.name }.takeIf { it.isNotEmpty() },
                     stringResource(R.string.media_id) to mediaMetadata.id,
-                    stringResource(R.string.play_count) to currentPlayCount.toString()
+                    stringResource(R.string.play_count) to currentPlayCount?.toString()
                 )
 
                 if (mediaMetadata.isLocal) {
                     mediaMetadata.trackNumber?.let {
-                        details.add(stringResource(R.string.track_number) to it.toString())
+                        trackDetails.add(stringResource(R.string.track_number) to it.toString())
                     }
                     mediaMetadata.discNumber?.let {
-                        details.add(stringResource(R.string.disc_number) to it.toString())
+                        trackDetails.add(stringResource(R.string.disc_number) to it.toString())
                     }
-                    details.add(stringResource(R.string.sort_by_date_released) to mediaMetadata.getDateString())
-                    details.add(stringResource(R.string.sort_by_date_modified) to mediaMetadata.getDateModifiedString())
+                    trackDetails.add(stringResource(R.string.sort_by_date_released) to mediaMetadata.getDateString())
+                    trackDetails.add(stringResource(R.string.sort_by_date_modified) to mediaMetadata.getDateModifiedString())
                 } else if (!isDownloaded) {
-                    details.add("Itag" to storedFormat?.itag?.toString())
+                    trackDetails.add("Itag" to storedFormat?.itag?.toString())
                 }
 
-                details.addAll(
-                    mutableListOf(
-                        stringResource(R.string.mime_type) to (downloadedDetails?.mimeType ?: storedFormat?.mimeType),
-                        stringResource(R.string.codecs) to (downloadedDetails?.codec ?: storedFormat?.codecs),
-                        stringResource(R.string.bitrate) to (downloadedDetails?.bitrate ?: storedFormat?.bitrate)?.let { "${it / 1000} Kbps" },
-                        stringResource(R.string.sample_rate) to (downloadedDetails?.sampleRate ?: storedFormat?.sampleRate)?.let { "$it Hz" },
-                        stringResource(R.string.bits_per_sample) to (storedFormat?.bitsPerSample?.toString()
-                            ?: stringResource(R.string.unknown)),
-                    )
+                val fileDetails = mutableListOf(
+                    stringResource(R.string.mime_type) to (downloadedDetails?.mimeType ?: storedFormat?.mimeType),
+                    stringResource(R.string.codecs) to (downloadedDetails?.codec ?: storedFormat?.codecs),
+                    stringResource(R.string.bitrate) to (downloadedDetails?.bitrate ?: storedFormat?.bitrate)?.let { "${it / 1000} Kbps" },
+                    stringResource(R.string.sample_rate) to (downloadedDetails?.sampleRate ?: storedFormat?.sampleRate)?.let { "$it Hz" },
+                    stringResource(R.string.bits_per_sample) to (storedFormat?.bitsPerSample?.toString()
+                        ?: stringResource(R.string.unknown)),
                 )
 
                 if (!mediaMetadata.isLocal && !isDownloaded) {
-                    details.add(stringResource(R.string.loudness) to storedFormat?.loudnessDb?.let { "$it dB" })
+                    fileDetails.add(stringResource(R.string.loudness) to storedFormat?.loudnessDb?.let { "$it dB" })
                 }
 
                 val sizeBytes = when {
@@ -584,47 +622,69 @@ fun DetailsDialog(
                     }.value
                     else -> storedFormat?.contentLength
                 }
-                details.add(stringResource(R.string.file_size) to sizeBytes?.let { Formatter.formatShortFileSize(context, it) })
+                fileDetails.add(stringResource(R.string.file_size) to sizeBytes?.let { Formatter.formatShortFileSize(context, it) })
 
                 if (mediaMetadata.isLocal) {
-                    details.add(stringResource(R.string.file_path) to mediaMetadata.localPath)
+                    fileDetails.add(stringResource(R.string.file_path) to mediaMetadata.localPath)
                 }
 
                 storedFormat?.extraComment?.let {
-                    details.add(stringResource(R.string.extra_details) to it)
+                    fileDetails.add(stringResource(R.string.extra_details) to it)
                 }
 
-                details.forEach { (label, text) ->
-                    val displayText = text ?: stringResource(R.string.unknown)
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                    Text(
-                        text = displayText,
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {
-                                val clipData = ClipData.newPlainText(label, AnnotatedString(displayText))
-                                clipboardManager.nativeClipboard.setPrimaryClip(clipData)
+                val detailGroups = listOf(
+                    stringResource(R.string.details_track_group) to trackDetails,
+                    stringResource(R.string.details_file_group) to fileDetails,
+                )
 
-                                coroutineScope.launch {
-                                    val job = launch {
-                                        snackbarHostState.showSnackbar(
-                                            message = context.getString(R.string.copied),
-                                            withDismissAction = true,
-                                            duration = SnackbarDuration.Indefinite
-                                        )
-                                    }
-                                    delay(SNACKBAR_VERY_SHORT)
-                                    job.cancel()
-                                }
-                            }
+                detailGroups.forEachIndexed { groupIndex, (groupTitle, details) ->
+                    if (groupIndex > 0) {
+                        Spacer(Modifier.height(16.dp))
+                        HorizontalDivider(
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
                         )
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    Text(
+                        text = groupTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(bottom = 8.dp)
                     )
-                    Spacer(Modifier.height(8.dp))
+
+                    details.forEach { (label, text) ->
+                        val displayText = text ?: stringResource(R.string.unknown)
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                        Text(
+                            text = displayText,
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {
+                                    val clipData = ClipData.newPlainText(label, AnnotatedString(displayText))
+                                    clipboardManager.nativeClipboard.setPrimaryClip(clipData)
+
+                                    coroutineScope.launch {
+                                        val job = launch {
+                                            snackbarHostState.showSnackbar(
+                                                message = context.getString(R.string.copied),
+                                                withDismissAction = true,
+                                                duration = SnackbarDuration.Indefinite
+                                            )
+                                        }
+                                        delay(SNACKBAR_VERY_SHORT)
+                                        job.cancel()
+                                    }
+                                }
+                            )
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
                 }
             }
         },

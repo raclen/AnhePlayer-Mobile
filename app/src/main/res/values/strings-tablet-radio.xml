@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="radio_favorites_empty_hint">在电台列表点星标即可收藏</string>
+    <string name="radio_favorites_search_empty">没有找到收藏电台</string>
+    <string name="radio_region_dialog_close">关闭地区选择</string>
+</resources>

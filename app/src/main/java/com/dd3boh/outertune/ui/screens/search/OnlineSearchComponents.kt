@@ -30,6 +30,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -229,26 +230,51 @@ internal fun OnlineSongRow(
     isPlaying: Boolean,
     swipeEnabled: Boolean,
     snackbarHostState: SnackbarHostState,
+    index: Int? = null,
     onPlay: () -> Unit,
 ) {
     SwipeToQueueBox(item = item.toMediaItem(), swipeEnabled = swipeEnabled, snackbarHostState = snackbarHostState) {
-        ListItem(
-            title = item.title,
-            subtitle = joinByBullet(
-                item.artists.joinToString { it.name },
-                item.duration.takeIf { it >= 0 }?.let { makeTimeString(it * 1000L) },
-            ),
-            thumbnailContent = {
-                ItemThumbnail(
-                    thumbnailUrl = item.thumbnailUrl,
-                    isActive = activeId == item.id, isPlaying = isPlaying,
-                    shape = RoundedCornerShape(ThumbnailCornerRadius),
-                    modifier = Modifier.size(ListThumbnailSize),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (index != null) {
+                val active = activeId == item.id
+                Text(
+                    text = index.toString(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                    color = if (active) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                    },
+                    textAlign = TextAlign.End,
+                    modifier = Modifier
+                        .width(36.dp)
+                        .padding(end = 8.dp),
                 )
-            },
-            isActive = activeId == item.id,
-            modifier = Modifier.clickable(onClick = onPlay),
-        )
+            }
+            ListItem(
+                title = item.title,
+                subtitle = joinByBullet(
+                    item.artists.joinToString { it.name },
+                    item.duration.takeIf { it >= 0 }?.let { makeTimeString(it * 1000L) },
+                ),
+                thumbnailContent = {
+                    ItemThumbnail(
+                        thumbnailUrl = item.thumbnailUrl,
+                        isActive = activeId == item.id, isPlaying = isPlaying,
+                        shape = RoundedCornerShape(ThumbnailCornerRadius),
+                        modifier = Modifier.size(ListThumbnailSize),
+                    )
+                },
+                isActive = activeId == item.id,
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(onClick = onPlay),
+            )
+        }
     }
 }
 

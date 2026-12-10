@@ -56,10 +56,11 @@ val GridMenuItemHeight = 96.dp
 fun GridMenu(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(0.dp),
+    columns: GridCells = GridCells.Adaptive(minSize = 120.dp),
     content: LazyGridScope.() -> Unit,
 ) {
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 120.dp),
+        columns = columns,
         modifier = modifier,
         contentPadding = contentPadding,
         content = content

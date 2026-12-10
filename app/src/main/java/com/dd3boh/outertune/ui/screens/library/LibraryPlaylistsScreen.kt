@@ -5,7 +5,7 @@ import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -76,6 +76,7 @@ import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import com.dd3boh.outertune.ui.component.LazyVerticalGridScrollbar
 import com.dd3boh.outertune.ui.component.LibraryPlaylistGridItem
 import com.dd3boh.outertune.ui.component.LibraryPlaylistListItem
+import com.dd3boh.outertune.ui.component.NavigationTitle
 import com.dd3boh.outertune.ui.component.ScrollToTopManager
 import com.dd3boh.outertune.ui.component.SortHeader
 import com.dd3boh.outertune.ui.component.items.AutoPlaylistGridItem
@@ -186,7 +187,11 @@ fun LibraryPlaylistsScreen(
             ) {
                 playlists?.let { playlists ->
                     Text(
-                        text = pluralStringResource(R.plurals.n_playlist, playlists.size, playlists.size),
+                        text = if (showLikedAndDownloadedPlaylist) {
+                            stringResource(R.string.library_user_playlist_count, playlists.size)
+                        } else {
+                            pluralStringResource(R.plurals.n_playlist, playlists.size, playlists.size)
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.secondary
                     )
@@ -233,10 +238,11 @@ fun LibraryPlaylistsScreen(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize(),
     ) {
+        val wideGrid = maxWidth >= 840.dp
         ScrollToTopManager(navController, lazyListState)
         when (viewType) {
             LibraryViewType.LIST -> {
@@ -325,7 +331,7 @@ fun LibraryPlaylistsScreen(
             LibraryViewType.GRID -> {
                 LazyVerticalGrid(
                     state = lazyGridState,
-                    columns = GridCells.Adaptive(minSize = GridThumbnailHeight + 24.dp),
+                    columns = GridCells.Adaptive(minSize = if (wideGrid) 196.dp else GridThumbnailHeight + 24.dp),
                     contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues()
                 ) {
                     item(
@@ -345,6 +351,11 @@ fun LibraryPlaylistsScreen(
                     }
 
                     if (showLikedAndDownloadedPlaylist) {
+                        if (wideGrid) {
+                            item(key = "auto_playlists_heading", span = { GridItemSpan(maxLineSpan) }) {
+                                NavigationTitle(title = stringResource(R.string.library_auto_playlists_heading))
+                            }
+                        }
                         item(
                             key = likedPlaylist.id,
                             contentType = { CONTENT_TYPE_PLAYLIST }
@@ -381,6 +392,11 @@ fun LibraryPlaylistsScreen(
                     }
 
                     playlists?.let { playlists ->
+                        if (wideGrid && showLikedAndDownloadedPlaylist && playlists.isNotEmpty()) {
+                            item(key = "saved_playlists_heading", span = { GridItemSpan(maxLineSpan) }) {
+                                NavigationTitle(title = stringResource(R.string.library_saved_playlists_heading))
+                            }
+                        }
                         if (playlists.isEmpty() && !showLikedAndDownloadedPlaylist) {
                             item(span = { GridItemSpan(maxLineSpan) }) {
                                 EmptyPlaceholder(

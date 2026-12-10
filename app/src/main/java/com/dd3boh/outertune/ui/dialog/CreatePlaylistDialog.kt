@@ -16,7 +16,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.unit.dp
 import com.dd3boh.outertune.LocalDatabase
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.db.entities.PlaylistEntity
@@ -35,6 +34,7 @@ fun CreatePlaylistDialog(
     TextFieldDialog(
         icon = { Icon(imageVector = Icons.Rounded.Add, contentDescription = null) },
         title = { Text(text = stringResource(R.string.create_playlist)) },
+        label = { Text(stringResource(R.string.import_playlist_name_label)) },
         initialTextFieldValue = TextFieldValue(initialTextFieldValue ?: ""),
         onDismiss = onDismiss,
         onDone = { playlistName ->

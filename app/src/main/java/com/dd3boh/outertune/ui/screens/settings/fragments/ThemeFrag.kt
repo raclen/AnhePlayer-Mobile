@@ -29,8 +29,8 @@ import com.dd3boh.outertune.constants.HighContrastKey
 import com.dd3boh.outertune.constants.PlayerBackgroundStyle
 import com.dd3boh.outertune.constants.PlayerBackgroundStyleKey
 import com.dd3boh.outertune.constants.PureBlackKey
-import com.dd3boh.outertune.ui.component.EnumListPreference
 import com.dd3boh.outertune.ui.component.SwitchPreference
+import com.dd3boh.outertune.ui.screens.settings.SettingsListPreference
 import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.utils.rememberPreference
 
@@ -57,10 +57,11 @@ fun ColumnScope.ThemeAppFrag() {
             onCheckedChange = onHccChange
         )
     }
-    EnumListPreference(
+    SettingsListPreference(
         title = { Text(stringResource(R.string.dark_theme)) },
         icon = { Icon(Icons.Rounded.DarkMode, null) },
         selectedValue = darkMode,
+        values = DarkMode.entries,
         onValueSelected = onDarkModeChange,
         valueText = {
             when (it) {
@@ -89,10 +90,11 @@ fun ColumnScope.ThemePlayerFrag() {
         it != PlayerBackgroundStyle.BLUR || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     }
 
-    EnumListPreference(
+    SettingsListPreference(
         title = { Text(stringResource(R.string.player_background_style)) },
         icon = { Icon(Icons.Rounded.BlurOn, null) },
         selectedValue = playerBackground,
+        values = availableBackgroundStyles,
         onValueSelected = onPlayerBackgroundChange,
         valueText = {
             when (it) {
@@ -101,7 +103,6 @@ fun ColumnScope.ThemePlayerFrag() {
                 PlayerBackgroundStyle.BLUR -> stringResource(R.string.player_background_blur)
             }
         },
-        values = availableBackgroundStyles
     )
 }
 

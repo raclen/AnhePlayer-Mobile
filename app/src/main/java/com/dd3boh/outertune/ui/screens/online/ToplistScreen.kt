@@ -8,16 +8,22 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -65,7 +71,9 @@ fun ToplistScreen(
     viewModel: ToplistViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
-    val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
+    val systemBottom = WindowInsets.systemBars.only(WindowInsetsSides.Bottom)
+    // 系统底栏留在列表视口之外，滚动内边距只保留迷你播放器的空间，不重复计入底栏。
+    val insets = LocalPlayerAwareWindowInsets.current.exclude(systemBottom).asPaddingValues()
     val direction = LocalLayoutDirection.current
     val contentPadding = PaddingValues(
         start = insets.calculateStartPadding(direction) + 16.dp,
@@ -74,7 +82,7 @@ fun ToplistScreen(
         bottom = insets.calculateBottomPadding() + 24.dp,
     )
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().windowInsetsPadding(systemBottom)) {
         val columns = when {
             maxWidth >= 840.dp -> 3
             maxWidth >= 600.dp -> 2

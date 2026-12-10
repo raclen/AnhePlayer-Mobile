@@ -53,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -117,12 +118,20 @@ fun MiniPlayer(
     ) {
         val isWide = maxWidth >= 560.dp
 
+        val playPauseDescription = when {
+            playbackState == Player.STATE_ENDED -> stringResource(R.string.player_replay)
+            isPlaying -> stringResource(R.string.player_pause)
+            else -> stringResource(R.string.play)
+        }
+
         LinearProgressIndicator(
-            progress = { (position.toFloat() / duration).coerceIn(0f, 1f) },
+            progress = { if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f },
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.18f),
             drawStopIndicator = { },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(2.dp)
+                .height(3.dp)
                 .align(Alignment.BottomCenter),
         )
         Row(
@@ -162,7 +171,7 @@ fun MiniPlayer(
                     Icon(
                         imageVector = Icons.Rounded.SkipPrevious,
                         tint = iconButtonColor.copy(alpha = if (canSkipPrevious) 1f else 0.5f),
-                        contentDescription = null
+                        contentDescription = stringResource(R.string.player_previous)
                     )
                 }
             }
@@ -183,7 +192,7 @@ fun MiniPlayer(
                 Icon(
                     imageVector = if (playbackState == Player.STATE_ENDED) Icons.Rounded.Replay else if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     tint = iconButtonColor,
-                    contentDescription = null
+                    contentDescription = playPauseDescription
                 )
             }
 
@@ -200,7 +209,7 @@ fun MiniPlayer(
                 Icon(
                     painter = painterResource(R.drawable.skip_next),
                     tint = iconButtonColor.copy(alpha = (if (canSkipNext) 1f else 0.5f)),
-                    contentDescription = null
+                    contentDescription = stringResource(R.string.player_next)
                 )
             }
         }

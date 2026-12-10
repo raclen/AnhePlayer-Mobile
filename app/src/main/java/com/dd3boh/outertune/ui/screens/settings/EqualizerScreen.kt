@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.ElevatedCard
@@ -23,7 +24,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarScrollBehavior
@@ -50,7 +50,7 @@ import com.dd3boh.outertune.constants.EqualizerPreset
 import com.dd3boh.outertune.constants.EqualizerPresetKey
 import com.dd3boh.outertune.constants.EqualizerPresets
 import com.dd3boh.outertune.constants.TopBarInsets
-import com.dd3boh.outertune.ui.component.ColumnWithContentPadding
+import com.dd3boh.outertune.ui.component.SwitchPreference
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.utils.backToMain
 import com.dd3boh.outertune.utils.rememberPreference
@@ -79,10 +79,9 @@ fun EqualizerScreen(
         ?.value ?: true
     val switchEnabled = playerConnection != null && deviceAvailable
 
-    ColumnWithContentPadding(
+    SettingsContentPane(
         modifier = Modifier.fillMaxHeight(),
         columnModifier = Modifier
-            .padding(horizontal = 16.dp)
             .verticalScroll(rememberScrollState())
     ) {
         if (!deviceAvailable) {
@@ -92,6 +91,18 @@ fun EqualizerScreen(
             WarningCard(stringResource(R.string.equalizer_offload_warning))
             Spacer(Modifier.height(12.dp))
         }
+
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            SwitchPreference(
+                title = { Text("启用均衡器") },
+                description = "关闭后保留当前预设，播放时不再应用音效",
+                icon = { Icon(Icons.Rounded.GraphicEq, null) },
+                checked = enabled && switchEnabled,
+                onCheckedChange = setEnabled,
+                isEnabled = switchEnabled,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
 
         EqualizerPresets.all.forEach { preset ->
             EqualizerPresetCard(
@@ -123,14 +134,6 @@ fun EqualizerScreen(
                     contentDescription = null
                 )
             }
-        },
-        actions = {
-            Switch(
-                checked = enabled && switchEnabled,
-                onCheckedChange = setEnabled,
-                enabled = switchEnabled,
-                modifier = Modifier.padding(end = 12.dp)
-            )
         },
         windowInsets = TopBarInsets,
         scrollBehavior = scrollBehavior
@@ -238,6 +241,15 @@ private fun EqualizerPresetCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+            if (selected) {
+                Spacer(Modifier.width(8.dp))
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = "已选择",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp),
+                )
             }
         }
     }

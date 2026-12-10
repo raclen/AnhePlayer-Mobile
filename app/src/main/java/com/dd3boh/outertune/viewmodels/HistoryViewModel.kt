@@ -3,11 +3,12 @@ package com.dd3boh.outertune.viewmodels
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dd3boh.outertune.db.MusicDatabase
+import com.dd3boh.outertune.db.entities.EventWithSong
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -20,7 +21,7 @@ class HistoryViewModel @Inject constructor(
     private val today = LocalDate.now()
     private val thisMonday = today.with(DayOfWeek.MONDAY)
     private val lastMonday = thisMonday.minusDays(7)
-    val events = database.events()
+    val events: StateFlow<Map<DateAgo, List<EventWithSong>>?> = database.events()
         .map { events ->
             events.groupBy {
                 val date = it.event.timestamp.toLocalDate()
@@ -42,7 +43,7 @@ class HistoryViewModel @Inject constructor(
                 }
             })
         }
-        .stateIn(viewModelScope, SharingStarted.Lazily, emptyMap())
+        .stateIn(viewModelScope, SharingStarted.Lazily, null)
 
 }
 

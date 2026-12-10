@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -59,6 +60,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -104,6 +107,9 @@ fun MainNavigationDrawer(
 
     var onlineExpanded by rememberSaveable { mutableStateOf(true) }
     var localExpanded by rememberSaveable { mutableStateOf(true) }
+    val compact = LocalConfiguration.current.screenWidthDp >= 840 && LocalDensity.current.fontScale <= 1.2f
+    val itemHeight = if (compact) Modifier.height(48.dp) else Modifier
+    val dividerSpacing = if (compact) 3.dp else 6.dp
 
     // 在线项定义
     val onlineItems = remember(showKugou, showNeteaseRecommend, showRadio) {
@@ -198,15 +204,15 @@ fun MainNavigationDrawer(
         Column(
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = 24.dp)
+                .padding(bottom = if (compact) 16.dp else 24.dp)
         ) {
-            Spacer(Modifier.height(36.dp))
+            Spacer(Modifier.height(if (compact) 12.dp else 36.dp))
 
             // Logo & 品牌标题
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 12.dp),
+                    .padding(horizontal = 24.dp, vertical = if (compact) 8.dp else 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Image(
@@ -228,6 +234,7 @@ fun MainNavigationDrawer(
             DrawerGroupHeader(
                 title = "在线",
                 expanded = onlineExpanded,
+                compact = compact,
                 onToggle = { onlineExpanded = !onlineExpanded }
             )
 
@@ -241,15 +248,16 @@ fun MainNavigationDrawer(
                         DrawerSubItem(
                             item = item,
                             selected = item.isSelected(currentRoute),
+                            compact = compact,
                             onClick = { onNavigate(item.route) }
                         )
                     }
                 }
             }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(dividerSpacing))
             HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = dividerSpacing),
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
             )
 
@@ -257,6 +265,7 @@ fun MainNavigationDrawer(
             DrawerGroupHeader(
                 title = "本地",
                 expanded = localExpanded,
+                compact = compact,
                 onToggle = { localExpanded = !localExpanded }
             )
 
@@ -270,15 +279,16 @@ fun MainNavigationDrawer(
                         DrawerSubItem(
                             item = item,
                             selected = item.isSelected(currentRoute),
+                            compact = compact,
                             onClick = { onNavigate(item.route) }
                         )
                     }
                 }
             }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(dividerSpacing))
             HorizontalDivider(
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = dividerSpacing),
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
             )
 
@@ -292,6 +302,7 @@ fun MainNavigationDrawer(
                 onClick = { onNavigate(Screens.Playlists.route) },
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(itemHeight)
                     .padding(NavigationDrawerItemDefaults.ItemPadding)
             )
 
@@ -305,6 +316,7 @@ fun MainNavigationDrawer(
                 onClick = { onNavigate(Screens.Settings.route) },
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(itemHeight)
                     .padding(NavigationDrawerItemDefaults.ItemPadding)
             )
 
@@ -326,6 +338,7 @@ fun MainNavigationDrawer(
                 onClick = { onNavigate("settings/about") },
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(itemHeight)
                     .padding(NavigationDrawerItemDefaults.ItemPadding)
             )
         }
@@ -339,6 +352,7 @@ fun MainNavigationDrawer(
 private fun DrawerGroupHeader(
     title: String,
     expanded: Boolean,
+    compact: Boolean,
     onToggle: () -> Unit,
 ) {
     val arrowRotation by animateFloatAsState(
@@ -357,7 +371,8 @@ private fun DrawerGroupHeader(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -387,6 +402,7 @@ private fun DrawerGroupHeader(
 private fun DrawerSubItem(
     item: MenuItem,
     selected: Boolean,
+    compact: Boolean,
     onClick: () -> Unit,
 ) {
     NavigationDrawerItem(
@@ -402,7 +418,7 @@ private fun DrawerSubItem(
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 24.dp, end = 12.dp)
-            .padding(vertical = 1.dp)
+            .then(if (compact) Modifier.height(48.dp) else Modifier.padding(vertical = 1.dp))
     )
 }
 

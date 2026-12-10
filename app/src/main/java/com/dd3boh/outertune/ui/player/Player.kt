@@ -121,6 +121,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -413,6 +415,8 @@ fun LandscapePlayer(
             val paneMaxWidth = maxWidth
             val paneMaxHeight = maxHeight
             val isCompactHeight = paneMaxHeight < 460.dp
+            // 宽屏左栏限宽并居中对齐，避免封面居中而标题、进度条贴左造成错位。
+            val contentWidth = minOf(paneMaxWidth, 440.dp)
             val playPauseRoundness by animateDpAsState(
                 targetValue = if (isPlaying) 20.dp else 32.dp,
                 animationSpec = tween(durationMillis = 100, easing = LinearEasing),
@@ -456,6 +460,7 @@ fun LandscapePlayer(
                                 .clickable(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
+                                    onClickLabel = stringResource(R.string.tablet_player_switch_pane),
                                 ) {
                                     rightTab = if (rightTab == LANDSCAPE_TAB_LYRICS) {
                                         LANDSCAPE_TAB_QUEUE
@@ -562,11 +567,32 @@ fun LandscapePlayer(
                 }
             }
 
+            val shuffleDescription = stringResource(
+                if (shuffleModeEnabled) R.string.action_shuffle_on else R.string.action_shuffle_off
+            )
+            val previousDescription = stringResource(R.string.player_previous)
+            val playPauseDescription = when {
+                playbackState == STATE_ENDED -> stringResource(R.string.player_replay)
+                isPlaying -> stringResource(R.string.player_pause)
+                else -> stringResource(R.string.play)
+            }
+            val nextDescription = stringResource(R.string.player_next)
+            val repeatDescription = stringResource(
+                when (repeatMode) {
+                    REPEAT_MODE_OFF -> R.string.repeat_mode_off
+                    REPEAT_MODE_ALL -> R.string.repeat_mode_all
+                    REPEAT_MODE_ONE -> R.string.repeat_mode_one
+                    else -> R.string.repeat_mode_off
+                }
+            )
+
             Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
+                horizontalAlignment = if (isCompactHeight) Alignment.CenterHorizontally else Alignment.Start,
                 verticalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxHeight()
+                    .width(contentWidth)
+                    .align(Alignment.Center)
                     .padding(horizontal = 4.dp, vertical = 4.dp)
             ) {
                 if (isCompactHeight) {
@@ -609,7 +635,7 @@ fun LandscapePlayer(
                         }
                     }
                 } else {
-                    val coverSize = minOf(paneMaxWidth * 0.72f, paneMaxHeight * 0.42f).coerceIn(136.dp, 260.dp)
+                    val coverSize = minOf(contentWidth * 0.72f, paneMaxHeight * 0.42f).coerceIn(136.dp, 280.dp)
                     Spacer(Modifier.weight(0.4f))
                     coverCard(Modifier.size(coverSize))
                     Spacer(Modifier.height(14.dp))
@@ -674,7 +700,8 @@ fun LandscapePlayer(
                         icon = if (shuffleModeEnabled) R.drawable.shuffle_on else R.drawable.shuffle_off,
                         modifier = Modifier
                             .size(30.dp)
-                            .padding(3.dp),
+                            .padding(3.dp)
+                            .semantics { contentDescription = shuffleDescription },
                         color = onBackgroundColor,
                         enabled = playerConnection.player.currentMediaItem != null,
                         onClick = {
@@ -685,7 +712,9 @@ fun LandscapePlayer(
                     ResizableIconButton(
                         icon = Icons.Rounded.SkipPrevious,
                         enabled = canSkipPrevious,
-                        modifier = Modifier.size(32.dp),
+                        modifier = Modifier
+                            .size(32.dp)
+                            .semantics { contentDescription = previousDescription },
                         color = onBackgroundColor,
                         onClick = {
                             if (playerConnection.player.currentMediaItem == null) {
@@ -713,7 +742,7 @@ fun LandscapePlayer(
                             .size(if (isCompactHeight) 52.dp else 64.dp)
                             .clip(RoundedCornerShape(playPauseRoundness))
                             .background(MaterialTheme.colorScheme.primary)
-                            .clickable {
+                            .clickable(onClickLabel = playPauseDescription) {
                                 if (playerConnection.player.currentMediaItem == null) {
                                     queueBoard.setCurrQueue()
                                     playerConnection.player.togglePlayPause()
@@ -732,7 +761,7 @@ fun LandscapePlayer(
                                 isPlaying -> Icons.Rounded.Pause
                                 else -> Icons.Rounded.PlayArrow
                             },
-                            contentDescription = null,
+                            contentDescription = playPauseDescription,
                             colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onPrimary),
                             modifier = Modifier
                                 .align(Alignment.Center)
@@ -753,7 +782,9 @@ fun LandscapePlayer(
                     ResizableIconButton(
                         icon = Icons.Rounded.SkipNext,
                         enabled = canSkipNext,
-                        modifier = Modifier.size(32.dp),
+                        modifier = Modifier
+                            .size(32.dp)
+                            .semantics { contentDescription = nextDescription },
                         color = onBackgroundColor,
                         onClick = {
                             playerConnection.player.seekToNext()
@@ -769,7 +800,8 @@ fun LandscapePlayer(
                         },
                         modifier = Modifier
                             .size(30.dp)
-                            .padding(3.dp),
+                            .padding(3.dp)
+                            .semantics { contentDescription = repeatDescription },
                         color = onBackgroundColor,
                         enabled = playerConnection.player.currentMediaItem != null,
                         onClick = {
@@ -906,7 +938,7 @@ private fun LandscapeRightPane(
     val lyricsStyle = remember(onBackgroundColor, lyricsFontSize, lyricsTextPosition) {
         LyricsStyle(
             activeColor = onBackgroundColor,
-            inactiveColor = onBackgroundColor.copy(alpha = 0.45f),
+            inactiveColor = onBackgroundColor.copy(alpha = 0.62f),
             fontSize = lyricsFontSize.sp,
             lineHeight = (lyricsFontSize * 1.25f).sp,
             fontWeight = FontWeight.Bold,
@@ -1002,7 +1034,7 @@ private fun LandscapeRightPane(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.MyLocation,
-                                    contentDescription = null,
+                                    contentDescription = stringResource(R.string.player_locate_current_track),
                                     tint = onBackgroundColor
                                 )
                             }
@@ -1015,7 +1047,7 @@ private fun LandscapeRightPane(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.OpenInFull,
-                                contentDescription = null,
+                                contentDescription = stringResource(R.string.player_expand_queue),
                                 tint = onBackgroundColor
                             )
                         }
@@ -1089,29 +1121,55 @@ private fun LandscapeRightPane(
                                     key = { index, (uid, _, _) -> "${uid}_$index" }
                                 ) { _, (_, queueIndex, itemMeta) ->
                                     val isCurrent = queueIndex == activeIndex
-                                    MediaMetadataListItem(
-                                        mediaMetadata = itemMeta,
-                                        isActive = isCurrent,
-                                        isPlaying = isCurrent && isPlaying,
-                                        preferredSize = thumbnailSize,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                if (queueWindows.isNotEmpty()) {
-                                                    if (isCurrent) {
-                                                        playerConnection.player.togglePlayPause()
-                                                    } else {
-                                                        playerConnection.player.seekToDefaultPosition(queueIndex)
-                                                        playerConnection.player.play()
-                                                    }
-                                                } else if (fallbackQueue != null) {
-                                                    queueBoard.setCurrQueue(fallbackQueue, true)
-                                                    playerConnection.player.seekToDefaultPosition(queueIndex)
-                                                    playerConnection.player.prepare()
-                                                    playerConnection.player.playWhenReady = true
+                                    Box(modifier = Modifier.fillMaxWidth()) {
+                                        MediaMetadataListItem(
+                                            mediaMetadata = itemMeta,
+                                            isActive = isCurrent,
+                                            isPlaying = isCurrent && isPlaying,
+                                            preferredSize = thumbnailSize,
+                                            trailingContent = {
+                                                if (isCurrent) {
+                                                    Text(
+                                                        text = stringResource(
+                                                            if (isPlaying) R.string.tablet_player_now_playing
+                                                            else R.string.tablet_player_current_track
+                                                        ),
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.padding(end = 12.dp)
+                                                    )
                                                 }
-                                            }
-                                    )
+                                            },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    if (queueWindows.isNotEmpty()) {
+                                                        if (isCurrent) {
+                                                            playerConnection.player.togglePlayPause()
+                                                        } else {
+                                                            playerConnection.player.seekToDefaultPosition(queueIndex)
+                                                            playerConnection.player.play()
+                                                        }
+                                                    } else if (fallbackQueue != null) {
+                                                        queueBoard.setCurrQueue(fallbackQueue, true)
+                                                        playerConnection.player.seekToDefaultPosition(queueIndex)
+                                                        playerConnection.player.prepare()
+                                                        playerConnection.player.playWhenReady = true
+                                                    }
+                                                }
+                                        )
+                                        if (isCurrent) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.CenterStart)
+                                                    .padding(start = 10.dp)
+                                                    .width(3.dp)
+                                                    .height(40.dp)
+                                                    .clip(RoundedCornerShape(2.dp))
+                                                    .background(MaterialTheme.colorScheme.primary)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                             LazyColumnScrollbar(state = queueListState)

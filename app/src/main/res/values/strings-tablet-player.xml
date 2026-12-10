@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tablet_player_now_playing">正在播放</string>
+    <string name="tablet_player_current_track">当前曲目</string>
+    <string name="tablet_player_switch_pane">切换歌词和播放队列</string>
+</resources>

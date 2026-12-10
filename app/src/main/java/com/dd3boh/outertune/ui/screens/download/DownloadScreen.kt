@@ -14,9 +14,11 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -58,7 +60,7 @@ import com.dd3boh.outertune.constants.SwipeToQueueKey
 import com.dd3boh.outertune.db.entities.Song
 import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
-import com.dd3boh.outertune.ui.component.EmptyPlaceholder
+import com.dd3boh.outertune.ui.component.ContentEmptyState
 import com.dd3boh.outertune.ui.component.items.SongListItem
 import com.dd3boh.outertune.ui.utils.adaptiveListColumns
 import com.dd3boh.outertune.ui.utils.itemsInGridRows
@@ -98,6 +100,7 @@ fun DownloadScreen(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val columns = adaptiveListColumns()
+        val emptyHeight = (maxHeight * 0.5f).coerceAtMost(320.dp)
         val thumbnailSize = (ListThumbnailSize.value * density.density).roundToInt()
 
         LazyColumn(
@@ -106,12 +109,13 @@ fun DownloadScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item("stats_card") {
-                DownloadOverviewCard(
-                    downloadCount = songs.size,
-                    onManageStorage = {
-                        navController.navigate("settings/storage")
-                    }
-                )
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    DownloadOverviewCard(
+                        downloadCount = songs.size,
+                        onManageStorage = { navController.navigate("settings/storage") },
+                        modifier = Modifier.widthIn(max = 840.dp),
+                    )
+                }
             }
 
             if (songs.isNotEmpty()) {
@@ -207,17 +211,12 @@ fun DownloadScreen(
                 }
             } else {
                 item("empty") {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 40.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        EmptyPlaceholder(
-                            icon = Icons.Rounded.Download,
-                            text = "暂无已下载歌曲\n在歌曲菜单中点击下载即可离线畅听"
-                        )
-                    }
+                    ContentEmptyState(
+                        icon = Icons.Rounded.Download,
+                        title = stringResource(R.string.library_downloaded_empty),
+                        hint = stringResource(R.string.library_downloaded_empty_hint),
+                        modifier = Modifier.heightIn(min = emptyHeight),
+                    )
                 }
             }
         }
@@ -228,9 +227,10 @@ fun DownloadScreen(
 private fun DownloadOverviewCard(
     downloadCount: Int,
     onManageStorage: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp)
     ) {
         Row(

@@ -109,11 +109,12 @@ internal fun KugouScreenFrame(
     title: String,
     navController: NavController,
     scrollBehavior: TopAppBarScrollBehavior,
+    maxContentWidth: Dp = 1120.dp,
     content: @Composable () -> Unit,
 ) {
     KugouTheme {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            Box(Modifier.widthIn(max = 1120.dp).fillMaxWidth()) { content() }
+            Box(Modifier.widthIn(max = maxContentWidth).fillMaxWidth()) { content() }
         }
         TopAppBar(
             title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -184,6 +185,24 @@ internal fun KugouMessage(message: String, retry: (() -> Unit)? = null, isError:
             if (retry != null) {
                 TextButton(onClick = retry, modifier = Modifier.heightIn(min = 48.dp)) { Text("重试") }
             }
+        }
+    }
+}
+
+@Composable
+internal fun KugouAuthNotice(message: String, onOpenSettings: () -> Unit) {
+    Surface(
+        modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Row(
+            Modifier.padding(start = 12.dp, top = 4.dp, end = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = onOpenSettings) { Text("前往设置") }
         }
     }
 }
@@ -267,12 +286,12 @@ internal fun KugouCollectionTile(collection: KugouCollection, navController: Nav
     ) {
         KugouCover(collection.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f), cornerRadius = 18.dp)
         Text(
-            collection.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            collection.title, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.titleSmall,
         )
         if (collection.description.isNotBlank()) {
             Text(
-                collection.description, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                collection.description, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

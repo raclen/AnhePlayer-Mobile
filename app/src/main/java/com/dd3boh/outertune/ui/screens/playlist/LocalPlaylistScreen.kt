@@ -649,19 +649,18 @@ fun LocalPlaylistHeader(
                     )
                 }
 
-                Text(
-                    text = makeTimeString(playlistLength * 1000L),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Normal
-                )
-
-                Row {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = makeTimeString(playlistLength * 1000L),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Normal,
+                    )
                     IconButton(
                         onClick = onShowEditDialog
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Edit,
-                            contentDescription = stringResource(R.string.edit)
+                            contentDescription = stringResource(R.string.edit_playlist)
                         )
                     }
 

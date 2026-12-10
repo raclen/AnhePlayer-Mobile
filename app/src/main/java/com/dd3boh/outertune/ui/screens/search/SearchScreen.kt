@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.union
@@ -34,7 +33,6 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import androidx.navigation.compose.currentBackStackEntryAsState
 import com.dd3boh.outertune.LocalDatabase
@@ -42,7 +40,6 @@ import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.PauseSearchHistoryKey
 import com.dd3boh.outertune.db.entities.SearchHistory
-import com.dd3boh.outertune.extensions.tabMode
 import com.dd3boh.outertune.ui.component.SearchBar
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.utils.dataStore
@@ -116,12 +113,11 @@ fun SearchBarContainer(
         enter = fadeIn(),
         exit = fadeOut()
     ) {
-        val searchBarInset = if (!context.tabMode()) {
-            WindowInsets.safeDrawing.union(LocalPlayerAwareWindowInsets.current.only(WindowInsetsSides.Start))
-        }
-        else {
-            WindowInsets()
-        }
+        // 搜索页是覆盖在主导航之上的全屏输入层：无论手机还是平板，都必须保留状态栏安全区。
+        // 平板不能再传空 WindowInsets，否则 active 态搜索胶囊会顶到状态栏下面。
+        val searchBarInset = WindowInsets.safeDrawing.union(
+            LocalPlayerAwareWindowInsets.current.only(WindowInsetsSides.Start)
+        )
         SearchBar(
             query = query,
             onQueryChange = onQueryChange,
@@ -184,7 +180,6 @@ fun SearchBarContainer(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .navigationBarsPadding()
             ) {
                 OnlineSearchScreen(
                     query = query.text,

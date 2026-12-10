@@ -23,6 +23,9 @@ class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHa
     val title = savedStateHandle.get<String>("title").orEmpty().ifBlank { if (isToplist) "在线排行榜" else "在线歌单" }
     val sourceName = source?.displayName.orEmpty()
     val sourceLabel = if (isToplist) "${sourceName}排行榜" else "${sourceName}歌单"
+    val coverUrl = savedStateHandle.get<String>("cover")?.takeIf { it.startsWith("https://") }
+    val subtitle = savedStateHandle.get<String>("subtitle").orEmpty()
+    val description = savedStateHandle.get<String>("description").orEmpty()
     private val mutableState = MutableStateFlow(OnlinePlaylistState())
     val state = mutableState.asStateFlow()
 

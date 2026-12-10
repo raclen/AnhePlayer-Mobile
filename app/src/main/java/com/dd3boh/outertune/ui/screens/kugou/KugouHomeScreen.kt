@@ -91,6 +91,7 @@ fun KugouHomeScreen(
 ) {
     val state by viewModel.state.collectAsState()
     val account by viewModel.accountState.collectAsState()
+    val needsLogin = account.status == KugouAccountStatus.SIGNED_OUT || account.status == KugouAccountStatus.EXPIRED
     val playback = rememberKugouPlayback(navController)
     val scope = rememberCoroutineScope()
     val snackbar = LocalSnackbarHostState.current
@@ -243,7 +244,25 @@ fun KugouHomeScreen(
                 }
 
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = kugouContentPadding()) {
-                    if (landscape) {
+                    if (needsLogin) {
+                        item("search") { searchBarCard() }
+                        item("account_notice") {
+                            KugouAuthNotice(
+                                message = if (account.status == KugouAccountStatus.EXPIRED) {
+                                    "酷狗授权已过期。重新登录可继续使用私人电台和每日推荐。"
+                                } else {
+                                    "登录酷狗账号后可使用私人电台和每日推荐。"
+                                },
+                                onOpenSettings = { navController.navigate("settings/kugou") },
+                            )
+                        }
+                        if (state.loading) item("initial_loading") {
+                            LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
+                        }
+                        state.error?.let { error ->
+                            item("initial_error") { KugouMessage(error, viewModel::refresh, isError = true) }
+                        }
+                    } else if (landscape) {
                         item("landscape_top_split") {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -267,8 +286,9 @@ fun KugouHomeScreen(
                     }
                     item("playlists_title") {
                         KugouSectionTitle("推荐歌单", "更多", subtitle = "此刻大家都在收藏") { navController.navigate("kugou/browse/playlists") }
-                        data.errors["playlists"]?.let { KugouMessage(it, viewModel::refresh, isError = true) }
-                        if (data.playlists.isEmpty() && !state.loading) KugouMessage("暂无推荐歌单，请稍后刷新。")
+                        val error = data.errors["playlists"]
+                        if (error != null) KugouMessage(error, viewModel::refresh, isError = true)
+                        else if (data.playlists.isEmpty() && !state.loading && state.error == null) KugouMessage("暂无推荐歌单，请稍后刷新。")
                     }
                     items(data.playlists.chunked(columns), key = { row -> "playlists_${row.first().id}" }) { row ->
                         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -278,8 +298,9 @@ fun KugouHomeScreen(
                     }
                     item("ranks_title") {
                         KugouSectionTitle("排行榜", "全部榜单", subtitle = "现在大家都在听什么") { navController.navigate("kugou/browse/ranks") }
-                        data.errors["ranks"]?.let { KugouMessage(it, viewModel::refresh, isError = true) }
-                        if (data.ranks.isEmpty() && !state.loading) KugouMessage("暂无榜单，请稍后刷新。")
+                        val error = data.errors["ranks"]
+                        if (error != null) KugouMessage(error, viewModel::refresh, isError = true)
+                        else if (data.ranks.isEmpty() && !state.loading && state.error == null) KugouMessage("暂无榜单，请稍后刷新。")
                     }
                     item("ranks") {
                         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {

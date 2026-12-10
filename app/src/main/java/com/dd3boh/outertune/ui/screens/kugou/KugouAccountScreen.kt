@@ -89,6 +89,8 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+private val KugouAccountContentWidth = 720.dp
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun KugouAccountScreen(
@@ -129,7 +131,7 @@ fun KugouAccountScreen(
         // 授权表单紧跟账号摘要；从底部切换账号时主动定位，避免新表单出现在屏幕外。
         if (showLogin) listState.animateScrollToItem(1)
     }
-    KugouScreenFrame("酷狗账号", navController, scrollBehavior) {
+    KugouScreenFrame("酷狗账号", navController, scrollBehavior, maxContentWidth = KugouAccountContentWidth) {
         LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = kugouContentPadding()) {
             item("account") {
                 KugouCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
@@ -245,7 +247,7 @@ fun KugouAccountScreen(
                             Text("二维码在本地生成，不发送到第三方图站。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Button(
                                 onClick = viewModel::createQr, enabled = !state.busy && account.status != KugouAccountStatus.RESTORING,
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                                modifier = Modifier.align(Alignment.CenterHorizontally).heightIn(min = 48.dp),
                             ) { Text(if (state.qr == null) "生成授权二维码" else "重新生成二维码") }
                             if (state.polling) {
                                 TextButton(onClick = { cancelAuthorization() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("取消扫码") }

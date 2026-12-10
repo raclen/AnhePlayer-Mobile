@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -683,7 +684,8 @@ private fun UnloggedHeroCard(
                 Spacer(Modifier.height(16.dp))
 
                 Text(
-                    text = "登录网易云音乐账号后，将自动同步你专属的「私人雷达」、每天清晨更新的「每日推荐」歌曲以及「私人漫游」电台，畅享个性化好歌旅程。",
+                    text = "授权网易云音乐账号后，即可收听私人雷达、每日推荐和私人漫游。",
+                    modifier = Modifier.widthIn(max = 360.dp),
                     color = Color.White.copy(alpha = 0.9f),
                     style = MaterialTheme.typography.bodyMedium,
                     lineHeight = 20.sp

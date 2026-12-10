@@ -235,12 +235,18 @@ class MainActivity : ComponentActivity() {
     private var hasActivityWindowFocus by mutableStateOf(false)
     private var startupScanComplete by mutableStateOf(false)
     private var waitingForAudioPermission by mutableStateOf(false)
-    private var lastObservedAudioPermission: Boolean? = null
+    private var lastObservedAudioPermission by mutableStateOf<Boolean?>(null)
     private var permissionRequestInFlight = false
     private var permissionScanPending = false
     private var audioPermissionDenied = false
     private var permissionScanGeneration = 0L
     private val audioPermissionResults = Channel<Boolean>(Channel.CONFLATED)
+
+    internal val hasAudioPermission: Boolean
+        get() = lastObservedAudioPermission ?: (checkSelfPermission(MEDIA_PERMISSION_LEVEL) == PackageManager.PERMISSION_GRANTED)
+
+    internal val isCheckingLocalMedia: Boolean
+        get() = !startupScanComplete
 
     private fun observeAudioPermission(granted: Boolean) {
         val previous = lastObservedAudioPermission
@@ -795,12 +801,15 @@ class MainActivity : ComponentActivity() {
                                         OnlineSearchResult(navController)
                                     }
                                     composable(
-                                        route = "online_playlist/{source}/{id}?title={title}&kind={kind}",
+                                        route = "online_playlist/{source}/{id}?title={title}&kind={kind}&cover={cover}&subtitle={subtitle}&description={description}",
                                         arguments = listOf(
                                             navArgument("source") { type = NavType.StringType },
                                             navArgument("id") { type = NavType.StringType },
                                             navArgument("title") { type = NavType.StringType; defaultValue = "" },
                                             navArgument("kind") { type = NavType.StringType; defaultValue = "playlist" },
+                                            navArgument("cover") { type = NavType.StringType; defaultValue = "" },
+                                            navArgument("subtitle") { type = NavType.StringType; defaultValue = "" },
+                                            navArgument("description") { type = NavType.StringType; defaultValue = "" },
                                         ),
                                     ) {
                                         com.dd3boh.outertune.ui.screens.search.OnlinePlaylistScreen(navController, scrollBehavior)
