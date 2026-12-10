@@ -14,6 +14,7 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.LibraryAddCheck
@@ -64,6 +65,7 @@ import com.dd3boh.outertune.ui.component.items.ListItem
 import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
 import com.dd3boh.outertune.ui.dialog.AddToQueueDialog
 import com.dd3boh.outertune.ui.dialog.ArtistDialog
+import com.dd3boh.outertune.ui.dialog.CoverMenuDialog
 import com.dd3boh.outertune.ui.dialog.DetailsDialog
 import com.dd3boh.outertune.ui.dialog.TextFieldDialog
 import com.dd3boh.outertune.ui.utils.albumBrowseRoute
@@ -117,6 +119,9 @@ fun SongMenu(
         mutableStateOf(false)
     }
     var showDetailsDialog by rememberSaveable {
+        mutableStateOf(false)
+    }
+    var showCoverDialog by rememberSaveable {
         mutableStateOf(false)
     }
 
@@ -261,6 +266,14 @@ fun SongMenu(
         ) {
             showDetailsDialog = true
         }
+        if (song.song.localPath != null) {
+            GridMenuItem(
+                icon = Icons.Rounded.Image,
+                title = R.string.cover_manage
+            ) {
+                showCoverDialog = true
+            }
+        }
         if (!song.song.isLocal) {
             if (song.song.inLibrary == null) {
                 GridMenuItem(
@@ -362,6 +375,16 @@ fun SongMenu(
             setVisibility = { showDetailsDialog = it },
             isDownloaded = !song.song.isLocal && download != DownloadUtil.STATE_DOWNLOADING &&
                 (download != null || song.song.dateDownload != null),
+        )
+    }
+
+    if (showCoverDialog) {
+        CoverMenuDialog(
+            mediaMetadata = mediaMetadata,
+            onDismiss = { showCoverDialog = false },
+            onCoverUpdated = { newThumb ->
+                playerConnection.updateLocalCover(mediaMetadata.id, newThumb)
+            },
         )
     }
 }

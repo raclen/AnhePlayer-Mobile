@@ -53,6 +53,13 @@ object LocalArtworkHelper {
         }
     }
 
+    /** 判断路径是否为常见本地图片文件。 */
+    fun isImagePath(path: String?): Boolean {
+        if (path.isNullOrBlank() || !path.startsWith("/")) return false
+        val ext = path.substringAfterLast('.', "").lowercase()
+        return ext in setOf("jpg", "jpeg", "png", "webp", "bmp")
+    }
+
     /** 判断本地歌曲是否已有内嵌封面或同目录本地封面图。 */
     fun hasLocalArtwork(audioPath: String): Boolean =
         hasEmbeddedPicture(audioPath) || findSidecarCoverFile(audioPath) != null

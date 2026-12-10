@@ -74,10 +74,10 @@ class FFmpegScanner() : MetadataScanner {
             }
 
             val songId = SongEntity.generateSongId()
-            var rawTitle: String? = data.title
-            val rawArtists: String? = data.artist
-            var albumName: String? = data.album
-            val genres: String? = data.genre
+            var rawTitle: String? = LocalTagEncodingRepair.repairNullable(data.title)
+            val rawArtists: String? = LocalTagEncodingRepair.repairNullable(data.artist)
+            var albumName: String? = LocalTagEncodingRepair.repairNullable(data.album)
+            val genres: String? = LocalTagEncodingRepair.repairNullable(data.genre)
             var trackNumber: Int? = null
             var discNumber: Int? = null
             var rawDate: String? = null
@@ -102,12 +102,12 @@ class FFmpegScanner() : MetadataScanner {
                     // why the fsck does an error here get swallowed silently????
                     "ALBUM", "album" -> {
                         if (albumName == null) {
-                            albumName = it.substringAfter(':').trim()
+                            albumName = LocalTagEncodingRepair.repair(it.substringAfter(':').trim())
                         }
                     }
 
                     "ARTISTS", "ARTIST", "artist" -> {
-                        val splitArtists = it.split(ARTIST_SEPARATORS)
+                        val splitArtists = LocalTagEncodingRepair.repair(it).split(ARTIST_SEPARATORS)
                         splitArtists.forEach { artistVal ->
                             artistList.add(
                                 ArtistEntity(
@@ -121,7 +121,7 @@ class FFmpegScanner() : MetadataScanner {
 
                     "DATE", "date" -> rawDate = it.substringAfter(':').trim()
                     "GENRE", "genre" -> {
-                        val splitGenres = it.split(ARTIST_SEPARATORS)
+                        val splitGenres = LocalTagEncodingRepair.repair(it).split(ARTIST_SEPARATORS)
                         splitGenres.forEach { genreVal ->
                             genresList.add(
                                 GenreEntity(
@@ -135,7 +135,7 @@ class FFmpegScanner() : MetadataScanner {
 
                     "TITLE", "title" -> {
                         if (rawTitle == null) {
-                            rawTitle = it.substringAfter(':').trim()
+                            rawTitle = LocalTagEncodingRepair.repair(it.substringAfter(':').trim())
                         }
                     }
 

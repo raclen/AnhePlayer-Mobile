@@ -180,4 +180,90 @@ class LxLyricMatcherTest {
         assertTrue(results.any { it.providerName == "QQ 音乐 · 巷口 - 梓渝" && it.lyrics == "[00:00.00]tx歌词" })
         assertTrue(results.any { it.providerName == "酷我 · 巷口 - 梓渝" && it.lyrics == "[00:00.00]kw歌词" })
     }
+
+    @Test
+    fun `rejects different artist when song artist is known even if title and duration match`() = runBlocking {
+        val client = LxTrackMatcherClient(
+            searchSongs = { _, source ->
+                when (source) {
+                    LxSearchSource.QQ -> listOf(
+                        info(LxSearchSource.QQ, "other1", "石头记", "陈慧娴", "04:30"),
+                    )
+                    LxSearchSource.NETEASE -> listOf(
+                        info(LxSearchSource.NETEASE, "other2", "石头记", "某翻唱歌手", "04:30"),
+                    )
+                    else -> emptyList()
+                }
+            },
+            fetchSongLyric = { "纯文本不同步的其它歌手歌词" },
+        )
+
+        val matched = client.matchLyric(
+            song(
+                id = "local_shi_tou_ji",
+                title = "石头记",
+                artist = "达明一派",
+                duration = 270,
+                source = null,
+                localPath = "/storage/emulated/0/Music/石头记.mp3",
+            )
+        )
+        assertNull(matched)
+    }
+
+    @Test
+    fun `prefers synced lyrics over unsynced lyrics and normalizes traditional Chinese`() = runBlocking {
+        val client = LxTrackMatcherClient(
+            searchSongs = { _, source ->
+                when (source) {
+                    LxSearchSource.QQ -> listOf(
+                        info(LxSearchSource.QQ, "q_unsynced", "石頭記", "達明一派", "04:30"),
+                    )
+                    LxSearchSource.NETEASE -> listOf(
+                        info(LxSearchSource.NETEASE, "wy_synced", "石頭記", "達明一派", "04:30"),
+                    )
+                    else -> emptyList()
+                }
+            },
+            fetchSongLyric = { item ->
+                when (item.songmid) {
+                    "q_unsynced" -> "看尽了世事变幻"
+                    "wy_synced" -> "[00:18.00]看尽了世事变幻"
+                    else -> null
+                }
+            },
+        )
+
+        val matched = client.matchLyric(
+            song(
+                id = "local_shi_tou_ji_2",
+                title = "石头记",
+                artist = "达明一派",
+                duration = 270,
+                source = null,
+                localPath = "/storage/emulated/0/Music/石头记.mp3",
+            )
+        )
+        assertEquals("[00:18.00]看尽了世事变幻", matched)
+    }
+
+    @Test
+    fun `searchAllCovers emits cover results across platforms`() = runBlocking {
+        val covers = mutableListOf<CoverResult>()
+        val client = LxTrackMatcherClient(
+            searchSongs = { _, source ->
+                if (source == LxSearchSource.QQ) {
+                    listOf(info(LxSearchSource.QQ, "c1", "石头记", "达明一派", picUrl = "https://example.com/c1.jpg"))
+                } else {
+                    emptyList()
+                }
+            },
+            fetchSongCover = { it.meta.picUrl },
+        )
+
+        client.searchAllCovers("石头记", "达明一派", 270) { covers += it }
+        assertEquals(1, covers.size)
+        assertEquals("https://example.com/c1.jpg", covers.first().coverUrl)
+        assertEquals("QQ 音乐", covers.first().sourceName)
+    }
 }

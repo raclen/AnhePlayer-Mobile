@@ -3,7 +3,9 @@ package com.dd3boh.outertune.models
 import androidx.compose.runtime.Immutable
 import com.dd3boh.outertune.db.entities.Song
 import com.dd3boh.outertune.db.entities.SongEntity
+import com.dd3boh.outertune.utils.LocalArtworkHelper
 import com.dd3boh.outertune.utils.LocalArtworkPath
+import java.io.File
 import java.io.Serializable
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -104,6 +106,10 @@ data class MediaMetadata(
     fun getDateModifiedLong(): Long? = dateModified?.toEpochSecond(ZoneOffset.UTC)
 
     fun getThumbnailModel(sizeX: Int = -1, sizeY: Int = -1): Any? {
+        val localSavedCover = thumbnailUrl?.takeIf {
+            LocalArtworkHelper.isImagePath(it) && File(it).isFile
+        }
+        if (localSavedCover != null) return LocalArtworkPath(localSavedCover, sizeX, sizeY)
         val remoteCover = thumbnailUrl?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
         if (remoteCover != null) return remoteCover
         return if (isLocal || localPath != null) {

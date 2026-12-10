@@ -98,16 +98,16 @@ class TagLibScanner : MetadataScanner {
                     when (key) {
                         // why the fsck does an error here get swallowed silently????
                         "ARTISTS", "ARTIST", "artist" -> {
-                            val splitArtists = it.split(ARTIST_SEPARATORS)
+                            val splitArtists = LocalTagEncodingRepair.repair(it).split(ARTIST_SEPARATORS)
                             splitArtists.forEach { artistVal ->
                                 artistList.add(ArtistEntity(ArtistEntity.generateArtistId(), artistVal, isLocal = true))
                             }
                         }
 
-                        "ALBUM", "album" -> albumName = it
-                        "TITLE", "title" -> rawTitle = it
+                        "ALBUM", "album" -> albumName = LocalTagEncodingRepair.repair(it)
+                        "TITLE", "title" -> rawTitle = LocalTagEncodingRepair.repair(it)
                         "GENRE", "genre" -> {
-                            val splitGenres = it.split(ARTIST_SEPARATORS)
+                            val splitGenres = LocalTagEncodingRepair.repair(it).split(ARTIST_SEPARATORS)
                             splitGenres.forEach { genreVal ->
                                 genresList.add(GenreEntity(GenreEntity.generateGenreId(), genreVal, isLocal = true))
 

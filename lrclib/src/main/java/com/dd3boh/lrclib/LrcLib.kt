@@ -55,7 +55,7 @@ object LrcLib {
     ) = runCatching {
         val tracks = queryLyrics(artist, title, album)
 
-        val res = tracks.bestMatchingFor(duration)?.syncedLyrics?.let(LrcLib::Lyrics)
+        val res = tracks.bestMatchingFor(title, artist, duration)?.syncedLyrics?.let(LrcLib::Lyrics)
         if (res != null) {
             return@runCatching res.text
         } else {
@@ -75,15 +75,15 @@ object LrcLib {
         var plain = 0
         tracks.forEach {
             if (count <= 4) {
-                if (it.syncedLyrics != null && duration == -1) {
+                if (it.syncedLyrics != null && duration <= 0) {
                     count++
                     it.syncedLyrics.let(callback)
                 } else {
-                    if (it.syncedLyrics != null && abs(it.duration - duration) <= 2) {
+                    if (it.syncedLyrics != null && abs(it.duration - duration) <= 5) {
                         count++
                         it.syncedLyrics.let(callback)
                     }
-                    if (it.plainLyrics != null && abs(it.duration - duration) <= 2 && plain == 0) {
+                    if (it.plainLyrics != null && abs(it.duration - duration) <= 5 && plain == 0) {
                         count++
                         plain++
                         it.plainLyrics.let(callback)

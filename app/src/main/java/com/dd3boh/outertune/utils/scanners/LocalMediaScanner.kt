@@ -303,8 +303,9 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
 
             // check if this song is known to the library
             val songMatch = allLocalSongs.filter {
-                return@filter it.song.title.contains(song.song.title, true) &&
-                        compareSong(it, song.song, matchStrength, strictFileNames, strictFilePaths)
+                (it.song.localPath != null && it.song.localPath == song.song.song.localPath) ||
+                    (it.song.title.contains(song.song.title, true) &&
+                        compareSong(it, song.song, matchStrength, strictFileNames, strictFilePaths))
             }
 
             if (SCANNER_DEBUG) {
@@ -320,7 +321,12 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                     Log.v(TAG, "Found in database, updating song: ${song.song.title} rescan = $refreshExisting")
 
                 val oldSong = songMatch.first().song
-                val songToUpdate = song.song.song.copy(id = oldSong.id, localPath = song.song.song.localPath)
+                val songToUpdate = song.song.song.copy(
+                    id = oldSong.id,
+                    localPath = song.song.song.localPath,
+                    liked = oldSong.liked,
+                    likedDate = oldSong.likedDate,
+                )
 
                 // don't run if we will update these values in rescan anyways
                 // always ensure inLibrary and local path values are valid
@@ -367,10 +373,12 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                         albumToDo = Pair(closestAlbumMatch(it.title, dbQuery), it)
                     }
 
-                    val preservedThumbnailUrl = if (
-                        oldSong.thumbnailUrl?.startsWith("http://") == true ||
-                        oldSong.thumbnailUrl?.startsWith("https://") == true
-                    ) {
+                    val hasExternalCover = oldSong.thumbnailUrl?.let { url ->
+                        url.startsWith("http://") ||
+                            url.startsWith("https://") ||
+                            (LocalArtworkHelper.isImagePath(url) && File(url).isFile)
+                    } == true
+                    val preservedThumbnailUrl = if (hasExternalCover) {
                         val localPath = songToUpdate.localPath.orEmpty()
                         if (localPath.isNotBlank() && LocalArtworkHelper.hasLocalArtwork(localPath)) {
                             songToUpdate.thumbnailUrl
@@ -491,9 +499,14 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
         Log.d(TAG, "Scanning for files...")
         // get list of all songs in db, then get songs unknown to the database
         // TODO: duplicate songs with different paths will cycle through paths, causing it to be synced instead of ignored...
-        val allSongs = database.allLocalSongs().fastMapNotNull { it.song.localPath }.toSet()
+        val existingLocalSongs = database.allLocalSongs()
+        val allSongs = existingLocalSongs.fastMapNotNull { it.song.localPath }.toSet()
+        val repairPaths = existingLocalSongs
+            .filter(::needsMetadataEncodingRepair)
+            .mapNotNull { it.song.localPath }
+            .toSet()
         val converted = newSongs.map { it.absolutePath }.toSet()
-        val delta = converted.minus(allSongs)
+        val delta = converted.minus(allSongs) + (repairPaths intersect converted)
         Log.d(TAG, "Songs found: ${delta.size}")
         val mod = if (newSongs.size < 20) {
             2
@@ -579,7 +592,30 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
 
         if (finalSongs.isNotEmpty()) {
             scannerState.value = 0
-            syncDB(database, finalSongs, matchCriteria, strictFileNames, strictFilePaths, noDisable = true)
+            val songsToAdd = if (repairPaths.isEmpty()) {
+                finalSongs
+            } else {
+                ArrayList(finalSongs.filterNot { it.song.song.localPath in repairPaths })
+            }
+            val songsToRepair = if (repairPaths.isEmpty()) {
+                emptyList()
+            } else {
+                finalSongs.filter { it.song.song.localPath in repairPaths }
+            }
+            if (songsToAdd.isNotEmpty()) {
+                syncDB(database, songsToAdd, matchCriteria, strictFileNames, strictFilePaths, noDisable = true)
+            }
+            if (songsToRepair.isNotEmpty()) {
+                syncDB(
+                    database,
+                    ArrayList(songsToRepair),
+                    matchCriteria,
+                    strictFileNames,
+                    strictFilePaths,
+                    refreshExisting = true,
+                    noDisable = true,
+                )
+            }
             scannerState.value = 2
         } else {
             Log.i(TAG, "Not syncing, no valid songs found!")
@@ -821,6 +857,16 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                 val rawYear = cursor.getString(yearColumn)
                 val rawDateModified = cursor.getString(dateModifiedColumn)
                 val rawMime = cursor.getString(mimeColumn)
+                if (rawTitle?.contains('\uFFFD') == true ||
+                    rawArtist?.contains('\uFFFD') == true ||
+                    rawAlbum?.contains('\uFFFD') == true
+                ) {
+                    val repairedByTagLib = runCatching { wmaTags.getAllMetadataFromFile(file) }.getOrNull()
+                    if (repairedByTagLib != null) {
+                        mediaStoreSongs.add(repairedByTagLib)
+                        continue
+                    }
+                }
                 val meta = normalizeMediaStoreAudioMeta(
                     fileName = file.name,
                     fileExtension = file.extension,
@@ -940,11 +986,19 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
         }
 
         // TODO: duplicate songs with different paths will cycle through paths, causing it to be synced instead of ignored...
+        var repairPaths: Set<String> = emptySet()
         val finalSongs = if (!refreshExisting) {
             val existingSongs = database.allLocalSongs()
             fillMissingWmaArtists(database, existingSongs, mediaStoreSongs)
+            repairPaths = existingSongs
+                .filter(::needsMetadataEncodingRepair)
+                .mapNotNull { it.song.localPath }
+                .toSet()
             val existingPaths = existingSongs.fastMapNotNull { it.song.localPath }.toSet()
-            ArrayList(mediaStoreSongs.filterNot { it.song.song.localPath in existingPaths })
+            ArrayList(mediaStoreSongs.filter {
+                val path = it.song.song.localPath
+                path !in existingPaths || path in repairPaths
+            })
         } else {
             mediaStoreSongs
         }
@@ -955,10 +1009,27 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
              * TODO: Delete all local format entity before scan
              */
             scannerState.value = 0
-            syncDB(
-                database, finalSongs, matchCriteria, strictFileNames, strictFilePaths,
-                refreshExisting = refreshExisting, noDisable = true
-            )
+            if (refreshExisting || repairPaths.isEmpty()) {
+                syncDB(
+                    database, finalSongs, matchCriteria, strictFileNames, strictFilePaths,
+                    refreshExisting = refreshExisting, noDisable = true
+                )
+            } else {
+                val songsToAdd = ArrayList(finalSongs.filterNot { it.song.song.localPath in repairPaths })
+                val songsToRepair = ArrayList(finalSongs.filter { it.song.song.localPath in repairPaths })
+                if (songsToAdd.isNotEmpty()) {
+                    syncDB(
+                        database, songsToAdd, matchCriteria, strictFileNames, strictFilePaths,
+                        refreshExisting = false, noDisable = true
+                    )
+                }
+                if (songsToRepair.isNotEmpty()) {
+                    syncDB(
+                        database, songsToRepair, matchCriteria, strictFileNames, strictFilePaths,
+                        refreshExisting = true, noDisable = true
+                    )
+                }
+            }
 
         } else {
             Log.i(TAG, "Not syncing, no valid songs found!")
@@ -1239,7 +1310,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
             return selectionBuilder.toString() to selectionArgs.toTypedArray()
         }
 
-        /** 规范化 Android MediaStore 返回的可空字段，避免旧系统缺省标签引发空指针或 <unknown> 脏数据。 */
+        /** 规范化 Android MediaStore 返回的可空字段，避免旧系统缺省标签引发空指针或 <unknown> 脏数据，并修复 Latin-1 中文乱码。 */
         internal fun normalizeMediaStoreAudioMeta(
             fileName: String,
             fileExtension: String,
@@ -1249,20 +1320,24 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
             album: String?,
             mimeType: String?,
         ): MediaStoreAudioMeta {
-            val safeName = displayName?.takeIf { it.isNotBlank() } ?: fileName
-            val safeTitle = if (title.isNullOrBlank()) {
+            val repairedName = LocalTagEncodingRepair.repairNullable(displayName)
+            val repairedTitle = LocalTagEncodingRepair.repairNullable(title)
+            val repairedArtist = LocalTagEncodingRepair.repairNullable(artist)
+            val repairedAlbum = LocalTagEncodingRepair.repairNullable(album)
+            val safeName = repairedName?.takeIf { it.isNotBlank() } ?: LocalTagEncodingRepair.repair(fileName)
+            val safeTitle = if (repairedTitle.isNullOrBlank()) {
                 safeName.substringBeforeLast('.').ifBlank { safeName }
             } else {
-                title
+                repairedTitle
             }
-            val safeArtists = if (!artist.isNullOrBlank() && artist != UNKNOWN_MEDIASTORE_TAG) {
-                artist.split(ARTIST_SEPARATORS).mapNotNull { part ->
+            val safeArtists = if (!repairedArtist.isNullOrBlank() && repairedArtist != UNKNOWN_MEDIASTORE_TAG) {
+                repairedArtist.split(ARTIST_SEPARATORS).mapNotNull { part ->
                     part.trim().takeIf { it.isNotEmpty() }
                 }
             } else {
                 emptyList()
             }
-            val safeAlbum = album?.takeIf { it.isNotBlank() && it != UNKNOWN_MEDIASTORE_TAG }
+            val safeAlbum = repairedAlbum?.takeIf { it.isNotBlank() && it != UNKNOWN_MEDIASTORE_TAG }
             val safeMime = mimeType?.takeIf { it.isNotBlank() }
                 ?: "audio/${fileExtension.lowercase().ifBlank { "*" }}"
             return MediaStoreAudioMeta(
@@ -1273,6 +1348,11 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                 mimeType = safeMime,
             )
         }
+
+        internal fun needsMetadataEncodingRepair(song: Song): Boolean =
+            LocalTagEncodingRepair.needsRepair(song.song.title) ||
+                LocalTagEncodingRepair.needsRepair(song.song.albumName) ||
+                song.artists.any { LocalTagEncodingRepair.needsRepair(it.name) }
 
         /** 部分车机 MediaStore 未写入音频时长时，尝试用 TagLib 补读秒数。 */
         private fun readDurationSecondsFallback(file: File): Int? = runCatching {

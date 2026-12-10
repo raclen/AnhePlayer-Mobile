@@ -12,6 +12,7 @@ import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.source.SourceResolver
 import com.dd3boh.outertune.source.lx.LxLyricMatcher
 import com.dd3boh.outertune.utils.AppLogManager
+import com.dd3boh.outertune.utils.OfflineMediaAssetStore
 import com.dd3boh.outertune.utils.dataStore
 import com.dd3boh.outertune.utils.get
 import com.dd3boh.outertune.utils.reportException
@@ -77,6 +78,11 @@ class LyricsHelper @Inject constructor(
             return LoadedLyrics(parseLrc(cached.lyrics, trim, multiline), LyricsSource.ONLINE)
         }
         val dbLyrics = LyricsCachePolicy.usable(mediaMetadata.source, database.lyrics(mediaMetadata.id).first()?.lyrics)
+            ?: OfflineMediaAssetStore.readLyrics(context, mediaMetadata.id, mediaMetadata.localPath)?.also { offlineText ->
+                runCatching {
+                    database.query { upsert(LyricsEntity(id = mediaMetadata.id, lyrics = offlineText)) }
+                }
+            }
         if (dbLyrics != null && !prefLocal) {
             return LoadedLyrics(parseLrc(dbLyrics, trim, multiline), LyricsSource.ONLINE)
         }
@@ -96,13 +102,13 @@ class LyricsHelper @Inject constructor(
 
             remoteLyrics = fetchRemoteIfNotRecentlyMissed(mediaMetadata, autoMatch)
             if (remoteLyrics != null) {
-                persistLyrics(mediaMetadata.id, remoteLyrics)
+                persistLyrics(mediaMetadata, remoteLyrics)
                 return LoadedLyrics(parseLrc(remoteLyrics, trim, multiline), LyricsSource.ONLINE)
             }
         } else {
             remoteLyrics = fetchRemoteIfNotRecentlyMissed(mediaMetadata, autoMatch)
             if (remoteLyrics != null) {
-                persistLyrics(mediaMetadata.id, remoteLyrics)
+                persistLyrics(mediaMetadata, remoteLyrics)
                 return LoadedLyrics(parseLrc(remoteLyrics, trim, multiline), LyricsSource.ONLINE)
             } else if (localLyrics != null) {
                 return LoadedLyrics(localLyrics, LyricsSource.LOCAL)
@@ -112,12 +118,13 @@ class LyricsHelper @Inject constructor(
         return LoadedLyrics(null, null)
     }
 
-    private suspend fun persistLyrics(mediaId: String, lyrics: String) {
-        clearNegativeCache(mediaId)
+    private suspend fun persistLyrics(mediaMetadata: MediaMetadata, lyrics: String) {
+        clearNegativeCache(mediaMetadata.id)
+        OfflineMediaAssetStore.saveLyrics(context, mediaMetadata.id, mediaMetadata.localPath, lyrics)
         database.query {
             upsert(
                 LyricsEntity(
-                    id = mediaId,
+                    id = mediaMetadata.id,
                     lyrics = lyrics,
                 )
             )

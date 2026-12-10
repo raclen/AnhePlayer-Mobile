@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.LibraryAddCheck
@@ -90,6 +91,7 @@ import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
 import com.dd3boh.outertune.ui.dialog.AddToQueueDialog
 import com.dd3boh.outertune.ui.dialog.ArtistDialog
+import com.dd3boh.outertune.ui.dialog.CoverMenuDialog
 import com.dd3boh.outertune.ui.dialog.DetailsDialog
 import com.dd3boh.outertune.ui.utils.albumBrowseRoute
 import com.dd3boh.outertune.ui.utils.artistBrowseRoute
@@ -145,6 +147,9 @@ fun PlayerMenu(
         mutableStateOf(false)
     }
     var showSelectArtistDialog by rememberSaveable {
+        mutableStateOf(false)
+    }
+    var showCoverDialog by rememberSaveable {
         mutableStateOf(false)
     }
 
@@ -324,6 +329,14 @@ fun PlayerMenu(
         ) {
             showDetailsDialog = true
         }
+        if (mediaMetadata.localPath != null) {
+            GridMenuItem(
+                icon = Icons.Rounded.Image,
+                title = R.string.cover_manage
+            ) {
+                showCoverDialog = true
+            }
+        }
         SleepTimerGridMenu(
             sleepTimerTimeLeft = sleepTimerTimeLeft,
             enabled = sleepTimerEnabled
@@ -399,6 +412,16 @@ fun PlayerMenu(
                 showSelectArtistDialog = false
                 onDismiss()
             }
+        )
+    }
+
+    if (showCoverDialog) {
+        CoverMenuDialog(
+            mediaMetadata = mediaMetadata,
+            onDismiss = { showCoverDialog = false },
+            onCoverUpdated = { newThumb ->
+                playerConnection.updateLocalCover(mediaMetadata.id, newThumb)
+            },
         )
     }
 

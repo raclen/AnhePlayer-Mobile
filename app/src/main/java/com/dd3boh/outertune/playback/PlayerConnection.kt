@@ -33,6 +33,7 @@ import com.dd3boh.outertune.playback.queues.Queue
 import com.dd3boh.outertune.playback.wma.isWmaName
 import com.dd3boh.outertune.source.lx.LxTrackMatcher
 import com.dd3boh.outertune.utils.LocalArtworkHelper
+import com.dd3boh.outertune.utils.OfflineMediaAssetStore
 import com.dd3boh.outertune.utils.dataStore
 import com.dd3boh.outertune.utils.get
 import com.dd3boh.outertune.utils.reportException
@@ -199,20 +200,47 @@ class PlayerConnection(
                 .collectLatest { metadata ->
                     if (metadata == null || !metadata.isLocal) return@collectLatest
                     val localPath = metadata.localPath ?: return@collectLatest
-                    if (metadata.thumbnailUrl?.startsWith("http") == true) return@collectLatest
 
                     withContext(Dispatchers.IO) {
-                        val dbCover = runCatching {
-                            database.song(metadata.id).first()?.song?.thumbnailUrl
-                        }.getOrNull()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
-                        if (dbCover != null) {
-                            mediaMetadata.update { current ->
-                                if (current?.id == metadata.id) current.copy(thumbnailUrl = dbCover) else current
+                        if (LocalArtworkHelper.hasLocalArtwork(localPath)) return@withContext
+
+                        // 优先复用或补全应用私有离线目录中持久化的封面文件
+                        val existingOffline = OfflineMediaAssetStore.findCoverFile(service, metadata.id, localPath)
+                        if (existingOffline != null) {
+                            val offlinePath = existingOffline.absolutePath
+                            if (metadata.thumbnailUrl != offlinePath) {
+                                runCatching { database.query { updateThumbnailUrl(metadata.id, offlinePath) } }
+                                mediaMetadata.update { current ->
+                                    if (current?.id == metadata.id) current.copy(thumbnailUrl = offlinePath) else current
+                                }
                             }
                             return@withContext
                         }
 
-                        if (LocalArtworkHelper.hasLocalArtwork(localPath)) return@withContext
+                        val currentThumb = metadata.thumbnailUrl?.takeIf {
+                            it.startsWith("http://") || it.startsWith("https://")
+                        }
+                        val dbCover = currentThumb ?: runCatching {
+                            database.song(metadata.id).first()?.song?.thumbnailUrl
+                        }.getOrNull()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+
+                        if (dbCover != null) {
+                            val downloaded = OfflineMediaAssetStore.downloadAndSaveCover(
+                                context = service,
+                                songId = metadata.id,
+                                localPath = localPath,
+                                coverUrl = dbCover,
+                            )
+                            val resolvedCover = downloaded?.absolutePath ?: dbCover
+                            if (resolvedCover != metadata.thumbnailUrl) {
+                                runCatching { database.query { updateThumbnailUrl(metadata.id, resolvedCover) } }
+                                mediaMetadata.update { current ->
+                                    if (current?.id == metadata.id) current.copy(thumbnailUrl = resolvedCover) else current
+                                }
+                            }
+                            return@withContext
+                        }
+
                         if (!service.dataStore.get(AutoMatchCoversKey, true)) return@withContext
 
                         val missedAt = synchronized(missedCoverCache) { missedCoverCache[metadata.id] }
@@ -225,11 +253,18 @@ class PlayerConnection(
                             .getOrNull()
                         if (matchedCover != null) {
                             synchronized(missedCoverCache) { missedCoverCache.remove(metadata.id) }
+                            val savedOffline = OfflineMediaAssetStore.downloadAndSaveCover(
+                                context = service,
+                                songId = metadata.id,
+                                localPath = localPath,
+                                coverUrl = matchedCover,
+                            )
+                            val finalCover = savedOffline?.absolutePath ?: matchedCover
                             runCatching {
-                                database.query { updateThumbnailUrl(metadata.id, matchedCover) }
+                                database.query { updateThumbnailUrl(metadata.id, finalCover) }
                             }
                             mediaMetadata.update { current ->
-                                if (current?.id == metadata.id) current.copy(thumbnailUrl = matchedCover) else current
+                                if (current?.id == metadata.id) current.copy(thumbnailUrl = finalCover) else current
                             }
                         } else {
                             synchronized(missedCoverCache) {
@@ -287,6 +322,16 @@ class PlayerConnection(
 
     fun toggleLibrary() {
         service.toggleLibrary()
+    }
+
+    /**
+     * 封面菜单选择或本地内嵌保存后调用，立即更新当前歌曲封面地址。
+     */
+    fun updateLocalCover(mediaId: String, thumbnailUrl: String) {
+        synchronized(missedCoverCache) { missedCoverCache.remove(mediaId) }
+        mediaMetadata.update { current ->
+            if (current?.id == mediaId) current.copy(thumbnailUrl = thumbnailUrl) else current
+        }
     }
 
     /**

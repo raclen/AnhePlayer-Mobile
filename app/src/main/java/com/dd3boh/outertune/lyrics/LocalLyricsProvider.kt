@@ -41,17 +41,19 @@ object LocalLyricsProvider : LyricsProvider {
     fun getEmbeddedLyrics(
         path: String,
         parserOptions: LrcUtils.LrcParserOptions
-    ): SemanticLyrics? = runCatching {
+    ): SemanticLyrics? = getEmbeddedLyricsRaw(path)?.let { lyrics ->
+        runCatching { LrcUtils.parseLyrics(lyrics, null, parserOptions, null) }.getOrNull()
+    }
+
+    fun getEmbeddedLyricsRaw(path: String): String? = runCatching {
         val file = File(path)
         ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
-            val lyrics = TagLib.getMetadata(fd.dup().detachFd(), readPictures = false)
+            TagLib.getMetadata(fd.dup().detachFd(), readPictures = false)
                 ?.propertyMap
                 ?.asSequence()
                 ?.filter { (key, _) -> key == "LYRICS" || key == "UNSYNCEDLYRICS" || key.startsWith("LYRICS:") }
                 ?.flatMap { (_, values) -> values.asSequence() }
                 ?.firstOrNull { it.isNotBlank() }
-                ?: return@use null
-            LrcUtils.parseLyrics(lyrics, null, parserOptions, null)
         }
     }.getOrNull()
 

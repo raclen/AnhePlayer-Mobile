@@ -66,11 +66,14 @@ class CoilBitmapLoader @Inject constructor(
     override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> =
         scope.future {
             try {
-                // local images
-                val result = if (uri.toString().startsWith("/storage/")) {
+                // local images (包含 /storage/... 音频与 /data/... 应用私有离线封面)
+                val localFilePath = uri.path?.takeIf {
+                    (uri.scheme == null || uri.scheme == "file") && it.startsWith("/")
+                }
+                val result = if (localFilePath != null) {
                     context.imageLoader.execute(
                         ImageRequest.Builder(context)
-                            .data(LocalArtworkPath(uri.toString()))
+                            .data(LocalArtworkPath(localFilePath))
                             .allowHardware(false)
                             .diskCachePolicy(CachePolicy.DISABLED)
                             .build()
@@ -97,20 +100,27 @@ class CoilBitmapLoader @Inject constructor(
 
     override suspend fun fetch(): FetchResult? {
         return try {
-            if (data.path?.startsWith("/storage/") == true) {
-                val mData = MediaMetadataRetriever()
-                val embedded = try {
-                    mData.setDataSource(data.path)
-                    val art = mData.embeddedPicture
-                    if (art != null) BitmapFactory.decodeByteArray(art, 0, art.size) else null
-                } catch (e: Exception) {
-                    null
-                } finally {
-                    runCatching { mData.release() }
+            val path = data.path
+            if (path?.startsWith("/") == true) {
+                var image = if (LocalArtworkHelper.isImagePath(path)) {
+                    runCatching { BitmapFactory.decodeFile(path) }.getOrNull()
+                } else {
+                    val mData = MediaMetadataRetriever()
+                    val embedded = try {
+                        mData.setDataSource(path)
+                        val art = mData.embeddedPicture
+                        if (art != null) BitmapFactory.decodeByteArray(art, 0, art.size) else null
+                    } catch (e: Exception) {
+                        null
+                    } finally {
+                        runCatching { mData.release() }
+                    }
+                    embedded
+                        ?: LocalArtworkHelper.findSidecarCoverFile(path)
+                            ?.let { runCatching { BitmapFactory.decodeFile(it.absolutePath) }.getOrNull() }
+                        ?: OfflineMediaAssetStore.findCoverFileByPath(context, path)
+                            ?.let { runCatching { BitmapFactory.decodeFile(it.absolutePath) }.getOrNull() }
                 }
-                var image = embedded
-                    ?: LocalArtworkHelper.findSidecarCoverFile(data.path)
-                        ?.let { runCatching { BitmapFactory.decodeFile(it.absolutePath) }.getOrNull() }
 
                 if (image != null && data.x + data.y > 0) {
                     var realX = data.x

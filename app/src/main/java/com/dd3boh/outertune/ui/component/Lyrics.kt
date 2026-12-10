@@ -45,12 +45,14 @@ import com.dd3boh.outertune.constants.LyricsPosition
 import com.dd3boh.outertune.constants.LyricsTextPositionKey
 import com.dd3boh.outertune.constants.ShowLyricsKey
 import com.dd3boh.outertune.db.entities.LyricsEntity
+import com.dd3boh.outertune.lyrics.LocalLyricsProvider
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.playback.PlayerConnection
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.menu.LyricsMenu
 import com.dd3boh.outertune.ui.menu.MenuState
 import com.dd3boh.outertune.ui.utils.fadingEdge
+import com.dd3boh.outertune.utils.OfflineMediaAssetStore
 import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.utils.rememberPreference
 import kotlinx.coroutines.Dispatchers
@@ -164,9 +166,17 @@ fun MenuState.showLyricsMenu(playerConnection: PlayerConnection, mediaMetadata: 
                     playerConnection.service.database.lyrics(mediaMetadata.id).first()
                 }
 
-                // eye bleach to try to load local file for editor
+                // 依次回退读取本地同目录 .lrc、内嵌 LYRICS 标签、私有离线歌词，供编辑和保存使用
                 if (dbLyric == null && mediaMetadata.localPath != null) {
-                    LrcUtils.loadLyricsFile(File(mediaMetadata.localPath))?.let {
+                    val localText = LrcUtils.loadLyricsFile(File(mediaMetadata.localPath))
+                        ?.takeIf { it.isNotBlank() }
+                        ?: LocalLyricsProvider.getEmbeddedLyricsRaw(mediaMetadata.localPath)
+                        ?: OfflineMediaAssetStore.readLyrics(
+                            playerConnection.service,
+                            mediaMetadata.id,
+                            mediaMetadata.localPath,
+                        )
+                    localText?.let {
                         dbLyric = LyricsEntity(mediaMetadata.id, it)
                     }
                 }

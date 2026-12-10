@@ -2,8 +2,8 @@ package org.akanework.gramophone.logic.utils
 
 import androidx.annotation.VisibleForTesting
 import androidx.media3.common.util.Log
+import com.dd3boh.outertune.utils.scanners.LocalTagEncodingRepair
 import java.io.File
-import java.nio.charset.Charset
 
 object LrcUtils {
 
@@ -62,7 +62,7 @@ object LrcUtils {
     private fun loadTextFile(lrcFile: File?, errorText: String?): String? {
         return try {
             if (lrcFile?.exists() == true)
-                lrcFile.readBytes().toString(Charset.defaultCharset())
+                LocalTagEncodingRepair.decodeLyricsBytes(lrcFile.readBytes())
             else null
         } catch (e: Exception) {
             Log.e(TAG, Log.getThrowableString(e)!!)

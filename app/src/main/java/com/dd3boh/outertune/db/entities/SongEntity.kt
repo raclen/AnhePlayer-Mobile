@@ -5,7 +5,9 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.dd3boh.outertune.utils.LocalArtworkHelper
 import com.dd3boh.outertune.utils.LocalArtworkPath
+import java.io.File
 import org.apache.commons.lang3.RandomStringUtils
 import java.time.LocalDateTime
 import java.time.Month
@@ -96,6 +98,10 @@ data class SongEntity(
     fun getDateModifiedLong(): Long? = dateModified?.toEpochSecond(ZoneOffset.UTC)
 
     fun getThumbnailModel(sizeX: Int = -1, sizeY: Int = -1): Any? {
+        val localSavedCover = thumbnailUrl?.takeIf {
+            LocalArtworkHelper.isImagePath(it) && File(it).isFile
+        }
+        if (localSavedCover != null) return LocalArtworkPath(localSavedCover, sizeX, sizeY)
         val remoteCover = thumbnailUrl?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
         if (remoteCover != null) return remoteCover
         return if (isLocal || localPath != null) {

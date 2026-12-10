@@ -31,6 +31,14 @@ object LxTrackMatcher {
     /** 为缺失原平台封面的歌曲跨平台自动匹配封面地址。 */
     suspend fun matchCover(song: MediaMetadata): String? = client.matchCover(song)
 
+    /** 为缺失原平台封面或手动搜封面时跨平台并发搜索封面候选。 */
+    suspend fun searchAllCovers(
+        title: String,
+        artist: String,
+        durationSeconds: Int,
+        callback: suspend (CoverResult) -> Unit,
+    ) = client.searchAllCovers(title, artist, durationSeconds, callback)
+
     /** 为缺失原平台歌词的歌曲跨平台自动匹配歌词。 */
     suspend fun matchLyric(song: MediaMetadata): String? = client.matchLyric(song)
 
@@ -62,10 +70,124 @@ internal class LxTrackMatcherClient(
             fetchSongCover(candidate)?.takeIf { it.startsWith("https://") }
         }
 
-    suspend fun matchLyric(song: MediaMetadata): String? =
-        matchAcrossSources(song, tag = "歌词", excludeOriginalSource = true) { candidate ->
-            fetchSongLyric(candidate)?.takeIf { it.isNotBlank() }
+    suspend fun matchLyric(song: MediaMetadata): String? {
+        val queries = buildQueryCandidates(
+            rawTitle = song.title,
+            rawArtist = song.artists.joinToString(" / ") { it.name },
+            localPath = song.localPath,
+        )
+        if (queries.isEmpty()) return null
+
+        val excludedSource = when {
+            SourceCapabilities.isConcept(song.source) -> LxSearchSource.KUGOU.sourceId
+            else -> song.source
         }
+
+        var unsyncedFallback: String? = null
+        return withTimeoutOrNull(TOTAL_MATCH_TIMEOUT_MS) {
+            for (query in queries) {
+                for (source in sources) {
+                    if (source.sourceId == excludedSource) continue
+                    val matched = withTimeoutOrNull(PER_SOURCE_TIMEOUT_MS) {
+                        matchLyricInSource(source, query, song.duration)
+                    } ?: continue
+                    if (hasSyncedTimestamps(matched)) {
+                        AppLogManager.d(TAG, "自动匹配同步歌词命中：${source.displayName}")
+                        return@withTimeoutOrNull matched
+                    }
+                    if (unsyncedFallback == null) {
+                        unsyncedFallback = matched
+                    }
+                }
+            }
+            unsyncedFallback
+        }
+    }
+
+    private suspend fun matchLyricInSource(
+        source: LxSearchSource,
+        query: MatchQuery,
+        targetDurationSec: Int,
+    ): String? {
+        val items = runCatching { searchSongs(query.searchKeyword, source) }
+            .onFailure { if (it is CancellationException) throw it }
+            .getOrDefault(emptyList())
+        if (items.isEmpty()) return null
+
+        val ranked = rankCandidates(
+            items = items,
+            targetTitle = query.title,
+            targetArtist = query.artist,
+            targetDurationSec = targetDurationSec,
+            strict = true,
+        ).take(AUTO_MAX_CANDIDATES_PER_SOURCE)
+
+        var unsyncedFallback: String? = null
+        for (candidate in ranked) {
+            val lyric = runCatching { fetchSongLyric(candidate) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: continue
+            if (hasSyncedTimestamps(lyric)) {
+                return lyric
+            }
+            if (unsyncedFallback == null) {
+                unsyncedFallback = lyric
+            }
+        }
+        return unsyncedFallback
+    }
+
+    suspend fun searchAllCovers(
+        title: String,
+        artist: String,
+        durationSeconds: Int,
+        callback: suspend (CoverResult) -> Unit,
+    ) {
+        val cleanTitle = title.trim()
+        val cleanArtist = sanitizeArtist(artist)
+        val query = MatchQuery(cleanTitle, cleanArtist).searchKeyword
+        if (query.isBlank()) return
+
+        coroutineScope {
+            sources.map { source ->
+                async {
+                    val items = withTimeoutOrNull(MANUAL_SEARCH_TIMEOUT_MS) {
+                        runCatching { searchSongs(query, source) }
+                            .onFailure { if (it is CancellationException) throw it }
+                            .getOrDefault(emptyList())
+                    }.orEmpty()
+                    if (items.isEmpty()) return@async
+
+                    val ranked = rankCandidates(
+                        items = items,
+                        targetTitle = cleanTitle,
+                        targetArtist = cleanArtist,
+                        targetDurationSec = durationSeconds,
+                        strict = false,
+                    ).take(MANUAL_MAX_PER_SOURCE)
+
+                    for (candidate in ranked) {
+                        val coverUrl = withTimeoutOrNull(MANUAL_SEARCH_TIMEOUT_MS) {
+                            runCatching { fetchSongCover(candidate) }
+                                .onFailure { if (it is CancellationException) throw it }
+                                .getOrNull()
+                        }?.takeIf { it.startsWith("https://") } ?: continue
+
+                        callback(
+                            CoverResult(
+                                sourceName = source.displayName,
+                                title = candidate.name,
+                                artist = candidate.singer,
+                                coverUrl = coverUrl,
+                            )
+                        )
+                    }
+                }
+            }.awaitAll()
+        }
+    }
 
     private suspend fun <T : Any> matchAcrossSources(
         song: MediaMetadata,
@@ -238,7 +360,7 @@ internal class LxTrackMatcherClient(
         strict: Boolean,
     ): List<LxMusicInfo> {
         val scored = items.mapIndexedNotNull { index, item ->
-            val score = scoreCandidate(targetTitle, targetArtist, targetDurationSec, item)
+            val score = scoreCandidate(targetTitle, targetArtist, targetDurationSec, item, strict = strict)
             if (strict && (score == null || score < MIN_ACCEPT_SCORE)) {
                 null
             } else {
@@ -255,6 +377,7 @@ internal class LxTrackMatcherClient(
         targetArtist: String,
         targetDurationSec: Int,
         candidate: LxMusicInfo,
+        strict: Boolean = true,
     ): Int? {
         val normTargetTitle = normalize(targetTitle)
         val normCandidateTitle = normalize(candidate.name)
@@ -285,6 +408,10 @@ internal class LxTrackMatcherClient(
             val candidateTokens = splitArtists(candidate.singer)
             val artistMatched = targetTokens.isNotEmpty() && targetTokens.any { t ->
                 candidateTokens.any { c -> c == t || c.contains(t) || t.contains(c) }
+            }
+            // 已知歌曲歌手时，自动匹配绝不把别的歌手（如翻唱/同名异曲）误配过来
+            if (strict && targetTokens.isNotEmpty() && !artistMatched) {
+                return null
             }
             val normalizedTargetAll = targetTokens.sorted().joinToString("、")
             val normalizedCandidateAll = candidateTokens.sorted().joinToString("、")
@@ -342,10 +469,14 @@ internal class LxTrackMatcherClient(
             .filter { it.isNotBlank() && it !in IGNORED_ARTISTS }
 
     private fun normalize(text: String): String =
-        text.lowercase()
+        ChineseScriptNormalizer.toSimplified(text)
+            .lowercase()
             .replace('\u3000', ' ')
             .replace(MULTI_SPACE_REGEX, " ")
             .trim()
+
+    private fun hasSyncedTimestamps(lyrics: String): Boolean =
+        SYNCED_TIMESTAMP_REGEX.containsMatchIn(lyrics)
 
     private fun stripPunctuation(text: String): String =
         text.replace(PUNCT_REGEX, "")
@@ -379,5 +510,13 @@ internal class LxTrackMatcherClient(
         private val BRACKET_CONTENT_REGEX = Regex("[\\(（\\[【][^\\)）\\]】]*[\\)）\\]】]")
         private val PUNCT_REGEX = Regex("[\\s'.,，&\"、()（）`~\\-<>|/\\[\\]!！]")
         private val DASH_SPLIT_REGEX = Regex("\\s*[-–—]\\s*")
+        private val SYNCED_TIMESTAMP_REGEX = Regex("\\[\\d{1,3}:\\d{2}(?:[.:]\\d{1,3})?]")
     }
 }
+
+data class CoverResult(
+    val sourceName: String,
+    val title: String,
+    val artist: String,
+    val coverUrl: String,
+)

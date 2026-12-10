@@ -1,9 +1,16 @@
 package com.dd3boh.outertune.ui.menu
 
+import android.app.Activity
 import android.app.SearchManager
 import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,15 +27,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SyncAlt
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,6 +48,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,15 +66,22 @@ import com.dd3boh.outertune.constants.LyricTrimKey
 import com.dd3boh.outertune.constants.MultilineLrcKey
 import com.dd3boh.outertune.db.entities.LyricsEntity
 import com.dd3boh.outertune.extensions.isInternetConnected
+import com.dd3boh.outertune.lyrics.LocalLyricsProvider
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.dialog.DefaultDialog
 import com.dd3boh.outertune.ui.dialog.ListDialog
 import com.dd3boh.outertune.ui.dialog.TextFieldDialog
+import com.dd3boh.outertune.utils.LocalMediaFileWriter
+import com.dd3boh.outertune.utils.LocalSaveOutcome
+import com.dd3boh.outertune.utils.OfflineMediaAssetStore
 import com.dd3boh.outertune.utils.rememberPreference
 import com.dd3boh.outertune.viewmodels.LyricsMenuViewModel
+import kotlinx.coroutines.launch
+import org.akanework.gramophone.logic.utils.LrcUtils
 import org.akanework.gramophone.logic.utils.SemanticLyrics
 import org.akanework.gramophone.logic.utils.parseLrc
+import java.io.File
 
 
 @Composable
@@ -76,6 +94,7 @@ fun LyricsMenu(
 ) {
     val context = LocalContext.current
     val database = LocalDatabase.current
+    val coroutineScope = rememberCoroutineScope()
 
     val multilineLrc by rememberPreference(MultilineLrcKey, defaultValue = true)
     val lyricTrim by rememberPreference(LyricTrimKey, defaultValue = false)
@@ -92,10 +111,12 @@ fun LyricsMenu(
             initialTextFieldValue = TextFieldValue(lyricsProvider()?.lyrics.orEmpty()),
             singleLine = false,
             onDone = {
+                val meta = mediaMetadataProvider()
+                OfflineMediaAssetStore.saveLyrics(context, meta.id, meta.localPath, it)
                 database.query {
                     upsert(
                         LyricsEntity(
-                            id = mediaMetadataProvider().id,
+                            id = meta.id,
                             lyrics = it
                         )
                     )
@@ -214,6 +235,12 @@ fun LyricsMenu(
                         .clickable {
                             onDismiss()
                             viewModel.cancelSearch()
+                            OfflineMediaAssetStore.saveLyrics(
+                                context,
+                                searchMediaMetadata.id,
+                                searchMediaMetadata.localPath,
+                                result.lyrics,
+                            )
                             database.query {
                                 upsert(
                                     LyricsEntity(
@@ -330,6 +357,8 @@ fun LyricsMenu(
                         showDeleteLyric = false
                         onDismiss()
 
+                        val meta = mediaMetadataProvider()
+                        OfflineMediaAssetStore.deleteLyrics(context, meta.id, meta.localPath)
                         lyricsProvider()?.let {
                             database.query {
                                 delete(it)
@@ -341,6 +370,155 @@ fun LyricsMenu(
                 }
             }
         )
+    }
+
+    var showSaveLocalDialog by rememberSaveable { mutableStateOf(false) }
+    var isSavingLocal by remember { mutableStateOf(false) }
+    var pendingMediaWrite by remember { mutableStateOf<LocalSaveOutcome.NeedsMediaWritePermission?>(null) }
+    var safLauncherCallback by remember { mutableStateOf<((Uri?) -> Unit)?>(null) }
+
+    val directoryPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            runCatching { context.contentResolver.takePersistableUriPermission(treeUri, flags) }
+            safLauncherCallback?.invoke(treeUri)
+        } else {
+            Toast.makeText(context, "未授权目录写权限，已取消保存", Toast.LENGTH_SHORT).show()
+        }
+        safLauncherCallback = null
+    }
+
+    val mediaWriteLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val pending = pendingMediaWrite ?: return@rememberLauncherForActivityResult
+        pendingMediaWrite = null
+        val localPath = mediaMetadataProvider().localPath
+        coroutineScope.launch {
+            isSavingLocal = true
+            val ok = if (result.resultCode == Activity.RESULT_OK) {
+                LocalMediaFileWriter.commitStagedToUri(context, pending.stagedFile, pending.targetUri, localPath)
+            } else {
+                pending.stagedFile.delete()
+                false
+            }
+            isSavingLocal = false
+            if (ok) {
+                showSaveLocalDialog = false
+                Toast.makeText(context, "歌词已写入音频标签", Toast.LENGTH_SHORT).show()
+            } else if (result.resultCode != Activity.RESULT_OK) {
+                Toast.makeText(context, "未授予文件修改权限", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(context, "写入音频标签失败", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun resolveSavableLyrics(): String? {
+        val meta = mediaMetadataProvider()
+        return lyricsProvider()?.lyrics?.takeIf {
+            it.isNotBlank() && it != LyricsEntity.LYRICS_NOT_FOUND
+        } ?: OfflineMediaAssetStore.readLyrics(context, meta.id, meta.localPath)
+            ?: meta.localPath?.let { path ->
+                LocalLyricsProvider.getEmbeddedLyricsRaw(path)
+                    ?: LrcUtils.loadLyricsFile(File(path))?.takeIf { it.isNotBlank() }
+            }
+    }
+
+    fun triggerSaveLyrics(embed: Boolean) {
+        val meta = mediaMetadataProvider()
+        val localPath = meta.localPath
+        if (localPath.isNullOrBlank()) {
+            Toast.makeText(context, "仅支持有本地音频路径的歌曲", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val lyricsText = resolveSavableLyrics()
+        if (lyricsText.isNullOrBlank()) {
+            Toast.makeText(context, "暂无可保存的歌词，请先搜索或刷新歌词", Toast.LENGTH_SHORT).show()
+            return
+        }
+        coroutineScope.launch {
+            isSavingLocal = true
+            OfflineMediaAssetStore.saveLyrics(context, meta.id, localPath, lyricsText)
+            val outcome = if (embed) {
+                LocalMediaFileWriter.embedLyricsIntoAudio(context, localPath, lyricsText)
+            } else {
+                LocalMediaFileWriter.saveLyricsSidecar(context, localPath, lyricsText)
+            }
+            isSavingLocal = false
+            when (outcome) {
+                is LocalSaveOutcome.Success -> {
+                    showSaveLocalDialog = false
+                    Toast.makeText(
+                        context,
+                        if (embed) "歌词已写入音频标签" else "歌词已保存：${File(outcome.locationDescription).name}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                is LocalSaveOutcome.NeedsDirectoryPermission -> {
+                    safLauncherCallback = { granted ->
+                        if (granted != null) triggerSaveLyrics(embed)
+                    }
+                    Toast.makeText(context, "请授权歌曲所在文件夹写权限", Toast.LENGTH_SHORT).show()
+                    directoryPickerLauncher.launch(outcome.initialUri)
+                }
+                is LocalSaveOutcome.NeedsMediaWritePermission -> {
+                    pendingMediaWrite = outcome
+                    mediaWriteLauncher.launch(IntentSenderRequest.Builder(outcome.pendingIntent.intentSender).build())
+                }
+                is LocalSaveOutcome.Failure -> {
+                    Toast.makeText(context, outcome.reason, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    if (showSaveLocalDialog) {
+        DefaultDialog(
+            onDismiss = { showSaveLocalDialog = false },
+            icon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+            title = { Text(stringResource(R.string.save_to_local)) },
+            buttons = {
+                TextButton(onClick = { showSaveLocalDialog = false }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            }
+        ) {
+            if (isSavingLocal) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text("正在保存歌词...", style = MaterialTheme.typography.bodyMedium)
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { triggerSaveLyrics(embed = false) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("保存为同目录 .lrc 文件")
+                    }
+                    OutlinedButton(
+                        onClick = { triggerSaveLyrics(embed = true) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.LibraryMusic, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("写入音频内嵌歌词 (LYRICS)")
+                    }
+                }
+            }
+        }
     }
 
     GridMenu(
@@ -369,6 +547,14 @@ fun LyricsMenu(
             title = R.string.search,
         ) {
             showSearchDialog = true
+        }
+        if (mediaMetadataProvider().localPath != null) {
+            GridMenuItem(
+                icon = Icons.Rounded.Download,
+                title = R.string.save_to_local,
+            ) {
+                showSaveLocalDialog = true
+            }
         }
         if (lyricsProvider() != null) {
             // TODO: hide this for when lrc exists and lyrics is not in the database
