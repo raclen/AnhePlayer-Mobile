@@ -21,11 +21,22 @@ fun songSearchRoute(query: String, source: String? = null): String {
     }
 }
 
-fun onlinePlaylistRoute(playlist: com.dd3boh.outertune.source.lx.LxPlaylistInfo): String =
-    "online_playlist/${playlist.source.sourceId}/${playlist.id.urlEncode()}?title=${playlist.name.urlEncode()}"
+fun onlinePlaylistRoute(playlist: com.dd3boh.outertune.source.lx.LxPlaylistInfo): String = buildString {
+    append("online_playlist/${playlist.source.sourceId}/${playlist.id.urlEncode()}?title=${playlist.name.urlEncode()}")
+    appendOnlineSummary(cover = playlist.thumbnailUrl, subtitle = playlist.creator.takeIf { it.isNotBlank() }?.let { "创建者：$it" })
+}
 
-fun onlineToplistRoute(topList: com.dd3boh.outertune.source.lx.LxTopListInfo): String =
-    "online_playlist/${topList.source.sourceId}/${topList.id.urlEncode()}?title=${topList.name.urlEncode()}&kind=toplist"
+fun onlineToplistRoute(topList: com.dd3boh.outertune.source.lx.LxTopListInfo): String = buildString {
+    append("online_playlist/${topList.source.sourceId}/${topList.id.urlEncode()}?title=${topList.name.urlEncode()}&kind=toplist")
+    appendOnlineSummary(cover = topList.thumbnailUrl, subtitle = topList.updateFrequency, description = topList.description)
+}
+
+// 仅传递上一级已有的公开摘要，不为左栏额外发起详情请求。
+private fun StringBuilder.appendOnlineSummary(cover: String?, subtitle: String?, description: String? = null) {
+    if (!cover.isNullOrBlank() && cover.length <= 2048) append("&cover=${cover.urlEncode()}")
+    if (!subtitle.isNullOrBlank()) append("&subtitle=${subtitle.take(120).urlEncode()}")
+    if (!description.isNullOrBlank()) append("&description=${description.take(360).urlEncode()}")
+}
 
 fun MediaMetadata.artistBrowseRoute(artist: MediaMetadata.Artist): String? {
     // 在线歌手没有可供本地详情页查询的 ID；入库生成的 ID 也不是平台歌手 ID。

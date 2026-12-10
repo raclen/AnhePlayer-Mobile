@@ -179,7 +179,8 @@ fun ArtistSongsScreen(
             itemsInGridRows(
                 columns = columns,
                 items = songs,
-                key = { _, item -> item.id }
+                key = { _, item -> item.id },
+                horizontalSpacing = 4.dp,
             ) { index, song ->
                 SongListItem(
                     song = song,

@@ -61,8 +61,9 @@ import com.dd3boh.outertune.constants.MaxSongCacheSizeKey
 import com.dd3boh.outertune.constants.ScanPathsKey
 import com.dd3boh.outertune.constants.ThumbnailCornerRadius
 import com.dd3boh.outertune.extensions.tryOrNull
-import com.dd3boh.outertune.ui.component.ListPreference
 import com.dd3boh.outertune.ui.component.PreferenceEntry
+import com.dd3boh.outertune.ui.screens.settings.SettingsChevron
+import com.dd3boh.outertune.ui.screens.settings.SettingsListPreference
 import com.dd3boh.outertune.ui.component.SettingsClickToReveal
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.component.button.ResizableIconButton
@@ -126,6 +127,7 @@ fun ColumnScope.DownloadsFrag() {
         } else {
             stringResource(R.string.dl_main_path_builtin_default)
         },
+        trailingContent = { SettingsChevron() },
         onClick = {
             showDlPathDialog = true
         },
@@ -196,7 +198,12 @@ fun ColumnScope.DownloadsFrag() {
     }
 
     PreferenceEntry(
-        title = { Text(stringResource(R.string.clear_all_downloads)) },
+        title = {
+            Text(
+                text = stringResource(R.string.clear_all_downloads),
+                color = MaterialTheme.colorScheme.error,
+            )
+        },
         onClick = {
             showClearConfirmDialog = true
         },
@@ -207,6 +214,7 @@ fun ColumnScope.DownloadsFrag() {
             title = { Text(stringResource(R.string.dl_extra_path_title)) },
             description = stringResource(R.string.dl_extra_path_description),
             icon = { Icon(Icons.Rounded.FolderCopy, null) },
+            trailingContent = { SettingsChevron() },
             onClick = {
                 showPathsDialog = true
             },
@@ -622,7 +630,7 @@ fun ColumnScope.SongCacheFrag() {
         }
     }
 
-    ListPreference(
+    SettingsListPreference(
         title = { Text(stringResource(R.string.max_cache_size)) },
         selectedValue = maxSongCacheSize,
         values = listOf(0, 128, 256, 512, 1024, 2048, 4096, 8192, -1),
@@ -638,7 +646,12 @@ fun ColumnScope.SongCacheFrag() {
     InfoLabel(stringResource(R.string.restart_to_apply_changes))
 
     PreferenceEntry(
-        title = { Text(stringResource(R.string.clear_song_cache)) },
+        title = {
+            Text(
+                text = stringResource(R.string.clear_song_cache),
+                color = MaterialTheme.colorScheme.error,
+            )
+        },
         onClick = {
             showClearConfirmDialog = true
         },
@@ -739,7 +752,7 @@ fun ColumnScope.ImageCacheFrag() {
         )
     }
 
-    ListPreference(
+    SettingsListPreference(
         title = { Text(stringResource(R.string.max_cache_size)) },
         selectedValue = maxImageCacheSize,
         values = listOf(0, 128, 256, 512, 1024, 2048, 4096, 8192),
@@ -754,7 +767,12 @@ fun ColumnScope.ImageCacheFrag() {
     InfoLabel(stringResource(R.string.restart_to_apply_changes))
 
     PreferenceEntry(
-        title = { Text(stringResource(R.string.clear_image_cache)) },
+        title = {
+            Text(
+                text = stringResource(R.string.clear_image_cache),
+                color = MaterialTheme.colorScheme.error,
+            )
+        },
         onClick = {
             showClearConfirmDialog = true
         },

@@ -100,11 +100,19 @@ fun AddToPlaylistDialog(
     }
 
     ListDialog(
-        onDismiss = onDismiss
+        onDismiss = onDismiss,
+        title = stringResource(R.string.add_to_playlist),
+        maxWidth = 560.dp,
+        showCancelButton = true,
     ) {
         item {
             ListItem(
                 title = stringResource(R.string.create_playlist),
+                subtitle = if (playlists.isEmpty()) {
+                    stringResource(R.string.library_no_playlists_to_choose)
+                } else {
+                    null
+                },
                 thumbnailContent = {
                     Image(
                         imageVector = Icons.Rounded.Add,
@@ -119,22 +127,24 @@ fun AddToPlaylistDialog(
             )
         }
 
-        item {
-            SortHeader(
-                sortType = sortType,
-                sortDescending = sortDescending,
-                onSortTypeChange = onSortTypeChange,
-                onSortDescendingChange = onSortDescendingChange,
-                sortTypeText = { sortType ->
-                    when (sortType) {
-                        PlaylistSortType.CREATE_DATE -> R.string.sort_by_create_date
-                        PlaylistSortType.NAME -> R.string.sort_by_name
-                        PlaylistSortType.SONG_COUNT -> R.string.sort_by_song_count
-                    }
-                },
-                modifier = Modifier
-                    .padding(horizontal = 16.dp)
-            )
+        if (playlists.size >= 2) {
+            item {
+                SortHeader(
+                    sortType = sortType,
+                    sortDescending = sortDescending,
+                    onSortTypeChange = onSortTypeChange,
+                    onSortDescendingChange = onSortDescendingChange,
+                    sortTypeText = { sortType ->
+                        when (sortType) {
+                            PlaylistSortType.CREATE_DATE -> R.string.sort_by_create_date
+                            PlaylistSortType.NAME -> R.string.sort_by_name
+                            PlaylistSortType.SONG_COUNT -> R.string.sort_by_song_count
+                        }
+                    },
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp)
+                )
+            }
         }
 
         items(playlists) { playlist ->

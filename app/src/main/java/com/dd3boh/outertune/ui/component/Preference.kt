@@ -99,6 +99,7 @@ fun <T> ListPreference(
     onValueSelected: (T) -> Unit,
     onDisabled: (T) -> Boolean = { false },
     isEnabled: Boolean = true,
+    trailingContent: (@Composable () -> Unit)? = null,
 ) {
     var showDialog by remember {
         mutableStateOf(false)
@@ -142,6 +143,7 @@ fun <T> ListPreference(
         title = title,
         description = valueText(selectedValue),
         icon = icon,
+        trailingContent = trailingContent,
         onClick = { showDialog = true },
         isEnabled = isEnabled
     )

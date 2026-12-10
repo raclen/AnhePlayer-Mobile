@@ -25,6 +25,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -104,6 +106,7 @@ import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.ui.component.AutoResizeText
 import com.dd3boh.outertune.ui.component.EmptyPlaceholder
+import com.dd3boh.outertune.ui.component.ContentEmptyState
 import com.dd3boh.outertune.ui.component.FloatingFooter
 import com.dd3boh.outertune.ui.component.FontSizeRange
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
@@ -365,11 +368,13 @@ fun AutoPlaylistScreen(
                             )
                         }
 
-                        Text(
-                            text = makeTimeString(playlistLength * 1000L),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Normal
-                        )
+                        if (songs.isNotEmpty()) {
+                            Text(
+                                text = makeTimeString(playlistLength * 1000L),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Normal
+                            )
+                        }
 
                         Row {
                             if (songs.isNotEmpty()) {
@@ -504,10 +509,22 @@ fun AutoPlaylistScreen(
                         }
                     } else {
                         item {
-                            EmptyPlaceholder(
-                                icon = Icons.Rounded.MusicNote,
-                                text = stringResource(R.string.playlist_is_empty)
-                            )
+                            when (playlistType) {
+                                PlaylistType.LIKE -> ContentEmptyState(
+                                    icon = Icons.Rounded.Favorite,
+                                    title = stringResource(R.string.library_liked_empty),
+                                    hint = stringResource(R.string.library_liked_empty_hint),
+                                )
+                                PlaylistType.DOWNLOAD -> ContentEmptyState(
+                                    icon = Icons.Rounded.CloudDownload,
+                                    title = stringResource(R.string.library_downloaded_empty),
+                                    hint = stringResource(R.string.library_downloaded_empty_hint),
+                                )
+                                PlaylistType.OTHER -> EmptyPlaceholder(
+                                    icon = Icons.Rounded.MusicNote,
+                                    text = stringResource(R.string.playlist_is_empty),
+                                )
+                            }
                         }
                     }
 

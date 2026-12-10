@@ -13,17 +13,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FilterAlt
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -36,15 +37,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
@@ -72,7 +70,7 @@ import com.dd3boh.outertune.constants.SwipeToQueueKey
 import com.dd3boh.outertune.db.entities.Song
 import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
-import com.dd3boh.outertune.ui.component.EmptyPlaceholder
+import com.dd3boh.outertune.ui.component.ContentEmptyState
 import com.dd3boh.outertune.ui.component.FloatingFooter
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import com.dd3boh.outertune.ui.component.ScrollToTopManager
@@ -88,6 +86,7 @@ import com.dd3boh.outertune.utils.AppLogManager
 import com.dd3boh.outertune.utils.SongListEntry
 import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.utils.rememberPreference
+import com.dd3boh.outertune.utils.scanners.LocalMediaScanner
 import com.dd3boh.outertune.viewmodels.LibrarySongsViewModel
 import kotlin.math.roundToInt
 
@@ -100,7 +99,7 @@ fun LibrarySongsScreen(
 ) {
     Log.v("LibrarySongsScreen", "S_RC-1")
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
+    val activity = context as? MainActivity
     val density = LocalDensity.current
     val menuState = LocalMenuState.current
     val playerConnection = LocalPlayerConnection.current ?: return
@@ -113,6 +112,13 @@ fun LibrarySongsScreen(
     val swipeEnabled by rememberPreference(SwipeToQueueKey, true)
 
     val songs by viewModel.allSongs.collectAsState()
+    val scannerState by LocalMediaScanner.scannerState.collectAsState()
+    val browsingLocal = filter == SongFilter.LIBRARY || filter == SongFilter.RECENT
+    val hasPermission = activity?.hasAudioPermission
+        ?: (context.checkSelfPermission(MEDIA_PERMISSION_LEVEL) == PackageManager.PERMISSION_GRANTED)
+    val needsPermission = browsingLocal && localLibEnable && !hasPermission
+    val checkingMedia = browsingLocal && localLibEnable && hasPermission &&
+        (activity?.isCheckingLocalMedia == true || scannerState > 0)
     val isPlaying by playerConnection.isPlaying.collectAsState()
     val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
 
@@ -147,7 +153,7 @@ fun LibrarySongsScreen(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(16.dp)
         ) {
-            SortHeader(
+            if (!songs.isNullOrEmpty()) SortHeader(
                 sortType = sortType,
                 sortDescending = sortDescending,
                 onSortTypeChange = onSortTypeChange,
@@ -170,14 +176,16 @@ fun LibrarySongsScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 songs?.let { songs ->
-                    Text(
-                        text = pluralStringResource(R.plurals.n_song, songs.size, songs.size),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.secondary
-                    )
-                    Spacer(Modifier.width(4.dp))
+                    if (songs.isNotEmpty()) {
+                        Text(
+                            text = pluralStringResource(R.plurals.n_song, songs.size, songs.size),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                        Spacer(Modifier.width(4.dp))
+                    }
                     ActionDropdown(
-                        actions = listOf(
+                        actions = listOfNotNull(
                             DropdownItem(
                                 title = stringResource(R.string.library_filter),
                                 leadingIcon = { Icon(Icons.Rounded.FilterAlt, null) },
@@ -206,7 +214,7 @@ fun LibrarySongsScreen(
                                         ),
                                     )
                             ),
-                            DropdownItem(
+                            if (songs.isEmpty()) null else DropdownItem(
                                 title = stringResource(R.string.queue_all_songs),
                                 leadingIcon = { Icon(Icons.Rounded.PlayArrow, null) },
                                 action = {
@@ -219,7 +227,7 @@ fun LibrarySongsScreen(
                                     )
                                 }
                             ),
-                            DropdownItem(
+                            if (songs.isEmpty()) null else DropdownItem(
                                 title = stringResource(R.string.shuffle),
                                 leadingIcon = { Icon(Icons.Rounded.Shuffle, null) },
                                 action = {
@@ -244,6 +252,7 @@ fun LibrarySongsScreen(
             .fillMaxSize(),
     ) {
         val columns = adaptiveListColumns()
+        val emptyHeight = (maxHeight * 0.64f).coerceAtMost(360.dp)
         ScrollToTopManager(navController, lazyListState)
         LazyColumn(
             state = lazyListState,
@@ -257,24 +266,14 @@ fun LibrarySongsScreen(
                 Column(
                     modifier = Modifier.background(MaterialTheme.colorScheme.background)
                 ) {
-                    var showStoragePerm by remember {
-                        mutableStateOf(context.checkSelfPermission(MEDIA_PERMISSION_LEVEL) != PackageManager.PERMISSION_GRANTED)
-                    }
-                    if (localLibEnable && showStoragePerm) {
+                    if (needsPermission && !songs.isNullOrEmpty()) {
                         TextButton(
-                            onClick = {
-                                showStoragePerm =
-                                    false // allow user to hide error when clicked. This also makes the code a lot nicer too...
-                                (context as MainActivity).permissionLauncher.launch(MEDIA_PERMISSION_LEVEL)
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.error)
+                            onClick = { activity?.permissionLauncher?.launch(MEDIA_PERMISSION_LEVEL) },
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
                                 text = stringResource(R.string.missing_media_permission_warning),
-                                color = Color.White,
-                                style = MaterialTheme.typography.bodyLarge
+                                color = MaterialTheme.colorScheme.error,
                             )
                         }
                     }
@@ -289,22 +288,53 @@ fun LibrarySongsScreen(
                 headerContent()
             }
 
-            songs?.let { songs ->
-                if (songs.isEmpty()) {
-                    item {
-                        EmptyPlaceholder(
+            if (songs.isNullOrEmpty()) {
+                item(key = "library_empty") {
+                    when {
+                        needsPermission -> ContentEmptyState(
                             icon = Icons.Rounded.MusicNote,
-                            text = stringResource(R.string.library_song_empty),
-                            modifier = Modifier.animateItem()
+                            title = stringResource(R.string.library_audio_permission_missing),
+                            hint = stringResource(R.string.library_permission_empty_hint),
+                            actionLabel = stringResource(R.string.library_allow_audio_access),
+                            onAction = { activity?.permissionLauncher?.launch(MEDIA_PERMISSION_LEVEL) },
+                            modifier = Modifier.heightIn(min = emptyHeight),
                         )
+                        checkingMedia || songs == null -> Box(
+                            Modifier.fillMaxWidth().heightIn(min = emptyHeight),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                CircularProgressIndicator(Modifier.padding(bottom = 12.dp))
+                                if (checkingMedia) Text(stringResource(R.string.library_scanning))
+                            }
+                        }
+                        else -> {
+                            val (title, hint) = when (filter) {
+                                SongFilter.LIKED -> R.string.library_liked_empty to R.string.library_liked_empty_hint
+                                SongFilter.DOWNLOADED -> R.string.library_downloaded_empty to R.string.library_downloaded_empty_hint
+                                else -> R.string.library_empty_title to R.string.library_empty_hint
+                            }
+                            ContentEmptyState(
+                                icon = Icons.Rounded.MusicNote,
+                                title = stringResource(title),
+                                hint = stringResource(hint),
+                                actionLabel = if (browsingLocal) stringResource(R.string.grp_local_media) else null,
+                                onAction = { navController.navigate("settings/local") },
+                                modifier = Modifier.heightIn(min = emptyHeight),
+                            )
+                        }
                     }
                 }
+            }
+
+            songs?.let { songs ->
                 val thumbnailSize = (ListThumbnailSize.value * density.density).roundToInt()
                 itemsInGridRows(
                     items = songs,
                     columns = columns,
                     key = { _, item -> item.id },
-                    contentType = { _, _ -> CONTENT_TYPE_SONG }
+                    contentType = { _, _ -> CONTENT_TYPE_SONG },
+                    horizontalSpacing = 4.dp,
                 ) { index, song ->
                     SongListItem(
                         song = song,

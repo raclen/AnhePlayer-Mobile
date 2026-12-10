@@ -131,12 +131,12 @@ import com.dd3boh.outertune.ui.menu.SleepTimerDialog
 import com.dd3boh.outertune.ui.utils.albumBrowseRoute
 import com.dd3boh.outertune.ui.utils.artistBrowseRoute
 import com.dd3boh.outertune.ui.utils.fadingEdge
+import com.dd3boh.outertune.utils.makeTimeString
 import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.utils.rememberPreference
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 private const val PAGE_COVER = 0
 private const val PAGE_LYRICS = 1
@@ -544,9 +544,9 @@ private fun PlayerProgress(
                 .padding(horizontal = PlayerHorizontalPadding)
         ) {
             val timeColor = contentColor.copy(alpha = 0.6f)
-            Text(text = formatPlayerTime(positionSeconds * 1000L), color = timeColor, fontSize = 13.sp)
+            Text(text = makeTimeString(positionSeconds * 1000L), color = timeColor, fontSize = 13.sp)
             Text(
-                text = if (duration != C.TIME_UNSET) formatPlayerTime(duration) else "",
+                text = makeTimeString(duration),
                 color = timeColor,
                 fontSize = 13.sp
             )
@@ -811,18 +811,3 @@ private fun PlayerIconButton(
         )
     }
 }
-
-/** 统一使用两位分钟格式，如 00:21、02:58。 */
-private fun formatPlayerTime(ms: Long): String {
-    if (ms < 0) return ""
-    val totalSeconds = ms / 1000
-    val hours = totalSeconds / 3600
-    val minutes = totalSeconds % 3600 / 60
-    val seconds = totalSeconds % 60
-    return if (hours > 0) {
-        String.format(Locale.ROOT, "%d:%02d:%02d", hours, minutes, seconds)
-    } else {
-        String.format(Locale.ROOT, "%02d:%02d", minutes, seconds)
-    }
-}
-

@@ -53,12 +53,10 @@ import com.dd3boh.outertune.constants.LYRIC_FETCH_TIMEOUT
 import com.dd3boh.outertune.constants.MAX_LM_SCANNER_JOBS
 import com.dd3boh.outertune.constants.OOBE_VERSION
 import com.dd3boh.outertune.constants.SNACKBAR_VERY_SHORT
-import com.dd3boh.outertune.ui.component.ColumnWithContentPadding
 import com.dd3boh.outertune.ui.component.AppUpdateCard
 import com.dd3boh.outertune.ui.component.ContributorCard
 import com.dd3boh.outertune.ui.component.ContributorInfo
 import com.dd3boh.outertune.ui.component.ContributorType.CUSTOM
-import com.dd3boh.outertune.ui.component.PreferenceEntry
 import com.dd3boh.outertune.ui.component.SettingsClickToReveal
 import com.dd3boh.outertune.ui.component.button.IconLabelButton
 import com.dd3boh.outertune.utils.scanners.FFmpegScanner
@@ -77,11 +75,9 @@ fun AboutScreen(
 
     val showDebugInfo = BuildConfig.DEBUG || BuildConfig.BUILD_TYPE == "userdebug"
 
-    ColumnWithContentPadding(
+    SettingsContentPane(
         modifier = Modifier.fillMaxHeight(),
-        columnModifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState()),
+        columnModifier = Modifier.verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Image(
@@ -139,7 +135,7 @@ fun AboutScreen(
 
         AppUpdateCard(
             viewModel = updateViewModel,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier.padding(vertical = 12.dp),
         )
 
         Row(
@@ -163,25 +159,23 @@ fun AboutScreen(
 
         Spacer(Modifier.height(16.dp))
 
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp)
-        ) {
+        Column {
             ElevatedCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
-                PreferenceEntry(
+                SettingsNavPreference(
                     title = { Text("日志与错误排查") },
                     onClick = {
                         navController.navigate("settings/log")
                     }
                 )
-                PreferenceEntry(
+                SettingsNavPreference(
                     title = { Text(stringResource(R.string.attribution_title)) },
                     onClick = {
                         navController.navigate("settings/about/attribution")
                     }
                 )
-                PreferenceEntry(
+                SettingsNavPreference(
                     title = { Text(stringResource(R.string.oss_licenses_title)) },
                     onClick = {
                         navController.navigate("settings/about/oss_licenses")
@@ -193,7 +187,7 @@ fun AboutScreen(
             ElevatedCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
-                PreferenceEntry(
+                SettingsNavPreference(
                     title = { Text(stringResource(R.string.help_bug_report_action)) },
                     onClick = {
                         uriHandler.openUri("$APP_PROJECT_URL/issues")

@@ -3,8 +3,10 @@ package com.dd3boh.outertune.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -13,19 +15,23 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -45,7 +51,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +59,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
@@ -79,6 +85,7 @@ import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.ui.component.FloatingFooter
 import com.dd3boh.outertune.ui.component.ChipsRow
+import com.dd3boh.outertune.ui.component.ContentEmptyState
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import com.dd3boh.outertune.ui.component.NavigationTitle
 import com.dd3boh.outertune.ui.component.ScrollToTopManager
@@ -92,13 +99,11 @@ import com.dd3boh.outertune.utils.rememberPreference
 import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.viewmodels.DateAgo
 import com.dd3boh.outertune.viewmodels.HistoryViewModel
-import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.delay
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class, FlowPreview::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun HistoryScreen(
     navController: NavController,
@@ -122,26 +127,22 @@ fun HistoryScreen(
     var query by rememberSaveable(stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue())
     }
-    var searchQuery by rememberSaveable(stateSaver = TextFieldValue.Saver) {
-        mutableStateOf(TextFieldValue())
-    }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(isSearching) {
-        if (isSearching) {
-            focusRequester.requestFocus()
-        }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val closeSearch = {
+        keyboardController?.hide()
+        isSearching = false
+        query = TextFieldValue()
+        searchQuery = ""
     }
     if (isSearching) {
-        BackHandler {
-            isSearching = false
-            query = TextFieldValue()
-        }
+        BackHandler(onBack = closeSearch)
     }
 
-    LaunchedEffect(query) {
-        snapshotFlow { searchQuery }.debounce { 300L }.collectLatest {
-            searchQuery = query
-        }
+    LaunchedEffect(query.text) {
+        if (query.text.isNotBlank()) delay(300)
+        searchQuery = query.text.trim()
     }
 
     var inSelectMode by rememberSaveable { mutableStateOf(false) }
@@ -169,14 +170,15 @@ fun HistoryScreen(
         }
     }
 
-    val eventsMap by viewModel.events.collectAsState()
+    val loadedEvents by viewModel.events.collectAsState()
+    val eventsMap = loadedEvents.orEmpty()
     val filteredEventsMap = remember(eventsMap, searchQuery) {
-        if (searchQuery.text.isEmpty()) eventsMap
+        if (searchQuery.isEmpty()) eventsMap
         else eventsMap
             .mapValues { (_, songs) ->
                 songs.filter { song ->
-                    song.song.title.contains(searchQuery.text, ignoreCase = true) ||
-                            song.song.artists.fastAny { it.name.contains(searchQuery.text, ignoreCase = true) }
+                    song.song.title.contains(searchQuery, ignoreCase = true) ||
+                            song.song.artists.fastAny { it.name.contains(searchQuery, ignoreCase = true) }
                 }
             }
             .filterValues { it.isNotEmpty() }
@@ -186,7 +188,8 @@ fun HistoryScreen(
             filteredEventsMap.flatMap { it.value }.associateBy { it.event.id }
         }
     }
-    LaunchedEffect(filteredEventsMap) {
+    LaunchedEffect(loadedEvents, filteredEventsMap) {
+        if (loadedEvents == null) return@LaunchedEffect
         selection.fastForEachReversed { eventId ->
             if (filteredEventIndex[eventId] == null) {
                 selection.remove(eventId)
@@ -198,6 +201,7 @@ fun HistoryScreen(
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val columns = adaptiveListColumns()
+        val emptyHeight = (maxHeight * 0.66f).coerceAtMost(380.dp)
         ScrollToTopManager(navController, lazyListState)
         LazyColumn(
             state = lazyListState,
@@ -215,6 +219,7 @@ fun HistoryScreen(
             if (showSongFilters) {
                 stickyHeader(key = "song_filter") {
                     Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.background(MaterialTheme.colorScheme.background),
                     ) {
                         ChipsRow(
@@ -231,7 +236,14 @@ fun HistoryScreen(
                                     navController.popBackStack()
                                 }
                             },
+                            modifier = Modifier.weight(1f),
                         )
+                        IconButton(onClick = { if (isSearching) closeSearch() else isSearching = true }) {
+                            Icon(
+                                imageVector = if (isSearching) Icons.Rounded.Close else Icons.Rounded.Search,
+                                contentDescription = stringResource(if (isSearching) R.string.close_history_search else R.string.search_playback_history),
+                            )
+                        }
                     }
                 }
             }
@@ -239,30 +251,24 @@ fun HistoryScreen(
                 key = "searchbar"
             ) {
                 if (isSearching) {
+                    LaunchedEffect(Unit) { focusRequester.requestFocus() }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.background(MaterialTheme.colorScheme.background)
+                        modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background)
                     ) {
-                        IconButton(
-                            onClick = { isSearching = true }
-                        ) {
-                            Icon(
-                                Icons.Rounded.Search,
-                                contentDescription = null
-                            )
-                        }
                         TextField(
                             value = query,
                             onValueChange = { query = it },
                             placeholder = {
                                 Text(
-                                    text = stringResource(R.string.search),
-                                    style = MaterialTheme.typography.titleLarge
+                                    text = stringResource(R.string.search_playback_history),
+                                    style = MaterialTheme.typography.bodyLarge
                                 )
                             },
                             singleLine = true,
-                            textStyle = MaterialTheme.typography.titleLarge,
+                            textStyle = MaterialTheme.typography.bodyLarge,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { keyboardController?.hide() }),
                             colors = TextFieldDefaults.colors(
                                 focusedContainerColor = Color.Transparent,
                                 unfocusedContainerColor = Color.Transparent,
@@ -271,12 +277,39 @@ fun HistoryScreen(
                                 disabledIndicatorColor = Color.Transparent,
                             ),
                             modifier = Modifier
+                                .widthIn(max = 640.dp)
                                 .fillMaxWidth()
                                 .focusRequester(focusRequester)
                         )
                     }
                 }
                 Spacer(Modifier.height(1.dp)) // for Compose ui 1.8
+            }
+
+            if (loadedEvents == null) {
+                item(key = "history_loading") {
+                    Box(Modifier.fillMaxWidth().heightIn(min = emptyHeight), contentAlignment = Alignment.Center) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            CircularProgressIndicator()
+                            Text(stringResource(R.string.history_loading), style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            } else if (filteredEventsMap.isEmpty()) {
+                item(key = "history_empty") {
+                    val noMatches = eventsMap.isNotEmpty() && searchQuery.isNotEmpty()
+                    ContentEmptyState(
+                        icon = if (noMatches) Icons.Rounded.Search else Icons.Rounded.History,
+                        title = stringResource(if (noMatches) R.string.history_no_search_results else R.string.history_empty),
+                        hint = stringResource(if (noMatches) R.string.history_no_search_results_hint else R.string.history_empty_hint),
+                        actionLabel = if (noMatches) stringResource(R.string.clear_search_query) else null,
+                        onAction = { query = TextFieldValue(); searchQuery = "" },
+                        modifier = Modifier.heightIn(min = emptyHeight),
+                    )
+                }
             }
 
             filteredEventsMap.forEach { (dateAgo, eventsGroup) ->
@@ -348,15 +381,11 @@ fun HistoryScreen(
         ) {
             SelectHeader(
                 navController = navController,
-                selectedItems = eventsMap.flatMap { group ->
-                    group.value.filter { it.event.id in selection }
-                }.map { it.song.toMediaMetadata() },
-                totalItemCount = eventsMap.flatMap { group -> group.value.map { it.song } }.size,
+                selectedItems = filteredEventIndex.values.filter { it.event.id in selection }.map { it.song.toMediaMetadata() },
+                totalItemCount = filteredEventIndex.size,
                 onSelectAll = {
                     selection.clear()
-                    selection.addAll(eventsMap.flatMap { group ->
-                        group.value.map { it.event.id }
-                    })
+                    selection.addAll(filteredEventIndex.keys)
                 },
                 onDeselectAll = { selection.clear() },
                 menuState = menuState,
@@ -388,8 +417,7 @@ fun HistoryScreen(
                 IconButton(
                     onClick = {
                         if (isSearching) {
-                            isSearching = false
-                            query = TextFieldValue()
+                            closeSearch()
                         } else {
                             navController.navigateUp()
                         }

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -32,7 +31,6 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.TopBarInsets
-import com.dd3boh.outertune.ui.component.ColumnWithContentPadding
 import com.dd3boh.outertune.ui.component.PreferenceGroupTitle
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.screens.settings.fragments.AppearanceMiscFrag
@@ -47,10 +45,9 @@ fun AppearanceSettings(
     scrollBehavior: TopAppBarScrollBehavior,
 ) {
 
-    ColumnWithContentPadding(
+    SettingsContentPane(
         modifier = Modifier.fillMaxHeight(),
         columnModifier = Modifier
-            .padding(horizontal = 16.dp)
             .verticalScroll(rememberScrollState())
     ) {
         PreferenceGroupTitle(
@@ -63,12 +60,16 @@ fun AppearanceSettings(
         }
         Spacer(modifier = Modifier.height(16.dp))
 
+        PreferenceGroupTitle(title = "播放器")
+
         ElevatedCard(
             modifier = Modifier.fillMaxWidth()
         ) {
             ThemePlayerFrag()
         }
         Spacer(modifier = Modifier.height(16.dp))
+
+        PreferenceGroupTitle(title = "界面")
 
         ElevatedCard(
             modifier = Modifier.fillMaxWidth()

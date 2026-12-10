@@ -10,17 +10,23 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -95,7 +101,8 @@ fun RecommendSheetsScreen(
         onLoadMore = viewModel::loadMore,
     )
 
-    val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
+    val systemBottom = WindowInsets.systemBars.only(WindowInsetsSides.Bottom)
+    val insets = LocalPlayerAwareWindowInsets.current.exclude(systemBottom).asPaddingValues()
     val direction = LocalLayoutDirection.current
     val contentPadding = PaddingValues(
         start = insets.calculateStartPadding(direction) + 16.dp,
@@ -169,7 +176,7 @@ fun RecommendSheetsScreen(
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().windowInsetsPadding(systemBottom)) {
         val landscape = isLandscapeTwoPane()
         val columnCount = when {
             maxWidth >= 900.dp -> 6
@@ -467,6 +474,7 @@ private fun RecommendSheetTile(
                     text = playlist.name,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
+                    minLines = 2,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )

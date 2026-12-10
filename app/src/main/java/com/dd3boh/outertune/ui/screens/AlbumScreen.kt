@@ -225,21 +225,13 @@ fun AlbumScreen(
 
                     Text(annotatedString)
 
+                    // 摘要和曲目列表共用同一份关联结果，不读取可能滞后的专辑缓存计数。
+                    val countLabel = getNSongsString(
+                        songCount = albumWithSongsLocal.songs.size,
+                        downloadCount = albumWithSongsLocal.songs.count { it.song.dateDownload != null },
+                    )
                     Text(
-                        text = if (albumWithSongsLocal.album.year != null) {
-                            joinByBullet(
-                                getNSongsString(
-                                    albumWithSongsLocal.album.songCount,
-                                    albumWithSongsLocal.downloadCount
-                                ),
-                                albumWithSongsLocal.album.year.toString()
-                            )
-                        } else {
-                            getNSongsString(
-                                albumWithSongsLocal.album.songCount,
-                                albumWithSongsLocal.downloadCount
-                            )
-                        },
+                        text = joinByBullet(countLabel, albumWithSongsLocal.album.year?.toString()),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Normal
                     )
@@ -391,7 +383,7 @@ fun AlbumScreen(
 
                     val thumbnailSize = (ListThumbnailSize.value * density.density).roundToInt()
                     itemsIndexed(
-                        items = albumWithSongs!!.songs,
+                        items = albumWithSongsLocal.songs,
                         key = { _, song -> song.id }
                     ) { index, song ->
                         SongListItem(

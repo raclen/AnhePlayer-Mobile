@@ -27,11 +27,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
@@ -65,7 +67,6 @@ import com.dd3boh.outertune.constants.ScanPathsKey
 import com.dd3boh.outertune.constants.ScannerImpl
 import com.dd3boh.outertune.constants.ScannerMatchCriteria
 import com.dd3boh.outertune.constants.TopBarInsets
-import com.dd3boh.outertune.ui.component.ColumnWithContentPadding
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.utils.MEDIA_PERMISSION_LEVEL
@@ -146,9 +147,8 @@ fun LocalFoldersSettings(
 
     val hiddenCount = folders.count { it.uri.toString() in hiddenKeys }
 
-    ColumnWithContentPadding(
+    SettingsContentPane(
         modifier = Modifier.fillMaxHeight(),
-        columnModifier = Modifier.fillMaxHeight()
     ) {
         // 顶部状态行
         Row(
@@ -156,7 +156,7 @@ fun LocalFoldersSettings(
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 if (isScanning) {
@@ -194,10 +194,6 @@ fun LocalFoldersSettings(
                 TextButton(onClick = { MusicFolderDiscovery.cancel() }) {
                     Text(stringResource(R.string.action_cancel))
                 }
-            } else {
-                TextButton(onClick = { startScan() }) {
-                    Text(stringResource(R.string.hidden_folders_rescan))
-                }
             }
         }
 
@@ -220,12 +216,18 @@ fun LocalFoldersSettings(
             val lazyListState = rememberLazyListState()
             LazyColumn(state = lazyListState) {
                 itemsIndexed(folders) { _, folder ->
-                    FolderRow(
-                        folder = folder,
-                        hidden = folder.uri.toString() in hiddenKeys,
-                        onHide = { setHidden(folder.uri, true) },
-                        onUnhide = { setHidden(folder.uri, false) },
-                    )
+                    ElevatedCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                    ) {
+                        FolderRow(
+                            folder = folder,
+                            hidden = folder.uri.toString() in hiddenKeys,
+                            onHide = { setHidden(folder.uri, true) },
+                            onUnhide = { setHidden(folder.uri, false) },
+                        )
+                    }
                 }
                 item {
                     Spacer(Modifier.height(96.dp))
@@ -240,6 +242,13 @@ fun LocalFoldersSettings(
         navigationIcon = {
             IconButton(onClick = navController::navigateUp, onLongClick = navController::backToMain) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, null)
+            }
+        },
+        actions = {
+            if (!isScanning) {
+                IconButton(onClick = { startScan() }) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.hidden_folders_rescan))
+                }
             }
         },
         windowInsets = TopBarInsets,

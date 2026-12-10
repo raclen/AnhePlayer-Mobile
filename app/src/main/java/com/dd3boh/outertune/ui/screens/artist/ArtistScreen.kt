@@ -4,9 +4,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -24,10 +30,13 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
+import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.LocalPlayerConnection
+import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.ListThumbnailSize
 import com.dd3boh.outertune.constants.TopBarInsets
 import com.dd3boh.outertune.models.toMediaMetadata
@@ -70,7 +79,11 @@ fun ArtistScreen(
             windowInsets = TopBarInsets,
             scrollBehavior = scrollBehavior
         )
-        LazyColumn(Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = LocalPlayerAwareWindowInsets.current
+                .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom).asPaddingValues(),
+        ) {
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -86,10 +99,12 @@ fun ArtistScreen(
                                 )
                             )
                         },
-                        modifier = Modifier.weight(1f)
+                        enabled = songs.isNotEmpty(),
+                        modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
                     ) {
                         Icon(Icons.Rounded.Shuffle, null)
-                        Text("随机播放")
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.shuffle))
                     }
                 }
             }
@@ -137,9 +152,11 @@ fun ArtistScreen(
                         isPlaying = isPlaying,
                         coroutineScope = coroutineScope,
                         modifier = Modifier
+                            .widthIn(max = 200.dp)
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp)
                             .clickable { navController.navigate("album/${album.id}") },
+                        fillMaxWidth = true,
                     )
                 }
             }

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="history_loading">正在加载最近播放…</string>
+    <string name="history_empty">暂无最近播放</string>
+    <string name="history_empty_hint">播放过的歌曲会显示在这里。</string>
+    <string name="history_no_search_results">没有匹配的播放记录</string>
+    <string name="history_no_search_results_hint">试试搜索其他歌名或音乐人。</string>
+    <string name="clear_search_query">清除搜索</string>
+    <string name="search_playback_history">搜索播放记录</string>
+    <string name="close_history_search">关闭播放记录搜索</string>
+    <string name="library_empty_title">暂无本地歌曲</string>
+    <string name="library_empty_hint">将歌曲保存到设备后，可在「本地媒体」中重新扫描。</string>
+    <string name="library_scanning">正在检查本地媒体…</string>
+    <string name="library_audio_permission_missing">未授权读取音频</string>
+    <string name="library_permission_empty_hint">允许读取设备上的音频后，才能扫描并显示本地歌曲。</string>
+    <string name="library_allow_audio_access">授权读取音频</string>
+    <string name="library_liked_empty">还没有喜欢的歌曲</string>
+    <string name="library_liked_empty_hint">在播放器点亮心形图标，歌曲就会出现在这里。</string>
+    <string name="library_downloaded_empty">还没有已下载的歌曲</string>
+    <string name="library_downloaded_empty_hint">在支持下载的歌曲菜单中逐首下载，之后可离线播放。</string>
+    <string name="library_user_playlist_count">%1$d 个歌单（不含自动歌单）</string>
+    <string name="library_auto_playlists_heading">自动歌单</string>
+    <string name="library_saved_playlists_heading">我的歌单</string>
+    <string name="library_no_playlists_to_choose">新建歌单后，即可在此选择。</string>
+    <string name="player_replay">重新播放</string>
+    <string name="player_locate_current_track">定位当前歌曲</string>
+    <string name="player_expand_queue">打开完整队列</string>
+    <string name="details_track_group">曲目信息</string>
+    <string name="details_file_group">文件与音频信息</string>
+</resources>

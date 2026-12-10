@@ -56,7 +56,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.dd3boh.outertune.constants.TopBarInsets
-import com.dd3boh.outertune.ui.component.ColumnWithContentPadding
 import com.dd3boh.outertune.ui.component.PreferenceGroupTitle
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.utils.backToMain
@@ -77,10 +76,9 @@ fun LogSettingsScreen(
     val diagnosticSummary = remember { AppLogManager.getDiagnosticSummary() }
     fun runtimeReport() = "$diagnosticSummary\n${AppLogManager.crashTrail.describe()}\n--- 近期运行日志 ---\n$runtimeLog"
 
-    ColumnWithContentPadding(
+    SettingsContentPane(
         modifier = Modifier.fillMaxHeight(),
         columnModifier = Modifier
-            .padding(horizontal = 16.dp)
             .verticalScroll(rememberScrollState())
     ) {
         // 1. 崩溃日志模块
@@ -142,14 +140,17 @@ fun LogSettingsScreen(
                                 AppLogManager.shareLog(appContext, "OuterTune 崩溃日志", crashLog)
                             }
                         ) {
-                            Icon(Icons.Rounded.Share, null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.Share, "分享崩溃日志", modifier = Modifier.size(18.dp))
                         }
 
                         TextButton(
                             onClick = {
                                 AppLogManager.clearCrashLog()
                                 refreshTrigger++
-                            }
+                            },
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            ),
                         ) {
                             Icon(Icons.Rounded.Delete, null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
@@ -261,14 +262,17 @@ fun LogSettingsScreen(
                             AppLogManager.shareLog(appContext, "OuterTune 运行日志", runtimeReport())
                         }
                     ) {
-                        Icon(Icons.Rounded.Share, null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Share, "分享运行日志", modifier = Modifier.size(18.dp))
                     }
 
                     TextButton(
                         onClick = {
                             AppLogManager.clearRuntimeLog()
                             refreshTrigger++
-                        }
+                        },
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error
+                        ),
                     ) {
                         Icon(Icons.Rounded.Delete, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))

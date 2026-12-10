@@ -2,6 +2,7 @@ package com.dd3boh.outertune.ui.screens.kugou
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,13 +10,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Surface
 import androidx.compose.ui.unit.sp
@@ -29,12 +30,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -45,7 +44,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
-import com.dd3boh.outertune.LocalSnackbarHostState
 import com.dd3boh.outertune.source.kugou.KugouAccountStatus
 import com.dd3boh.outertune.source.kugou.KugouConcept
 import com.dd3boh.outertune.source.kugou.KugouSearchType
@@ -63,7 +61,6 @@ fun KugouSearchScreen(
     val history by viewModel.history.collectAsState()
     val playback = rememberKugouPlayback(navController)
     val focus = LocalFocusManager.current
-    val snackbar = LocalSnackbarHostState.current
     val account by KugouConcept.accountState.collectAsState()
     val listState = rememberLazyListState()
     val canLoadMore = if (state.type == KugouSearchType.SONG) {
@@ -72,14 +69,10 @@ fun KugouSearchScreen(
         state.playlists.isNotEmpty() && state.playlistsHasMore && !state.playlistsLoading && state.playlistsError == null
     }
     LoadMoreOnScroll(listState, state.query.isNotBlank() && canLoadMore, viewModel::loadMore)
-    LaunchedEffect(state.songsError, state.playlistsError, account.status) {
-        if ((state.songsError != null || state.playlistsError != null) &&
-            (account.status == KugouAccountStatus.SIGNED_OUT || account.status == KugouAccountStatus.EXPIRED)) {
-            if (snackbar.showSnackbar("酷狗搜索需要账号授权", actionLabel = "前往设置", withDismissAction = true) == SnackbarResult.ActionPerformed) {
-                navController.navigate("settings/kugou")
-            }
-        }
-    }
+    val currentError = if (state.type == KugouSearchType.SONG) state.songsError else state.playlistsError
+    // 只有上游明确返回“登录酷狗账号”时才使用持久授权卡，网络失败仍交给分页重试。
+    val authRequired = (account.status == KugouAccountStatus.SIGNED_OUT || account.status == KugouAccountStatus.EXPIRED) &&
+        currentError?.contains("登录酷狗账号") == true
     CancelOnKugouPageStop(viewModel::cancelLoading)
     fun submit(query: String = state.query) {
         viewModel.submit(query)
@@ -114,8 +107,10 @@ fun KugouSearchScreen(
                     )
                 }
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                    KugouSegmentedControl(listOf("歌曲", "歌单"), if (state.type == KugouSearchType.SONG) 0 else 1) {
-                        viewModel.selectType(if (it == 0) KugouSearchType.SONG else KugouSearchType.PLAYLIST)
+                    Box(Modifier.widthIn(max = 520.dp).fillMaxWidth()) {
+                        KugouSegmentedControl(listOf("歌曲", "歌单"), if (state.type == KugouSearchType.SONG) 0 else 1) {
+                            viewModel.selectType(if (it == 0) KugouSearchType.SONG else KugouSearchType.PLAYLIST)
+                        }
                     }
                 }
             }
@@ -157,16 +152,37 @@ fun KugouSearchScreen(
                         }
                     }
                 }
+                if (authRequired) item("auth_notice") {
+                    KugouAuthNotice("登录后可搜索酷狗概念版歌曲和歌单。") {
+                        navController.navigate("settings/kugou")
+                    }
+                }
                 if (state.type == KugouSearchType.SONG) {
                     itemsIndexed(state.songs, key = { _, song -> "online_${song.id}" }) { index, song ->
                         KugouSongRow(song, navController, onPlay = { playback(state.songs, index, "酷狗搜索：${state.query.trim()}（已加载结果）") })
                     }
-                    if (state.songPage > 0 && state.songs.isEmpty() && !state.songsLoading) item("songs_empty") { KugouMessage("没有找到匹配歌曲，试试其他关键词。") }
-                    item("songs_footer") { KugouPageFooter(state.songsLoading, state.songsHasMore, state.songsError, viewModel::loadMore, page = state.songPage) }
+                    if (state.songPage > 0 && state.songs.isEmpty() && !state.songsLoading && currentError == null) item("songs_empty") { KugouMessage("没有找到匹配歌曲，试试其他关键词。") }
+                    if (!authRequired) item("songs_footer") {
+                        KugouPageFooter(
+                            state.songsLoading,
+                            state.songsHasMore,
+                            currentError,
+                            viewModel::loadMore,
+                            page = state.songPage,
+                        )
+                    }
                 } else {
                     items(state.playlists, key = { "playlist_${it.id}" }) { collection -> KugouCollectionRow(collection, "playlist", navController) }
-                    if (state.playlistPage > 0 && state.playlists.isEmpty() && !state.playlistsLoading) item("playlists_empty") { KugouMessage("没有找到匹配歌单，试试其他关键词。") }
-                    item("playlists_footer") { KugouPageFooter(state.playlistsLoading, state.playlistsHasMore, state.playlistsError, viewModel::loadMore, page = state.playlistPage) }
+                    if (state.playlistPage > 0 && state.playlists.isEmpty() && !state.playlistsLoading && currentError == null) item("playlists_empty") { KugouMessage("没有找到匹配歌单，试试其他关键词。") }
+                    if (!authRequired) item("playlists_footer") {
+                        KugouPageFooter(
+                            state.playlistsLoading,
+                            state.playlistsHasMore,
+                            currentError,
+                            viewModel::loadMore,
+                            page = state.playlistPage,
+                        )
+                    }
                 }
             }
         }

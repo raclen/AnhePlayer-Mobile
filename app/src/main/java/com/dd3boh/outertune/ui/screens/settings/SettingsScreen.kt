@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -57,9 +56,6 @@ import com.dd3boh.outertune.constants.ShowNeteaseRecommendKey
 import com.dd3boh.outertune.constants.ShowRadioKey
 import com.dd3boh.outertune.constants.StartupPage
 import com.dd3boh.outertune.constants.StartupPageKey
-import com.dd3boh.outertune.ui.component.ColumnWithContentPadding
-import com.dd3boh.outertune.ui.component.ListPreference
-import com.dd3boh.outertune.ui.component.PreferenceEntry
 import com.dd3boh.outertune.ui.component.PreferenceGroupTitle
 import com.dd3boh.outertune.ui.component.SwitchPreference
 import com.dd3boh.outertune.utils.AppLogManager
@@ -74,7 +70,7 @@ private fun StartupPagePreference() {
     val preferences by store.data.collectAsState(initial = null)
     val settings = preferences ?: return
 
-    ListPreference(
+    SettingsListPreference(
         title = { Text("启动首页") },
         icon = { Icon(Icons.Rounded.Home, null) },
         selectedValue = StartupPage.selected(settings),
@@ -96,10 +92,9 @@ fun SettingsScreen(
     navController: NavController,
     scrollBehavior: TopAppBarScrollBehavior,
 ) {
-    ColumnWithContentPadding(
+    SettingsContentPane(
         modifier = Modifier.fillMaxHeight(),
         columnModifier = Modifier
-            .padding(horizontal = 16.dp)
             .verticalScroll(rememberScrollState())
     ) {
         PreferenceGroupTitle(title = stringResource(R.string.grp_content_and_download))
@@ -107,13 +102,13 @@ fun SettingsScreen(
         ElevatedCard(
             modifier = Modifier.fillMaxWidth()
         ) {
-            PreferenceEntry(
+            SettingsNavPreference(
                 title = { Text(stringResource(R.string.lx_source_title)) },
                 description = stringResource(R.string.lx_source_description),
                 icon = { Icon(Icons.Rounded.MusicNote, null) },
                 onClick = { navController.navigate("settings/lx_source") }
             )
-            PreferenceEntry(
+            SettingsNavPreference(
                 title = { Text("酷狗账号") },
                 description = "概念版登录、每日自动领取 VIP",
                 icon = { Icon(Icons.Rounded.MusicNote, null) },
@@ -143,25 +138,25 @@ fun SettingsScreen(
                 checked = showRadio,
                 onCheckedChange = onShowRadioChange,
             )
-            PreferenceEntry(
+            SettingsNavPreference(
                 title = { Text("电台设置") },
                 description = "后台播放与自动重连",
                 icon = { Icon(Icons.Rounded.Radio, null) },
                 onClick = { navController.navigate("settings/radio") }
             )
-            PreferenceEntry(
+            SettingsNavPreference(
                 title = { Text(stringResource(R.string.grp_local_media)) },
                 description = stringResource(R.string.grp_local_media_description),
                 icon = { Icon(Icons.Rounded.SdCard, null) },
                 onClick = { navController.navigate("settings/local") }
             )
-            PreferenceEntry(
+            SettingsNavPreference(
                 title = { Text(stringResource(R.string.grp_download_storage)) },
                 description = stringResource(R.string.grp_download_storage_description),
                 icon = { Icon(Icons.Rounded.Download, null) },
                 onClick = { navController.navigate("settings/storage") }
             )
-            PreferenceEntry(
+            SettingsNavPreference(
                 title = { Text("备份与同步") },
                 description = "WebDAV 云端备份与多端歌单同步",
                 icon = { Icon(Icons.Rounded.CloudSync, null) },
@@ -200,12 +195,12 @@ fun SettingsScreen(
                 checked = autoMatchCovers,
                 onCheckedChange = onAutoMatchCoversChange,
             )
-            PreferenceEntry(
+            SettingsNavPreference(
                 title = { Text(stringResource(R.string.appearance)) },
                 icon = { Icon(Icons.Rounded.Palette, null) },
                 onClick = { navController.navigate("settings/appearance") }
             )
-            PreferenceEntry(
+            SettingsNavPreference(
                 title = { Text(stringResource(R.string.sound_effects)) },
                 description = stringResource(R.string.equalizer),
                 icon = { Icon(Icons.Rounded.GraphicEq, null) },
@@ -220,13 +215,13 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             val hasCrash = remember { AppLogManager.hasCrashLog() }
-            PreferenceEntry(
+            SettingsNavPreference(
                 title = { Text("日志与错误排查") },
                 description = if (hasCrash) "检测到上次闪退崩溃记录，点击查看与复制" else "查看/复制近期运行日志与设备信息",
                 icon = { Icon(Icons.Rounded.BugReport, null) },
                 onClick = { navController.navigate("settings/log") }
             )
-            PreferenceEntry(
+            SettingsNavPreference(
                 title = { Text(stringResource(R.string.about)) },
                 description = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                 icon = { Icon(Icons.Rounded.Info, null) },

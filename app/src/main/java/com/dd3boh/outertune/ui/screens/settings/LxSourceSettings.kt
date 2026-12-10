@@ -66,8 +66,6 @@ import com.dd3boh.outertune.source.lx.LxSourceInstaller
 import com.dd3boh.outertune.source.lx.LxSourceItem
 import com.dd3boh.outertune.source.lx.LxSourceNameResolver
 import com.dd3boh.outertune.source.lx.lxJson
-import com.dd3boh.outertune.ui.component.ColumnWithContentPadding
-import com.dd3boh.outertune.ui.component.ListPreference
 import com.dd3boh.outertune.ui.component.PreferenceEntry
 import com.dd3boh.outertune.ui.component.PreferenceGroupTitle
 import com.dd3boh.outertune.ui.component.button.IconButton
@@ -192,10 +190,9 @@ fun LxSourceSettings(
         }
     }
 
-    ColumnWithContentPadding(
+    SettingsContentPane(
         modifier = Modifier.fillMaxHeight(),
         columnModifier = Modifier
-            .padding(horizontal = 16.dp)
             .verticalScroll(rememberScrollState()),
     ) {
         PreferenceGroupTitle(title = "导入音源")
@@ -334,7 +331,7 @@ fun LxSourceSettings(
         PreferenceGroupTitle(title = "音质偏好")
 
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-            ListPreference(
+            SettingsListPreference(
                 title = { Text("默认音质") },
                 icon = { Icon(Icons.Rounded.HighQuality, null) },
                 selectedValue = quality,
@@ -343,7 +340,7 @@ fun LxSourceSettings(
                 onValueSelected = onQualityChange,
                 isEnabled = true,
             )
-            ListPreference(
+            SettingsListPreference(
                 title = { Text("下载音质") },
                 icon = { Icon(Icons.Rounded.HighQuality, null) },
                 selectedValue = downloadQuality,

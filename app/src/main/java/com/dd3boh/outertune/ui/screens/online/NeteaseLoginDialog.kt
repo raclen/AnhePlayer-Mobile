@@ -22,7 +22,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -79,6 +82,8 @@ fun NeteaseLoginDialog(
     var cookieInput by remember { mutableStateOf("") }
     var cookieError by remember { mutableStateOf<String?>(null) }
     val clipboardManager = LocalClipboardManager.current
+    // 平板横屏不把手机弹窗简单拉伸：扫码/Cookie 表单限宽，网页登录保留更宽的可视区域。
+    val maxDialogWidth = if (selectedTab == 1) 900.dp else 600.dp
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -86,7 +91,9 @@ fun NeteaseLoginDialog(
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth(if (selectedTab == 1) 0.96f else 0.92f)
+                .padding(horizontal = if (selectedTab == 1) 8.dp else 16.dp, vertical = 8.dp)
+                .widthIn(max = maxDialogWidth)
+                .fillMaxWidth()
                 .clip(RoundedCornerShape(24.dp)),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp
@@ -105,6 +112,7 @@ fun NeteaseLoginDialog(
                 ) {
                     Text(
                         text = "网易云音乐账号登录",
+                        modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
@@ -194,7 +202,7 @@ private fun QrLoginTabContent(
     onRefreshQr: () -> Unit
 ) {
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
@@ -448,7 +456,7 @@ private fun CookieLoginTabContent(
     onSubmit: () -> Unit
 ) {
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         OutlinedTextField(

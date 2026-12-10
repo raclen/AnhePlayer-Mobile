@@ -1,11 +1,14 @@
 package com.dd3boh.outertune.ui.screens.settings
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -24,11 +27,14 @@ import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton as M3IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,8 +68,6 @@ import com.dd3boh.outertune.constants.WebDavAutoSyncKey
 import com.dd3boh.outertune.constants.WebDavResumeModeKey
 import com.dd3boh.outertune.constants.WebDavUrlKey
 import com.dd3boh.outertune.constants.WebDavUsernameKey
-import com.dd3boh.outertune.ui.component.ColumnWithContentPadding
-import com.dd3boh.outertune.ui.component.ListPreference
 import com.dd3boh.outertune.ui.component.PreferenceEntry
 import com.dd3boh.outertune.ui.component.PreferenceGroupTitle
 import com.dd3boh.outertune.ui.component.SwitchPreference
@@ -116,6 +120,24 @@ fun BackupSettingsScreen(
         SyncDirection.PULL -> "已从远程同步"
         SyncDirection.MERGE -> "已合并双端歌单"
         SyncDirection.NOOP, null -> "已是最新"
+    }
+
+    fun testConnection() {
+        val password = viewModel.readPassword()
+        if (webdavUrl.isBlank() || webdavUsername.isBlank() || password.isEmpty()) {
+            showMessage("请先完整填写 WebDAV 地址、账号和密码")
+            return
+        }
+        operating = true
+        coroutineScope.launch {
+            try {
+                viewModel.testConnection(webdavUrl, webdavUsername, password)
+                    .onSuccess { showMessage("WebDAV 连接成功") }
+                    .onFailure { err -> showMessage("连接失败：${err.message ?: "请检查地址与凭据"}") }
+            } finally {
+                operating = false
+            }
+        }
     }
 
     fun triggerSync() {
@@ -268,10 +290,9 @@ fun BackupSettingsScreen(
         }
     }
 
-    ColumnWithContentPadding(
+    SettingsContentPane(
         modifier = Modifier.fillMaxHeight(),
         columnModifier = Modifier
-            .padding(horizontal = 16.dp)
             .verticalScroll(rememberScrollState()),
     ) {
         PreferenceGroupTitle(title = "WebDAV 服务器配置")
@@ -281,6 +302,7 @@ fun BackupSettingsScreen(
                 title = { Text("服务器地址") },
                 description = webdavUrl.ifBlank { "未设置（例如 https://dav.jianguoyun.com/dav）" },
                 icon = { Icon(Icons.Rounded.Link, null) },
+                trailingContent = { SettingsChevron() },
                 isEnabled = !isBusy,
                 onClick = { showUrlDialog = true },
             )
@@ -288,6 +310,7 @@ fun BackupSettingsScreen(
                 title = { Text("账号") },
                 description = webdavUsername.ifBlank { "未设置" },
                 icon = { Icon(Icons.Rounded.Person, null) },
+                trailingContent = { SettingsChevron() },
                 isEnabled = !isBusy,
                 onClick = { showUsernameDialog = true },
             )
@@ -295,32 +318,17 @@ fun BackupSettingsScreen(
                 title = { Text("密码") },
                 description = if (hasPassword) "已加密保存" else "未设置",
                 icon = { Icon(Icons.Rounded.Lock, null) },
+                trailingContent = { SettingsChevron() },
                 isEnabled = !isBusy,
                 onClick = { showPasswordDialog = true },
             )
-            PreferenceEntry(
-                title = { Text("测试连接") },
-                description = "验证服务器地址与账号权限",
-                icon = { Icon(Icons.Rounded.CloudDone, null) },
-                isEnabled = !isBusy,
-                onClick = {
-                    val password = viewModel.readPassword()
-                    if (webdavUrl.isBlank() || webdavUsername.isBlank() || password.isEmpty()) {
-                        showMessage("请先完整填写 WebDAV 地址、账号和密码")
-                        return@PreferenceEntry
-                    }
-                    operating = true
-                    coroutineScope.launch {
-                        try {
-                            viewModel.testConnection(webdavUrl, webdavUsername, password)
-                                .onSuccess { showMessage("WebDAV 连接成功") }
-                                .onFailure { err -> showMessage("连接失败：${err.message ?: "请检查地址与凭据"}") }
-                        } finally {
-                            operating = false
-                        }
-                    }
-                },
-            )
+            WebDavAction(description = "验证服务器地址与账号权限") {
+                OutlinedButton(onClick = ::testConnection, enabled = !isBusy) {
+                    Icon(Icons.Rounded.CloudDone, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("测试连接")
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -344,26 +352,24 @@ fun BackupSettingsScreen(
                     }
                 },
             )
-            PreferenceEntry(
-                title = { Text("立即同步") },
-                description = syncStatusText,
-                icon = {
+            WebDavAction(description = syncStatusText) {
+                Button(onClick = ::triggerSync, enabled = !isBusy) {
                     if (syncStatus.phase == WebDavSyncPhase.SYNCING) {
-                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                     } else {
-                        Icon(Icons.Rounded.Sync, null)
+                        Icon(Icons.Rounded.Sync, null, Modifier.size(18.dp))
                     }
-                },
-                isEnabled = !isBusy,
-                onClick = { triggerSync() },
-            )
+                    Spacer(Modifier.width(8.dp))
+                    Text("立即同步")
+                }
+            }
         }
 
         Spacer(modifier = Modifier.height(16.dp))
         PreferenceGroupTitle(title = "手动备份与恢复")
 
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-            ListPreference(
+            SettingsListPreference(
                 title = { Text("恢复方式") },
                 icon = { Icon(Icons.Rounded.Backup, null) },
                 selectedValue = resumeModeKey,
@@ -433,6 +439,17 @@ fun BackupSettingsScreen(
         windowInsets = TopBarInsets,
         scrollBehavior = scrollBehavior,
     )
+}
+
+@Composable
+private fun WebDavAction(description: String, action: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        action()
+    }
 }
 
 private fun formatTimestamp(ts: Long): String =
