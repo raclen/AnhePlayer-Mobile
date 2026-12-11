@@ -23,6 +23,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,9 +43,24 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import com.dd3boh.outertune.source.account.MusicWebSession
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
+
+/** 静态脚本仅用于在官方入口页选中现有公开控件，不处理登录或凭证。 */
+internal class MusicWebEntryAction(
+    val script: String,
+    val fallbackHint: String,
+    val frameAction: MusicWebFrameAction? = null,
+)
+
+/** 仅在指定官方来源的文档中运行，不与网页交换消息。 */
+internal class MusicWebFrameAction(val origin: String, val script: String)
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -54,6 +70,8 @@ internal fun MusicWebLoginPane(
     manualCheck: Int,
     reload: Int,
     modifier: Modifier = Modifier,
+    entryAction: MusicWebEntryAction? = null,
+    desktopLayout: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -64,16 +82,29 @@ internal fun MusicWebLoginPane(
     var failure by remember { mutableStateOf(false) }
     var verifying by remember { mutableStateOf(false) }
     var verificationError by remember { mutableStateOf<String?>(null) }
+    var entryActionFailed by remember { mutableStateOf(false) }
+    var entryActionAttempted by remember { mutableStateOf(false) }
+    var completedLoad by remember { mutableIntStateOf(0) }
     var pollsLeft by remember { mutableIntStateOf(150) }
     var pollCycle by remember { mutableIntStateOf(0) }
     var lastManualCheck by remember { mutableIntStateOf(manualCheck) }
     var lastReload by remember { mutableIntStateOf(reload) }
     val tried = remember { mutableSetOf<String>() }
+    val existingSessions = remember { mutableSetOf<String>() }
+
+    fun isEntryPage(rawUrl: String?): Boolean {
+        val url = rawUrl?.let(Uri::parse) ?: return false
+        val entry = Uri.parse(session.entryUrl)
+        return session.allowsNavigation(url) && url.host == entry.host &&
+            url.encodedPath.orEmpty().trimEnd('/') == entry.encodedPath.orEmpty().trimEnd('/')
+    }
 
     fun verify(manual: Boolean) {
         if (verifying || (!manual && (verificationError != null || failure))) return
         val manager = cookies ?: return
-        val candidate = session.cookies(manager, view?.url).firstOrNull { manual || it.identity !in tried }
+        val candidate = session.cookies(manager, view?.url).firstOrNull {
+            manual || (it.identity !in tried && it.identity !in existingSessions)
+        }
         if (candidate == null) {
             if (manual) verificationError = "还没有检测到登录，请先在官方网页完成授权"
             return
@@ -91,6 +122,9 @@ internal fun MusicWebLoginPane(
         if (verifying) return
         verificationError = null
         failure = false
+        entryActionFailed = false
+        entryActionAttempted = false
+        loading = true
         pollsLeft = 150
         pollCycle++
         view?.loadUrl(session.entryUrl)
@@ -118,6 +152,30 @@ internal fun MusicWebLoginPane(
             reloadPage()
         }
     }
+    LaunchedEffect(view, completedLoad, loading, failure, entryAction, lifecycle) {
+        val webView = view ?: return@LaunchedEffect
+        val action = entryAction ?: return@LaunchedEffect
+        if (loading || failure || completedLoad == 0 || !isEntryPage(webView.url)) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (entryActionAttempted || !isEntryPage(webView.url)) return@repeatOnLifecycle
+            val selected = withTimeoutOrNull(8_000) {
+                while (isEntryPage(webView.url)) {
+                    val result = suspendCancellableCoroutine { continuation ->
+                        webView.evaluateJavascript(action.script) { response ->
+                            if (continuation.isActive) continuation.resume(response == "true")
+                        }
+                    }
+                    if (result) return@withTimeoutOrNull true
+                    delay(300)
+                }
+                false
+            }
+            if (isEntryPage(webView.url)) {
+                entryActionAttempted = true
+                entryActionFailed = selected != true
+            }
+        }
+    }
 
     Box(modifier.fillMaxSize()) {
         AndroidView(
@@ -133,7 +191,12 @@ internal fun MusicWebLoginPane(
             factory = { context ->
                 WebView(context).apply {
                     view = this
-                    cookies = session.createCookieManager(this)
+                    cookies = session.createCookieManager(this).also { manager ->
+                        // 扫码入口只自动验证本次产生的会话；旧会话仍可由用户明确点击验证。
+                        if (entryAction != null) {
+                            session.cookies(manager, null).forEach { existingSessions.add(it.identity) }
+                        }
+                    }
                     settings.apply {
                         javaScriptEnabled = true
                         domStorageEnabled = true
@@ -141,19 +204,29 @@ internal fun MusicWebLoginPane(
                         allowContentAccess = false
                         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                         val agent = userAgentString.replace("; wv", "")
-                        userAgentString = if (session.widePage || "Mobile" in agent) agent
-                            else agent.replace(" Safari/", " Mobile Safari/")
+                        userAgentString = when {
+                            desktopLayout -> desktopUserAgent(agent)
+                            session.widePage || "Mobile" in agent -> agent
+                            else -> agent.replace(" Safari/", " Mobile Safari/")
+                        }
                         useWideViewPort = true
                         loadWithOverviewMode = session.widePage
                         setSupportZoom(session.widePage)
                         builtInZoomControls = session.widePage
                         displayZoomControls = false
                     }
+                    entryAction?.frameAction?.let { action ->
+                        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                            WebViewCompat.addDocumentStartJavaScript(this, action.script, setOf(action.origin))
+                        }
+                    }
                     webViewClient = object : WebViewClient() {
                         override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean =
                             request.isForMainFrame && !session.allowsNavigation(request.url)
 
                         override fun onPageStarted(v: WebView, url: String, favicon: Bitmap?) {
+                            if (view !== v) return
+                            entryActionFailed = false
                             if (!session.allowsNavigation(Uri.parse(url))) {
                                 v.stopLoading()
                                 loading = false
@@ -165,7 +238,9 @@ internal fun MusicWebLoginPane(
                         }
 
                         override fun onPageFinished(v: WebView, url: String) {
+                            if (view !== v) return
                             loading = false
+                            completedLoad++
                         }
 
                         override fun onReceivedError(v: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -212,10 +287,29 @@ internal fun MusicWebLoginPane(
                     }
                 }
             }
+        } else if (entryActionFailed && entryAction != null && !loading) {
+            Surface(
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+            ) {
+                Text(
+                    entryAction.fallbackHint,
+                    modifier = Modifier.padding(12.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    textAlign = TextAlign.Center,
+                )
+            }
         } else if (pollsLeft == 0 && !loading) {
             TextButton(onClick = { verify(manual = true) }, modifier = Modifier.align(Alignment.BottomCenter)) {
                 Text("已完成网页登录，点击验证")
             }
         }
     }
+}
+
+private val chromeVersion = Regex("Chrome/([0-9.]+)")
+
+private fun desktopUserAgent(defaultAgent: String): String {
+    val version = chromeVersion.find(defaultAgent)?.groupValues?.get(1) ?: return defaultAgent
+    return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$version Safari/537.36"
 }

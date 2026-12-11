@@ -35,6 +35,7 @@ internal fun MusicLoginPage(
     title: String,
     onBack: () -> Unit,
     tabs: (@Composable () -> Unit)? = null,
+    tabCount: Int = 2,
     actions: @Composable () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
@@ -51,7 +52,12 @@ internal fun MusicLoginPage(
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
                     BoxWithConstraints(Modifier.fillMaxWidth()) {
-                        val sameRow = tabs == null || (maxWidth >= 372.dp && LocalDensity.current.fontScale <= 1.15f)
+                        // 三种登录方式在手机上单独一行，避免挤窄左侧标题；大字体也独立成行。
+                        val threeOrMoreTabs = tabCount >= 3
+                        val tabsWidth = if (threeOrMoreTabs) 288.dp else 176.dp
+                        val minInlineWidth = if (threeOrMoreTabs) 520.dp else 372.dp
+                        val sameRow = tabs == null ||
+                            (maxWidth >= minInlineWidth && LocalDensity.current.fontScale <= 1.15f)
                         Column {
                             Row(
                                 Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -66,11 +72,14 @@ internal fun MusicLoginPage(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f),
                                 )
-                                if (sameRow && tabs != null) Box(Modifier.width(176.dp)) { tabs() }
+                                if (sameRow && tabs != null) Box(Modifier.width(tabsWidth)) { tabs() }
                                 actions()
                             }
-                            if (!sameRow) Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-                                Box(Modifier.widthIn(max = 312.dp)) { tabs() }
+                            if (!sameRow && tabs != null) Box(
+                                Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 4.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(Modifier.widthIn(max = if (threeOrMoreTabs) 432.dp else 312.dp)) { tabs() }
                             }
                         }
                     }

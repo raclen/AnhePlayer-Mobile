@@ -2,4 +2,5 @@
 <resources>
     <string name="kugou_zone">酷狗专区</string>
     <string name="kugou_account">酷狗账号</string>
+    <string name="kugou_account_summary">概念版登录、每日自动领取 VIP</string>
 </resources>

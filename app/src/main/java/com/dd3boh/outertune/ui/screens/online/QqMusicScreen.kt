@@ -32,6 +32,9 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,6 +45,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -104,7 +108,7 @@ internal fun QqMusicScreen(navController: NavController, viewModel: QqMusicViewM
                         Text(if (state.restoring) "正在读取账号…" else "正在安全退出…")
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                     } else {
-                        Text("通过 QQ 音乐官方网页授权，查看你的猜你喜欢、创建的歌单和收藏的歌单。")
+                        Text("使用 QQ 扫码、微信扫码或 QQ 音乐官方网页登录，查看你的猜你喜欢、创建的歌单和收藏的歌单。")
                         Button(onClick = { loginOpen = true }) { Text("登录 QQ 音乐") }
                     }
                 }
@@ -204,21 +208,54 @@ internal fun QqMusicScreen(navController: NavController, viewModel: QqMusicViewM
 
 @Composable
 private fun QqMusicLogin(onClose: () -> Unit, onSubmit: suspend (String) -> String?) {
+    var method by rememberSaveable { mutableStateOf(QqLoginMethod.QQ_QR) }
     var verify by remember { mutableIntStateOf(0) }
     var reload by remember { mutableIntStateOf(0) }
-    MusicLoginPage(title = "QQ 音乐登录", onBack = onClose, actions = {
-        TextButton(onClick = { verify++ }) { Text("验证登录") }
-        IconButton(onClick = { reload++ }) { Icon(Icons.Rounded.Refresh, "重新加载网页") }
-    }) {
+    MusicLoginPage(
+        title = "QQ 音乐登录",
+        onBack = onClose,
+        tabs = {
+            SingleChoiceSegmentedButtonRow {
+                QqLoginMethod.entries.forEachIndexed { index, tab ->
+                    SegmentedButton(
+                        shape = SegmentedButtonDefaults.itemShape(index, count = QqLoginMethod.entries.size),
+                        onClick = {
+                            if (method != tab) {
+                                method = tab
+                                verify = 0
+                                reload = 0
+                            }
+                        },
+                        selected = method == tab,
+                        icon = {},
+                    ) { Text(tab.label, maxLines = 1) }
+                }
+            }
+        },
+        tabCount = QqLoginMethod.entries.size,
+        actions = {
+            TextButton(onClick = { verify++ }) { Text("验证登录") }
+            IconButton(onClick = { reload++ }) { Icon(Icons.Rounded.Refresh, "重新加载网页") }
+        },
+    ) {
         Column(Modifier.fillMaxSize()) {
-            Text("请在 QQ 音乐官方页面点击「登录」，完成授权后会自动验证。", Modifier.padding(12.dp),
+            Text(method.hint, Modifier.padding(12.dp),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Box(Modifier.weight(1f)) {
-                MusicWebLoginPane(qqWebLogin, onSubmitCookie = { cookie ->
-                    val error = onSubmit(cookie)
-                    if (error == null) onClose()
-                    error
-                }, manualCheck = verify, reload = reload)
+                key(method) {
+                    MusicWebLoginPane(
+                        session = qqWebLogin,
+                        entryAction = method.entryAction,
+                        desktopLayout = true,
+                        onSubmitCookie = { cookie ->
+                            val error = onSubmit(cookie)
+                            if (error == null) onClose()
+                            error
+                        },
+                        manualCheck = verify,
+                        reload = reload,
+                    )
+                }
             }
         }
     }

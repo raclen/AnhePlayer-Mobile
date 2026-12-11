@@ -7,6 +7,7 @@ internal enum class StartupPage(
     val label: String,
     val visibilityKey: Preferences.Key<Boolean>? = null,
     val visibleByDefault: Boolean = true,
+    val availableInApp: Boolean = true,
 ) {
     LOCAL_MUSIC("songs", "本地音乐"),
     PLAYLISTS("playlists", "歌单"),
@@ -15,12 +16,15 @@ internal enum class StartupPage(
     NETEASE("netease-recommend", "网易云推荐", ShowNeteaseRecommendKey),
     KUGOU("kugou", "酷狗专区", ShowKugouKey),
     QQ("qq-music", "QQ 音乐", ShowQqZoneKey, visibleByDefault = false),
-    QISHUI("qishui", "汽水音乐", ShowQishuiZoneKey, visibleByDefault = false),
+    // 保留旧偏好和路由用于升级兼容；在账号接入之前不能显示专区。
+    QISHUI("qishui", "汽水音乐", ShowQishuiZoneKey, visibleByDefault = false, availableInApp = false),
     RADIO("radio", "电台", ShowRadioKey);
+
+    fun isVisible(enabled: Boolean) = availableInApp && enabled
 
     companion object {
         fun available(settings: Preferences) = entries.filter { page ->
-            page.visibilityKey?.let { settings[it] } ?: page.visibleByDefault
+            page.isVisible(page.visibilityKey?.let { settings[it] } ?: page.visibleByDefault)
         }
 
         fun selected(settings: Preferences) =

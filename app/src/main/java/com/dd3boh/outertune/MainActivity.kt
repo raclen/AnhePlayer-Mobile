@@ -502,12 +502,14 @@ class MainActivity : ComponentActivity() {
                 val navController = rememberNavController()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
                 val showQqZone = rememberPreference(ShowQqZoneKey, StartupPage.QQ.visibleByDefault)
-                val showQishuiZone = rememberPreference(ShowQishuiZoneKey, StartupPage.QISHUI.visibleByDefault)
+                val showQishuiZone = StartupPage.QISHUI.isVisible(
+                    rememberPreference(ShowQishuiZoneKey, StartupPage.QISHUI.visibleByDefault).value,
+                )
                 val currentEntry = navBackStackEntry
                 val currentRoute = currentEntry?.destination?.route
                 val hiddenZone = when (currentRoute) {
                     Screens.QqMusic.route -> !showQqZone.value
-                    Screens.Qishui.route -> !showQishuiZone.value
+                    Screens.Qishui.route -> !showQishuiZone
                     else -> !showQqZone.value && currentRoute?.startsWith("online_playlist/") == true &&
                         currentEntry.arguments?.getString("kind") == "account" &&
                         currentEntry.arguments?.getString("source") == "tx"
@@ -728,7 +730,7 @@ class MainActivity : ComponentActivity() {
                                         if (showQqZone.value) QqMusicScreen(navController)
                                     }
                                     composable(Screens.Qishui.route) {
-                                        if (showQishuiZone.value) QishuiMusicScreen()
+                                        if (showQishuiZone) QishuiMusicScreen()
                                     }
                                     composable(Screens.Download.route) {
                                         DownloadScreen(navController)

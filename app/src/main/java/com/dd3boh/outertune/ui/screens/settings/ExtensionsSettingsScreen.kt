@@ -9,6 +9,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -35,6 +36,17 @@ import com.dd3boh.outertune.utils.rememberPreference
 @Composable
 fun ExtensionsSettingsScreen(navController: NavController, scrollBehavior: TopAppBarScrollBehavior) {
     SettingsContentPane(columnModifier = Modifier.verticalScroll(rememberScrollState())) {
+        PreferenceGroupTitle(title = stringResource(R.string.account))
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            SettingsNavPreference(
+                title = { Text(stringResource(R.string.kugou_account)) },
+                description = stringResource(R.string.kugou_account_summary),
+                icon = { Icon(Icons.Rounded.MusicNote, contentDescription = null) },
+                onClick = { navController.navigate("settings/kugou") },
+            )
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+
         PreferenceGroupTitle(title = stringResource(R.string.extension_visibility_group))
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
             ExtensionVisibilityPreference(StartupPage.NETEASE, Screens.NeteaseRecommend, R.string.extension_netease_summary)
@@ -66,6 +78,7 @@ fun ExtensionsSettingsScreen(navController: NavController, scrollBehavior: TopAp
 
 @Composable
 private fun ExtensionVisibilityPreference(page: StartupPage, screen: Screens, @StringRes summary: Int) {
+    if (!page.availableInApp) return
     val (visible, setVisible) = rememberPreference(requireNotNull(page.visibilityKey), page.visibleByDefault)
     SwitchPreference(
         title = { Text(stringResource(screen.titleId)) },

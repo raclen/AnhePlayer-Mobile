@@ -80,7 +80,7 @@ private fun StartupPagePreference() {
 /**
  * 设置首页
  *
- * 分组按「内容与下载 → 播放与界面 → 其他」排列，每一项都能直达二级页，
+ * 分组按「内容与下载 → 扩展功能 → 播放与界面 → 诊断与支持」排列，每一项都能直达二级页，
  * 不再出现「音乐库和内容」里再套「本地媒体」「储存」的重复入口。
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -106,18 +106,6 @@ fun SettingsScreen(
                 onClick = { navController.navigate("settings/lx_source") }
             )
             SettingsNavPreference(
-                title = { Text("酷狗账号") },
-                description = "概念版登录、每日自动领取 VIP",
-                icon = { Icon(Icons.Rounded.MusicNote, null) },
-                onClick = { navController.navigate("settings/kugou") },
-            )
-            SettingsNavPreference(
-                title = { Text(stringResource(R.string.extension_settings)) },
-                description = stringResource(R.string.extension_settings_summary),
-                icon = { Icon(Icons.Rounded.Extension, null) },
-                onClick = { navController.navigate("settings/extensions") },
-            )
-            SettingsNavPreference(
                 title = { Text("电台设置") },
                 description = "电台目录、地区筛选与后台保活",
                 icon = { Icon(Icons.Rounded.Radio, null) },
@@ -140,6 +128,19 @@ fun SettingsScreen(
                 description = "WebDAV 云端备份与多端歌单同步",
                 icon = { Icon(Icons.Rounded.CloudSync, null) },
                 onClick = { navController.navigate("settings/backup") }
+            )
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+
+        // 扩展功能是设置首页的独立入口，不归入「内容与下载」。
+        ElevatedCard(
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            SettingsNavPreference(
+                title = { Text(stringResource(R.string.extension_settings)) },
+                description = stringResource(R.string.extension_settings_summary),
+                icon = { Icon(Icons.Rounded.Extension, null) },
+                onClick = { navController.navigate("settings/extensions") },
             )
         }
         Spacer(modifier = Modifier.height(16.dp))

@@ -25,13 +25,29 @@ import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 internal fun QishuiMusicScreen() {
     val uriHandler = LocalUriHandler.current
     Box(
-        Modifier.fillMaxSize().padding(LocalPlayerAwareWindowInsets.current.asPaddingValues()).verticalScroll(rememberScrollState()),
+        Modifier
+            .fillMaxSize()
+            .padding(LocalPlayerAwareWindowInsets.current.asPaddingValues())
+            .verticalScroll(rememberScrollState()),
         contentAlignment = Alignment.TopCenter,
     ) {
-        ElevatedCard(Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(16.dp)) {
-            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        ElevatedCard(
+            Modifier
+                .widthIn(max = 520.dp)
+                .fillMaxWidth()
+                .padding(16.dp),
+        ) {
+            Column(
+                Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 Text("汽水账号暂未接入", style = MaterialTheme.typography.titleLarge)
-                Text("当前还没有可用的账号授权。你的私人推荐以及创建、收藏的歌单，请先在汽水音乐官方 App 查看。")
+                Text("当前还没有可用的第三方账号授权入口。你的私人推荐以及创建、收藏的歌单，请先在汽水音乐官方 App 查看。")
+                Text(
+                    "汽水歌曲搜索不受影响。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 OutlinedButton(onClick = { runCatching { uriHandler.openUri("https://qishui.douyin.com/") } }) {
                     Text("前往汽水音乐官网")
                 }

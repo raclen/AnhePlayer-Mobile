@@ -163,7 +163,7 @@ fun MainNavigationDrawer(
             if (showQq) {
                 add(MenuItem(Screens.QqMusic.route, qqTitle, Screens.QqMusic.icon) { it == Screens.QqMusic.route })
             }
-            if (showQishui) {
+            if (StartupPage.QISHUI.isVisible(showQishui)) {
                 add(MenuItem(Screens.Qishui.route, qishuiTitle, Screens.Qishui.icon) { it == Screens.Qishui.route })
             }
             if (showRadio) {
