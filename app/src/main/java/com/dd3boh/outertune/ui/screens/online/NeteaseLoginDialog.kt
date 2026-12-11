@@ -120,7 +120,7 @@ internal fun NeteaseLoginDialog(
                     QrLoginTabContent(qrState, onRefreshQr)
                 }
             }
-            LoginMethod.WEB -> MusicWebLoginPane(neteaseWebLogin, onSubmitCookie, manualCheck, reload)
+            LoginMethod.WEB -> MusicWebLoginPane(neteaseWebLogin, { cookie, _ -> onSubmitCookie(cookie) }, manualCheck, reload)
             LoginMethod.COOKIE -> ManualNeteaseLogin(onSubmitCookie)
         }
     }

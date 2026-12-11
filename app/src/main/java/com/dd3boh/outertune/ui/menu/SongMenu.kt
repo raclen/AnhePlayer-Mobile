@@ -72,8 +72,11 @@ import com.dd3boh.outertune.ui.dialog.ArtistDialog
 import com.dd3boh.outertune.ui.dialog.CoverMenuDialog
 import com.dd3boh.outertune.ui.dialog.DetailsDialog
 import com.dd3boh.outertune.ui.dialog.TextFieldDialog
+import com.dd3boh.outertune.ui.utils.DeleteLocalSongsConfirmDialog
 import com.dd3boh.outertune.ui.utils.albumBrowseRoute
 import com.dd3boh.outertune.ui.utils.artistBrowseRoute
+import com.dd3boh.outertune.ui.utils.rememberLocalMediaDeleter
+import com.dd3boh.outertune.utils.LocalSongDeleteTarget
 import com.dd3boh.outertune.utils.joinByBullet
 import com.dd3boh.outertune.utils.makeTimeString
 import com.dd3boh.outertune.utils.rememberEnumPreference
@@ -128,6 +131,15 @@ fun SongMenu(
     var showCoverDialog by rememberSaveable {
         mutableStateOf(false)
     }
+    var showDeleteLocalDialog by rememberSaveable {
+        mutableStateOf(false)
+    }
+
+    val localDeleter = rememberLocalMediaDeleter { deletedCount ->
+        if (deletedCount > 0) {
+            onDismiss()
+        }
+    }
 
     ListItem(
         title = song.song.title,
@@ -169,7 +181,7 @@ fun SongMenu(
     val canManageCover = song.song.localPath != null
     // 本地操作的数量会随专辑、音乐人以及入口变化；在线菜单沿用自适应列数。
     val localActionCount = if (song.song.isLocal) {
-        6 + listOf(browseArtists.isNotEmpty(), albumRoute != null, playlistSong != null, event != null, canManageCover).count { it }
+        7 + listOf(browseArtists.isNotEmpty(), albumRoute != null, playlistSong != null, event != null, canManageCover).count { it }
     } else null
     SongActionGrid(localActionCount) {
         GridMenuItem(
@@ -274,6 +286,16 @@ fun SongMenu(
                 title = R.string.cover_manage
             ) {
                 showCoverDialog = true
+            }
+        }
+        if (song.song.isLocal) {
+            GridMenuItem(
+                icon = Icons.Rounded.Delete,
+                tint = { MaterialTheme.colorScheme.error },
+                title = R.string.delete,
+                enabled = !localDeleter.isBusy
+            ) {
+                showDeleteLocalDialog = true
             }
         }
         if (!song.song.isLocal) {
@@ -387,6 +409,26 @@ fun SongMenu(
             onCoverUpdated = { newThumb ->
                 playerConnection.updateLocalCover(mediaMetadata.id, newThumb)
             },
+        )
+    }
+
+    if (showDeleteLocalDialog) {
+        DeleteLocalSongsConfirmDialog(
+            songTitles = listOf(song.song.title),
+            isDeleting = localDeleter.isBusy,
+            onConfirm = {
+                showDeleteLocalDialog = false
+                localDeleter.delete(
+                    listOf(
+                        LocalSongDeleteTarget(
+                            songId = song.id,
+                            title = song.song.title,
+                            localPath = song.song.localPath,
+                        )
+                    )
+                )
+            },
+            onDismiss = { showDeleteLocalDialog = false },
         )
     }
 }

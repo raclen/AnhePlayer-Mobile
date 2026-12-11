@@ -13,6 +13,7 @@ import android.os.Build
 import com.dd3boh.outertune.models.CulmSongs
 import com.dd3boh.outertune.models.DirectoryTree
 import com.dd3boh.outertune.utils.fixFilePath
+import kotlinx.coroutines.flow.MutableStateFlow
 
 const val TAG = "LocalMediaUtils"
 
@@ -26,6 +27,7 @@ const val STORAGE_ROOT = "/storage/"
 val ARTIST_SEPARATORS = Regex("\\s*;\\s*|\\s*ft\\.\\s*|\\s*feat\\.\\s*|\\s*&\\s*|\\s*,\\s*", RegexOption.IGNORE_CASE)
 val uninitializedDirectoryTree = DirectoryTree(STORAGE_ROOT, CulmSongs(0))
 private var cachedDirectoryTree: ArrayList<DirectoryTree> = ArrayList()
+val localLibraryRevision = MutableStateFlow(0L)
 
 /**
  * ==========================
@@ -72,4 +74,10 @@ fun cacheDirectoryTree(new: DirectoryTree) {
 fun clearDtCache() {
     cachedDirectoryTree.clear()
     DirectoryTree.directoryUID = 0
+}
+
+/** 清理目录树缓存并通知文件夹页原地刷新。 */
+fun notifyLocalLibraryChanged() {
+    clearDtCache()
+    localLibraryRevision.value += 1L
 }

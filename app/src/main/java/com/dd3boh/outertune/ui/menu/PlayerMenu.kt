@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
@@ -93,8 +94,11 @@ import com.dd3boh.outertune.ui.dialog.AddToQueueDialog
 import com.dd3boh.outertune.ui.dialog.ArtistDialog
 import com.dd3boh.outertune.ui.dialog.CoverMenuDialog
 import com.dd3boh.outertune.ui.dialog.DetailsDialog
+import com.dd3boh.outertune.ui.utils.DeleteLocalSongsConfirmDialog
 import com.dd3boh.outertune.ui.utils.albumBrowseRoute
 import com.dd3boh.outertune.ui.utils.artistBrowseRoute
+import com.dd3boh.outertune.ui.utils.rememberLocalMediaDeleter
+import com.dd3boh.outertune.utils.LocalSongDeleteTarget
 import com.dd3boh.outertune.utils.rememberPreference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -151,6 +155,15 @@ fun PlayerMenu(
     }
     var showCoverDialog by rememberSaveable {
         mutableStateOf(false)
+    }
+    var showDeleteLocalDialog by rememberSaveable {
+        mutableStateOf(false)
+    }
+
+    val localDeleter = rememberLocalMediaDeleter { deletedCount ->
+        if (deletedCount > 0) {
+            onDismiss()
+        }
     }
 
 
@@ -337,6 +350,16 @@ fun PlayerMenu(
                 showCoverDialog = true
             }
         }
+        if (mediaMetadata.isLocal) {
+            GridMenuItem(
+                icon = Icons.Rounded.Delete,
+                tint = { MaterialTheme.colorScheme.error },
+                title = R.string.delete,
+                enabled = !localDeleter.isBusy
+            ) {
+                showDeleteLocalDialog = true
+            }
+        }
         SleepTimerGridMenu(
             sleepTimerTimeLeft = sleepTimerTimeLeft,
             enabled = sleepTimerEnabled
@@ -422,6 +445,26 @@ fun PlayerMenu(
             onCoverUpdated = { newThumb ->
                 playerConnection.updateLocalCover(mediaMetadata.id, newThumb)
             },
+        )
+    }
+
+    if (showDeleteLocalDialog) {
+        DeleteLocalSongsConfirmDialog(
+            songTitles = listOf(mediaMetadata.title),
+            isDeleting = localDeleter.isBusy,
+            onConfirm = {
+                showDeleteLocalDialog = false
+                localDeleter.delete(
+                    listOf(
+                        LocalSongDeleteTarget(
+                            songId = mediaMetadata.id,
+                            title = mediaMetadata.title,
+                            localPath = librarySong?.song?.localPath ?: mediaMetadata.localPath,
+                        )
+                    )
+                )
+            },
+            onDismiss = { showDeleteLocalDialog = false },
         )
     }
 

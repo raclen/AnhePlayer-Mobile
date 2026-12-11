@@ -224,7 +224,7 @@ internal class QqMusicViewModel @Inject constructor(application: Application) : 
         return scaled
     }
 
-    suspend fun signIn(cookie: String) = account.signIn(cookie)
+    suspend fun signIn(cookie: String, isCurrent: suspend () -> Boolean) = account.signIn(cookie, isCurrent)
 
     fun logout() {
         if (state.value.signingOut) return

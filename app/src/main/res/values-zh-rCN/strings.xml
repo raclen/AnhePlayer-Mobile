@@ -220,6 +220,8 @@
     <string name="translation_models">翻译模型</string>
     <string name="clear_translation_models">清除翻译模型</string>
     <string name="delete_playlist_confirm">是否确定要删除播放列表“%s”？</string>
+    <string name="delete_local_song_confirm">确定要删除本地歌曲“%s”吗？这将同时删除设备上的音频文件，且无法恢复。</string>
+    <string name="delete_local_songs_confirm">确定要删除选中的 %d 首本地歌曲吗？这将同时删除设备上的音频文件，且无法恢复。</string>
     <string name="remove_download_playlist_confirm">是否确定要从已下载的歌曲存储中移除所有“%s”播放列表歌曲？</string>
     <string name="other_versions">其他版本</string>
     <string name="library_artist_empty">媒体库音乐人将显示在此处</string>

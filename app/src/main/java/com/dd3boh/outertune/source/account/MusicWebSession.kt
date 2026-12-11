@@ -13,7 +13,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import kotlin.coroutines.resume
 
-internal class MusicWebCookie(val header: String, val identity: String)
+internal class MusicWebCookie(
+    val header: String,
+    val identity: String,
+    val accountIdentity: String = identity,
+    val sourceUrl: String = "",
+) {
+    fun at(url: String) = MusicWebCookie(header, identity, accountIdentity, url)
+}
 
 internal class MusicWebSession(
     val entryUrl: String,
@@ -26,6 +33,7 @@ internal class MusicWebSession(
     val thirdPartyCookies: Boolean = false,
     val widePage: Boolean = false,
     private val disposableProfile: Boolean = false,
+    private val priorIdentities: ((String) -> List<String>)? = null,
 ) {
     fun allowsNavigation(uri: Uri): Boolean =
         uri.scheme == "https" && uri.userInfo == null && uri.port in setOf(-1, 443) && uri.host in pages
@@ -39,7 +47,7 @@ internal class MusicWebSession(
 
     fun forLoginAttempt(): MusicWebSession = MusicWebSession(
         entryUrl, "$profileName-${UUID.randomUUID()}", pages, cookieUrls, cookieDomains,
-        authCookieNames, parse, thirdPartyCookies, widePage, disposableProfile = true,
+        authCookieNames, parse, thirdPartyCookies, widePage, disposableProfile = true, priorIdentities = priorIdentities,
     )
 
     fun releaseAfterWebView() {
@@ -49,15 +57,23 @@ internal class MusicWebSession(
         }
     }
 
-    fun cookies(manager: CookieManager, currentUrl: String?): Sequence<MusicWebCookie> = sequence {
+    private fun cookieSources(currentUrl: String?): Sequence<String> = sequence {
         val current = currentUrl?.let(Uri::parse)?.takeIf(::allowsNavigation)
         val currentHost = current?.host
         if (current != null && currentHost in cookieDomains) {
-            val url = "https://$currentHost${current.encodedPath.orEmpty()}"
-            parse(manager.getCookie(url).orEmpty())?.let { yield(it) }
+            yield("https://$currentHost${current.encodedPath.orEmpty()}")
         }
-        for (url in cookieUrls) parse(manager.getCookie(url).orEmpty())?.let { yield(it) }
-    }
+        yieldAll(cookieUrls)
+    }.distinct()
+
+    // 每个官方地址的 Cookie 独立解析，不拼接不同地址的身份和凭据。
+    fun cookies(manager: CookieManager, currentUrl: String?): Sequence<MusicWebCookie> =
+        cookieSources(currentUrl).mapNotNull { url -> parse(manager.getCookie(url).orEmpty())?.at(url) }
+
+    fun existingIdentities(manager: CookieManager): Set<String> = cookieSources(null).flatMap { url ->
+        val header = manager.getCookie(url).orEmpty()
+        (priorIdentities?.invoke(header) ?: listOfNotNull(parse(header)?.identity)).asSequence()
+    }.toSet()
 
     suspend fun clear() = withContext(Dispatchers.Main.immediate) {
         val manager = manager()

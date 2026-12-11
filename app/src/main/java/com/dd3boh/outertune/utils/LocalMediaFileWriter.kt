@@ -292,7 +292,7 @@ object LocalMediaFileWriter {
         runCatching { file.delete() }
     }
 
-    private fun rescanAudio(context: Context, audioPath: String) {
+    internal fun rescanAudio(context: Context, audioPath: String) {
         runCatching { MediaScannerConnection.scanFile(context, arrayOf(audioPath), null, null) }
     }
 
@@ -349,7 +349,7 @@ object LocalMediaFileWriter {
         }
     }
 
-    private fun findSafDirectory(context: Context, targetDir: File): DocumentFile? {
+    internal fun findSafDirectory(context: Context, targetDir: File): DocumentFile? {
         fun normalizedPath(file: File): String =
             (runCatching { file.canonicalPath }.getOrNull() ?: file.absoluteFile.normalize().path).trimEnd(File.separatorChar)
 
@@ -379,7 +379,7 @@ object LocalMediaFileWriter {
             }
     }
 
-    private fun findMediaStoreAudioUri(context: Context, audioPath: String): Uri? = runCatching {
+    internal fun findMediaStoreAudioUri(context: Context, audioPath: String): Uri? = runCatching {
         context.contentResolver.query(
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
             arrayOf(MediaStore.Audio.Media._ID),
@@ -389,14 +389,37 @@ object LocalMediaFileWriter {
         )?.use { cursor ->
             if (cursor.moveToFirst()) {
                 val id = cursor.getLong(0)
-                ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
-            } else {
-                null
+                return@runCatching ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
             }
         }
+        // 部分设备在分区存储下 DATA 列可能与物理路径存在规范化差异，Android 10+ 按相对路径与文件名兜底查询。
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val primaryPrefix = "/storage/emulated/0/"
+            if (audioPath.startsWith(primaryPrefix)) {
+                val relFull = audioPath.removePrefix(primaryPrefix)
+                val fileName = relFull.substringAfterLast('/', "")
+                val relDir = relFull.substringBeforeLast('/', "")
+                val relativePath = if (relDir.isEmpty()) "" else "$relDir/"
+                if (fileName.isNotEmpty()) {
+                    context.contentResolver.query(
+                        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                        arrayOf(MediaStore.Audio.Media._ID),
+                        "${MediaStore.Audio.Media.RELATIVE_PATH} = ? AND ${MediaStore.Audio.Media.DISPLAY_NAME} = ?",
+                        arrayOf(relativePath, fileName),
+                        null,
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            val id = cursor.getLong(0)
+                            return@runCatching ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
+                        }
+                    }
+                }
+            }
+        }
+        null
     }.getOrNull()
 
-    private fun suggestInitialDirectoryUri(dir: File?): Uri? {
+    internal fun suggestInitialDirectoryUri(dir: File?): Uri? {
         val path = dir?.absolutePath ?: return null
         val primaryPrefix = "/storage/emulated/0/"
         if (!path.startsWith(primaryPrefix)) return null

@@ -113,6 +113,7 @@ import com.dd3boh.outertune.ui.utils.MEDIA_PERMISSION_LEVEL
 import com.dd3boh.outertune.ui.utils.STORAGE_ROOT
 import com.dd3boh.outertune.ui.utils.backToMain
 import com.dd3boh.outertune.ui.utils.canNavigateUp
+import com.dd3boh.outertune.ui.utils.localLibraryRevision
 import com.dd3boh.outertune.utils.fixFilePath
 import com.dd3boh.outertune.utils.numberToAlpha
 import com.dd3boh.outertune.utils.rememberEnumPreference
@@ -160,6 +161,7 @@ fun FolderScreen(
     val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
     val currDir: DirectoryTree by viewModel.localSongDirectoryTree.collectAsState()
     val subDirSongCount by viewModel.localSongDtSongCount.collectAsState()
+    val libraryRevision by localLibraryRevision.collectAsState()
 
     LaunchedEffect(lastLocalScan) {
         if (viewModel.uiInit && !currDir.isSkeleton && viewModel.lastLocalScan != lastLocalScan) {
@@ -212,6 +214,18 @@ fun FolderScreen(
     LaunchedEffect(query) {
         snapshotFlow { query }.debounce { 300L }.collectLatest {
             viewModel.searchInDir(query.text)
+        }
+    }
+
+    LaunchedEffect(libraryRevision) {
+        if (libraryRevision > 0L && viewModel.uiInit) {
+            coroutineScope.launch(Dispatchers.IO) {
+                viewModel.getLocalSongs()
+                viewModel.getSongCount()
+                if (isSearching && query.text.isNotBlank()) {
+                    viewModel.searchInDir(query.text)
+                }
+            }
         }
     }
 

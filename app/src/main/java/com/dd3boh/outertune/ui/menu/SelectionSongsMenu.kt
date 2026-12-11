@@ -42,6 +42,9 @@ import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
 import com.dd3boh.outertune.ui.dialog.AddToQueueDialog
 import com.dd3boh.outertune.ui.dialog.DefaultDialog
+import com.dd3boh.outertune.ui.utils.DeleteLocalSongsConfirmDialog
+import com.dd3boh.outertune.ui.utils.rememberLocalMediaDeleter
+import com.dd3boh.outertune.utils.LocalSongDeleteTarget
 import com.dd3boh.outertune.utils.getDownloadState
 import java.time.LocalDateTime
 
@@ -85,6 +88,16 @@ fun SelectionMediaMetadataMenu(
     }
     var showRemoveDownloadDialog by remember {
         mutableStateOf(false)
+    }
+    var showDeleteLocalDialog by rememberSaveable {
+        mutableStateOf(false)
+    }
+
+    val localDeleter = rememberLocalMediaDeleter { deletedCount ->
+        if (deletedCount > 0) {
+            clearAction()
+            onDismiss()
+        }
     }
 
     LaunchedEffect(selection) {
@@ -215,6 +228,17 @@ fun SelectionMediaMetadataMenu(
             }
         )
 
+        if (allLocal) {
+            GridMenuItem(
+                icon = Icons.Rounded.Delete,
+                tint = { MaterialTheme.colorScheme.error },
+                title = R.string.delete,
+                enabled = !localDeleter.isBusy,
+            ) {
+                showDeleteLocalDialog = true
+            }
+        }
+
         if (onRemoveFromHistory != null) {
             GridMenuItem(
                 icon = Icons.Rounded.Delete,
@@ -298,5 +322,30 @@ fun SelectionMediaMetadataMenu(
                 }
             }
         )
+    }
+
+    if (showDeleteLocalDialog) {
+        val localSelection = selection.filter { it.isLocal }
+        if (localSelection.isEmpty()) {
+            showDeleteLocalDialog = false
+        } else {
+            DeleteLocalSongsConfirmDialog(
+                songTitles = localSelection.map { it.title },
+                isDeleting = localDeleter.isBusy,
+                onConfirm = {
+                    showDeleteLocalDialog = false
+                    localDeleter.delete(
+                        localSelection.map { song ->
+                            LocalSongDeleteTarget(
+                                songId = song.id,
+                                title = song.title,
+                                localPath = song.localPath,
+                            )
+                        }
+                    )
+                },
+                onDismiss = { showDeleteLocalDialog = false },
+            )
+        }
     }
 }

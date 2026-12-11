@@ -52,6 +52,9 @@ class OfflineMediaAssetStoreTest {
             val found = OfflineMediaAssetStore.findCoverFileInDir(dir, "LS_new", path)
             assertNotNull(found)
             assertArrayEquals(pngBytes, found!!.readBytes())
+
+            OfflineMediaAssetStore.deleteCoverFromDir(dir, "LS1", path)
+            assertNull(OfflineMediaAssetStore.findCoverFileInDir(dir, "LS1", path))
         } finally {
             dir.deleteRecursively()
         }

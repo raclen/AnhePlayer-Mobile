@@ -13,10 +13,11 @@ import java.io.IOException
 
 class QqAccountResponsesTest {
     @Test
-    fun verifiedAccountMustMatchTheWebSessionAndBusinessCode() {
-        val data = QqAccountResponses.musicuData(json("""{"code":0,"req_0":{"code":0,"data":{"creator":{"uin":"o00054321","nick":"示例","headpic":"//cover.example/p.jpg"}}}}"""))
-        assertEquals(QqProfile("54321", "示例", "https://cover.example/p.jpg"), QqAccountResponses.profile(data, "54321"))
-        assertThrows(IOException::class.java) { QqAccountResponses.profile(data, "54322") }
+    fun privateMusicuCallsRequireBothBusinessCodes() {
+        assertEquals(json("""{"tracks":[]}"""), QqAccountResponses.musicuData(json("""{"code":0,"req_0":{"code":0,"data":{"tracks":[]}}}""")))
+        assertThrows(IOException::class.java) {
+            QqAccountResponses.musicuData(json("""{"code":500003,"req_0":{"code":0,"data":{}}}"""))
+        }
         assertThrows(QqLoginExpired::class.java) {
             QqAccountResponses.musicuData(json("""{"code":0,"req_0":{"code":1000,"data":{"tracks":[]}}}"""))
         }

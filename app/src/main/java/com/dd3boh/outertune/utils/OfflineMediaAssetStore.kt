@@ -148,6 +148,19 @@ object OfflineMediaAssetStore {
         }
     }
 
+    fun deleteCover(context: Context, songId: String?, localPath: String?) {
+        deleteCoverFromDir(File(context.filesDir, COVERS_DIR), songId, localPath)
+    }
+
+    internal fun deleteCoverFromDir(dir: File, songId: String?, localPath: String?) {
+        if (!dir.isDirectory) return
+        for (key in candidateKeys(songId, localPath)) {
+            for (ext in IMAGE_EXTENSIONS) {
+                File(dir, "$key.$ext").delete()
+            }
+        }
+    }
+
     internal fun fetchCoverBytes(coverUrl: String): Pair<ByteArray, String>? = runCatching {
         val builder = Request.Builder()
             .url(coverUrl)

@@ -178,6 +178,17 @@ interface DatabaseDao : SongsDao, AlbumsDao, ArtistsDao, PlaylistsDao, QueueDao 
     @Query("DELETE FROM lyrics where id = :id")
     fun deleteLyricById(id: String)
 
+    /** 彻底删除已从设备移除的本地歌曲记录及其附属元数据（仅限 isLocal = 1）。 */
+    @Transaction
+    fun deleteLocalSongs(songIds: Collection<String>) {
+        songIds.forEach { songId ->
+            deleteLyricById(songId)
+            deleteFormatBySongId(songId)
+            deletePlayCountBySongId(songId)
+            deleteLocalSongById(songId)
+        }
+    }
+
     @Delete
     fun delete(searchHistory: SearchHistory)
 

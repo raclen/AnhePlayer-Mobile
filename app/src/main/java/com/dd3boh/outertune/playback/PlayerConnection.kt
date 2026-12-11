@@ -442,6 +442,45 @@ class PlayerConnection(
     }
 
     /**
+     * 删除本地歌曲后同步从播放器和所有队列移除对应条目，避免切歌或续播访问已删除文件。
+     */
+    fun removeSongsFromQueues(songIds: Set<String>) {
+        if (songIds.isEmpty()) return
+        synchronized(missedCoverCache) { songIds.forEach(missedCoverCache::remove) }
+
+        val qb = queueBoard.value
+        val emptyQueues = ArrayList<com.dd3boh.outertune.models.MultiQueueObject>()
+        qb.masterQueues.toList().forEach { queue ->
+            val shuffledItems = queue.getCurrentQueueShuffled()
+            for (index in shuffledItems.indices.reversed()) {
+                if (shuffledItems[index].id in songIds) {
+                    qb.removeSong(queue, index)
+                }
+            }
+            if (queue.queue.isEmpty()) {
+                emptyQueues.add(queue)
+            }
+        }
+        emptyQueues.forEach { qb.deleteQueue(it) }
+
+        for (index in player.mediaItemCount - 1 downTo 0) {
+            val mediaId = player.getMediaItemAt(index).mediaId
+            if (mediaId in songIds) {
+                player.removeMediaItem(index)
+            }
+        }
+
+        if (mediaMetadata.value?.id in songIds) {
+            if (player.mediaItemCount == 0) {
+                player.stop()
+                mediaMetadata.value = null
+            } else {
+                mediaMetadata.value = player.currentMediaItem?.metadata
+            }
+        }
+    }
+
+    /**
      * 歌词菜单编辑、搜索或刷新后调用，立即替换指定歌曲的显示歌词。
      */
     fun overrideLyrics(mediaId: String, lyrics: SemanticLyrics?) {

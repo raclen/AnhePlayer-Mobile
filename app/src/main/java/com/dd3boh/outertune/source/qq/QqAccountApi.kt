@@ -9,6 +9,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -25,12 +26,24 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
+import java.io.InterruptedIOException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
 
 internal const val QQ_ACCOUNT_PAGE_SIZE = 30
-private const val QQ_ORIGIN = "https://y.qq.com"
+private const val QQ_ORIGIN = QqWebLoginProtocol.MUSIC_ORIGIN
 private const val QQ_MUSICU = "https://u.y.qq.com/cgi-bin/musicu.fcg"
+private const val QQ_API_UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+
+// QQ 官方网页请求使用当前会话派生的 CSRF 参数。
+internal fun QqCookie.webCsrf(): Int = key.fold(5381) { value, char -> value * 33 + char.code } and Int.MAX_VALUE
+
+internal fun qqAccountRequest(cookie: QqCookie, userAgent: String = QQ_API_UA): Request.Builder = Request.Builder()
+    .header("Cookie", cookie.header).header("Referer", "$QQ_ORIGIN/").header("Origin", QQ_ORIGIN)
+    .header("User-Agent", userAgent).header("Accept", "application/json").header("Accept-Language", "zh-CN,zh;q=0.9")
+
+private class QqHttpFailure(val status: Int) : IOException()
+private class QqInvalidResponse : IOException()
 
 internal data class QqPlaylistPage(val items: List<LxPlaylistInfo>, val nextOffset: Int?)
 internal data class QqPlaylistTracks(val title: String, val songs: LxPage<LxMusicInfo>)
@@ -41,9 +54,24 @@ internal object QqAccountApi {
         .connectTimeout(8, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false).followRedirects(false).followSslRedirects(false).build()
 
-    suspend fun profile(cookie: QqCookie): Result<QqProfile> = safe("未能验证 QQ 音乐账号，请重试") {
-        val data = musicu(cookie, "music.UserInfo.userInfoServer", "GetLoginUserInfo")
-        QqAccountResponses.profile(data, cookie.uid)
+    suspend fun profile(cookie: QqCookie): Result<QqProfile> = safe(QqProfileFailure.RESPONSE.hint) {
+        withTimeoutOrNull(16_000) {
+            QqProfileVerification.verify(cookie) { request ->
+                try {
+                    fetch(request)
+                } catch (error: QqLoginExpired) {
+                    throw error
+                } catch (error: QqHttpFailure) {
+                    throw QqProfileVerificationError(QqProfileFailure.REJECTED, error.status)
+                } catch (_: QqInvalidResponse) {
+                    throw QqProfileVerificationError(QqProfileFailure.RESPONSE)
+                } catch (_: InterruptedIOException) {
+                    throw QqProfileVerificationError(QqProfileFailure.TIMEOUT)
+                } catch (_: IOException) {
+                    throw QqProfileVerificationError(QqProfileFailure.NETWORK)
+                }
+            }
+        } ?: throw QqProfileVerificationError(QqProfileFailure.TIMEOUT)
     }
 
     suspend fun recommendations(session: QqSession): Result<List<LxMusicInfo>> =
@@ -66,8 +94,8 @@ internal object QqAccountApi {
             val url = endpoint.toHttpUrl().newBuilder().apply {
                 addQueryParameter("format", "json")
                 addQueryParameter("outCharset", "utf-8")
-                addQueryParameter("g_tk", webCsrf(session.cookie).toString())
-                addQueryParameter("g_tk_new_20200303", webCsrf(session.cookie).toString())
+                addQueryParameter("g_tk", session.cookie.webCsrf().toString())
+                addQueryParameter("g_tk_new_20200303", session.cookie.webCsrf().toString())
                 addQueryParameter("sin", offset.toString())
                 if (collected) {
                     addQueryParameter("ct", "20")
@@ -80,7 +108,7 @@ internal object QqAccountApi {
                     addQueryParameter("size", (QQ_ACCOUNT_PAGE_SIZE + 1).toString())
                 }
             }.build()
-            val root = fetch(requestBuilder(session.cookie).url(url).get().build())
+            val root = fetch(qqAccountRequest(session.cookie).url(url).get().build())
             val data = QqAccountResponses.data(root)
             QqAccountResponses.playlists(data, collected, offset, session.profile.nickname)
         }
@@ -108,8 +136,8 @@ internal object QqAccountApi {
                 put("cv", 0)
                 put("uin", cookie.uid)
                 put("tmeLoginType", cookie.loginType)
-                put("g_tk", webCsrf(cookie))
-                put("g_tk_new_20200303", webCsrf(cookie))
+                put("g_tk", cookie.webCsrf())
+                put("g_tk_new_20200303", cookie.webCsrf())
                 put("format", "json")
                 put("platform", "yqq.json")
             })
@@ -119,17 +147,9 @@ internal object QqAccountApi {
                 put("param", param)
             })
         }.toString().toRequestBody("application/json; charset=UTF-8".toMediaType())
-        val root = fetch(requestBuilder(cookie).url(QQ_MUSICU).post(body).build())
+        val root = fetch(qqAccountRequest(cookie).url(QQ_MUSICU).post(body).build())
         return QqAccountResponses.musicuData(root)
     }
-
-    // QQ 官方网页请求使用当前会话派生的 CSRF 参数；不模拟客户端签名。
-    private fun webCsrf(cookie: QqCookie): Int = cookie.key.fold(5381) { value, char -> value * 33 + char.code } and Int.MAX_VALUE
-
-    private fun requestBuilder(cookie: QqCookie) = Request.Builder()
-        .header("Cookie", cookie.header).header("Referer", "$QQ_ORIGIN/").header("Origin", QQ_ORIGIN)
-        .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
-        .header("Accept", "application/json").header("Accept-Language", "zh-CN,zh;q=0.9")
 
     private suspend fun fetch(request: Request): JsonObject {
         val body = suspendCancellableCoroutine { continuation ->
@@ -143,15 +163,19 @@ internal object QqAccountApi {
                 override fun onResponse(call: Call, response: Response) = response.use {
                     if (continuation.isActive) continuation.resumeWith(runCatching {
                         if (it.code == 401) throw QqLoginExpired()
-                        if (!it.isSuccessful) throw IOException()
+                        if (!it.isSuccessful) throw QqHttpFailure(it.code)
                         val src = it.body.source()
-                        if (src.request(4_000_001)) throw IOException()
+                        if (src.request(4_000_001)) throw QqInvalidResponse()
                         src.readUtf8()
                     })
                 }
             })
         }
-        return Json.parseToJsonElement(body) as? JsonObject ?: throw IOException()
+        return try {
+            Json.parseToJsonElement(body) as? JsonObject ?: throw QqInvalidResponse()
+        } catch (_: IllegalArgumentException) {
+            throw QqInvalidResponse()
+        }
     }
 
     private suspend fun <T> safe(message: String, block: suspend () -> T): Result<T> = withContext(Dispatchers.IO) {
@@ -160,6 +184,8 @@ internal object QqAccountApi {
         } catch (e: CancellationException) {
             throw e
         } catch (e: QqLoginExpired) {
+            Result.failure(e)
+        } catch (e: QqProfileVerificationError) {
             Result.failure(e)
         } catch (_: Exception) {
             Result.failure(IOException(message))
@@ -184,13 +210,6 @@ internal object QqAccountResponses {
             "1000" -> throw QqLoginExpired()
             else -> invalid()
         }
-    }
-
-    fun profile(data: JsonObject, expectedUid: String): QqProfile {
-        val creator = data.obj("creator") ?: invalid()
-        val uid = qqUid(creator.text("uin")) ?: invalid()
-        if (uid != expectedUid) invalid()
-        return QqProfile(uid, creator.text("nick", "nickname"), httpsCover(creator.text("headpic")))
     }
 
     fun playlists(data: JsonObject, collected: Boolean, offset: Int, nickname: String): QqPlaylistPage {

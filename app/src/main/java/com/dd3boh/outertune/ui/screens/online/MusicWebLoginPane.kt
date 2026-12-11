@@ -50,14 +50,19 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.dd3boh.outertune.source.account.MusicWebCookie
 import com.dd3boh.outertune.source.account.MusicWebQrCaptureState
 import com.dd3boh.outertune.source.account.MusicWebSession
+import com.dd3boh.outertune.source.account.MusicWebVerificationAttempts
+import com.dd3boh.outertune.source.account.MusicWebVerificationSnapshot
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
@@ -79,7 +84,7 @@ internal class MusicWebFrameAction(val origin: String, val script: String)
 @Composable
 internal fun MusicWebLoginPane(
     session: MusicWebSession,
-    onSubmitCookie: suspend (String) -> String?,
+    onSubmitCookie: suspend (String, suspend () -> Boolean) -> String?,
     manualCheck: Int,
     reload: Int,
     modifier: Modifier = Modifier,
@@ -112,6 +117,7 @@ internal fun MusicWebLoginPane(
     var sessionPrepared by remember { mutableStateOf(false) }
     val tried = remember { mutableSetOf<String>() }
     val existingSessions = remember { mutableSetOf<String>() }
+    val freshAttempts = remember { MusicWebVerificationAttempts() }
 
     fun isEntryPage(rawUrl: String?): Boolean {
         val url = rawUrl?.let(Uri::parse) ?: return false
@@ -133,12 +139,23 @@ internal fun MusicWebLoginPane(
         )
     }
 
-    fun verify(manual: Boolean) {
-        if (!sessionPrepared || verifying || (!manual && (verificationError != null || failure))) return
-        val manager = cookies ?: return
-        val candidate = session.cookies(manager, view?.url).firstOrNull {
-            (manual || it.identity !in tried) &&
+    fun availableCookies(manual: Boolean): Sequence<MusicWebCookie> {
+        val manager = cookies ?: return emptySequence()
+        return session.cookies(manager, view?.url).filter {
+            (freshSessionOnly || manual || it.identity !in tried) &&
                 ((!freshSessionOnly && manual) || it.identity !in existingSessions)
+        }
+    }
+
+    fun verify(manual: Boolean) {
+        if (!sessionPrepared || verifying || (freshSessionOnly && (loading || failure)) ||
+            (!manual && (failure || (!freshSessionOnly && verificationError != null)))) return
+        val available = if (freshSessionOnly) availableCookies(manual).toList() else emptyList()
+        val candidate = if (freshSessionOnly) {
+            if (manual) freshAttempts.reset()
+            freshAttempts.take(available, SystemClock.elapsedRealtime(), manual)
+        } else {
+            availableCookies(manual).firstOrNull()
         }
         if (candidate == null) {
             if (manual) {
@@ -148,22 +165,34 @@ internal fun MusicWebLoginPane(
             return
         }
         resetQrCapture()
-        tried.add(candidate.identity)
+        if (!freshSessionOnly) tried.add(candidate.identity)
         verifying = true
         verificationError = null
         val currentGeneration = generation
+        val currentView = view
+        val submitted = if (freshSessionOnly) MusicWebVerificationSnapshot(candidate, available) else null
         verificationJob = scope.launch {
-            try {
-                val error = withTimeout(20_000) { submit(candidate.header) }
-                if (currentGeneration == generation) verificationError = error
+            val error = try {
+                withTimeout(20_000) {
+                    submit(candidate.header) {
+                        withContext(Dispatchers.Main.immediate) {
+                            currentGeneration == generation && view === currentView && sessionPrepared &&
+                                (submitted == null || (!loading && !failure && submitted.isCurrent(availableCookies(manual = false))))
+                        }
+                    }
+                }
             } catch (_: TimeoutCancellationException) {
-                if (currentGeneration == generation) verificationError = "账号验证超时，请重试验证或返回网页"
+                "账号验证超时，请重试验证或返回网页"
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                if (currentGeneration == generation) verificationError = "无法验证账号，请稍后重试"
+                "无法验证账号，请稍后重试"
             } finally {
                 if (currentGeneration == generation) verifying = false
+            }
+            if (currentGeneration == generation && (!freshSessionOnly || manual || pollsLeft == 0 ||
+                    !freshAttempts.canRetry(availableCookies(manual = false).toList()))) {
+                verificationError = error
             }
         }
     }
@@ -273,14 +302,17 @@ internal fun MusicWebLoginPane(
                 released.destroy()
                 session.releaseAfterWebView()
             },
-            update = { it.visibility = if (verifying || verificationError != null || failure) View.INVISIBLE else View.VISIBLE },
+            update = {
+                val hide = failure || (!freshSessionOnly && (verifying || verificationError != null))
+                it.visibility = if (hide) View.INVISIBLE else View.VISIBLE
+            },
             factory = { context ->
                 WebView(context).apply {
                     view = this
                     cookies = session.createCookieManager(this).also { manager ->
                         // 旧会话不能参与自动验证；要求新会话的入口也不能由手动操作复用旧凭据。
                         if (entryAction != null || freshSessionOnly) {
-                            session.cookies(manager, null).forEach { existingSessions.add(it.identity) }
+                            existingSessions.addAll(session.existingIdentities(manager))
                         }
                     }
                     settings.apply {
@@ -404,7 +436,10 @@ internal fun MusicWebLoginPane(
             LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.TopCenter))
         }
         if (failure || verifying || verificationError != null) {
-            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
+            // QQ 回调可能还在同一个 WebView 延迟写入会话；校验进度不能隐藏或中断它。
+            val resultModifier = if (freshSessionOnly && !failure) Modifier.fillMaxWidth().align(Alignment.BottomCenter)
+                else Modifier.fillMaxSize()
+            Box(resultModifier.background(MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -423,7 +458,7 @@ internal fun MusicWebLoginPane(
                         FlowRow(horizontalArrangement = Arrangement.Center) {
                             if (verificationError != null) {
                                 Button(onClick = { verify(manual = true) }) { Text("重试验证") }
-                                TextButton(onClick = { verificationError = null }) { Text("返回网页") }
+                                TextButton(onClick = { verificationError = null }) { Text(if (freshSessionOnly) "关闭提示" else "返回网页") }
                             } else {
                                 Button(onClick = ::reloadPage) { Text("重新加载") }
                             }

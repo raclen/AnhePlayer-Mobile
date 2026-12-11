@@ -5,6 +5,7 @@ import com.dd3boh.outertune.source.account.AccountCookieCipher
 import com.dd3boh.outertune.source.account.MusicWebCookie
 import com.dd3boh.outertune.source.account.MusicWebSession
 import com.dd3boh.outertune.source.account.readMusicCookieHeader
+import com.dd3boh.outertune.utils.AppLogManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,11 +22,18 @@ import java.io.IOException
 import java.util.UUID
 
 private val qqCookieNames = setOf("qqmusic_key", "qm_keyst", "qqmusic_uin", "uin", "p_uin", "wxuin", "login_type", "tmeLoginType")
+private val qqMusicKeyNames = listOf("qqmusic_key", "qm_keyst")
+private const val QQ_ACCOUNT_LOG_TAG = "QqMusicAccount"
 
 internal class QqCookie(val header: String, val key: String, val uid: String, val loginType: Int)
 
-internal fun qqUid(raw: String): String? = raw.removePrefix("o").trimStart('0')
+internal fun qqUid(raw: String): String? = raw.trim().removePrefix("o").removePrefix("O").trimStart('0')
     .takeIf { it.length in 5..19 && it.all { char -> char in '0'..'9' } }
+
+internal fun qqMusicKeys(raw: String): List<String> {
+    val entries = readMusicCookieHeader(raw)
+    return qqMusicKeyNames.mapNotNull { name -> entries[name]?.takeIf { it.length <= 8_192 } }.distinct()
+}
 
 internal fun qqCookie(raw: String): QqCookie? {
     val entries = readMusicCookieHeader(raw)
@@ -55,13 +63,17 @@ internal val qqWebLogin = MusicWebSession(
         "y.qq.com", "c.y.qq.com", "u.y.qq.com", "i.y.qq.com", "graph.qq.com", "xui.ptlogin2.qq.com",
         "ssl.ptlogin2.qq.com", "ssl.ptlogin2.graph.qq.com", "ptlogin2.qq.com", "open.weixin.qq.com", "login.weixin.qq.com",
     ),
-    cookieUrls = listOf("https://y.qq.com/", "https://y.qq.com/n/ryqq_v2/profile/", "https://y.qq.com/portal/wx_redirect.html"),
-    cookieDomains = setOf("y.qq.com", "qq.com"),
+    cookieUrls = listOf(
+        "https://y.qq.com/", QqWebLoginProtocol.PROFILE_URL, "https://y.qq.com/portal/wx_redirect.html",
+        "https://u.y.qq.com/", "https://u6.y.qq.com/", "https://c.y.qq.com/", "https://c6.y.qq.com/",
+    ),
+    cookieDomains = setOf("y.qq.com", "qq.com", "u.y.qq.com", "u6.y.qq.com", "c.y.qq.com", "c6.y.qq.com"),
     authCookieNames = setOf("qqmusic_key", "qm_keyst", "qqmusic_uin", "uin", "wxuin", "login_type", "tmeLoginType"),
     // 同一个密钥不会因官网改写 login_type 或用户标识就被当成新授权。
-    parse = { qqCookie(it)?.let { cookie -> MusicWebCookie(cookie.header, cookie.key) } },
+    parse = { qqCookie(it)?.let { cookie -> MusicWebCookie(cookie.header, cookie.key, "${cookie.loginType}:${cookie.uid}") } },
     thirdPartyCookies = true,
     widePage = true,
+    priorIdentities = ::qqMusicKeys,
 )
 
 internal data class QqProfile(val uid: String, val nickname: String, val avatarUrl: String?)
@@ -95,15 +107,23 @@ internal class QqAccountStore private constructor(context: Context) {
         return _session.value
     }
 
-    suspend fun signIn(raw: String): String? = withContext(Dispatchers.IO) {
+    suspend fun signIn(raw: String, isCurrent: suspend () -> Boolean = { true }): String? = withContext(Dispatchers.IO) {
         initialized.join()
         val candidate = qqCookie(raw) ?: return@withContext "还没有检测到有效的 QQ 音乐登录凭证"
+        AppLogManager.i(QQ_ACCOUNT_LOG_TAG, "检测到 QQ 音乐会话，开始验证当前账号")
         val profile = QqAccountApi.profile(candidate).getOrElse {
+            val (stage, code) = when (it) {
+                is QqLoginExpired -> "EXPIRED" to null
+                is QqProfileVerificationError -> it.reason.name to it.code
+                else -> "UNKNOWN" to null
+            }
+            AppLogManager.w(QQ_ACCOUNT_LOG_TAG, "当前账号验证失败：$stage${code?.let { number -> " ($number)" }.orEmpty()}")
             return@withContext it.message ?: "无法验证 QQ 音乐账号，请重试"
         }
         try {
             val encrypted = cipher.seal(candidate.header)
             changes.withLock {
+                if (!isCurrent()) return@withContext "QQ 音乐网页会话已变化，请重试验证"
                 currentCoroutineContext().ensureActive()
                 val scopeId = UUID.randomUUID().toString()
                 check(prefs.edit().putString("session", encrypted).putString("uid", profile.uid)
@@ -111,6 +131,7 @@ internal class QqAccountStore private constructor(context: Context) {
                     .putString("scope", scopeId).commit())
                 _session.value = QqSession(candidate, profile, scopeId)
             }
+            AppLogManager.i(QQ_ACCOUNT_LOG_TAG, "当前账号验证成功，已保存 QQ 音乐会话")
             null
         } catch (e: CancellationException) {
             throw e

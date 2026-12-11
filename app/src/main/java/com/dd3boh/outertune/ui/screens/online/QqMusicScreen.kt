@@ -222,7 +222,6 @@ internal fun QqMusicScreen(navController: NavController, viewModel: QqMusicViewM
                 viewModel = viewModel,
                 qrState = qrState,
                 onClose = { loginOpen = false },
-                onSubmit = viewModel::signIn,
             )
         }
         if (logoutOpen) {
@@ -242,7 +241,6 @@ private fun QqMusicLogin(
     viewModel: QqMusicViewModel,
     qrState: QqQrUiState,
     onClose: () -> Unit,
-    onSubmit: suspend (String) -> String?,
 ) {
     var method by rememberSaveable { mutableStateOf(QqLoginMethod.QQ_QR) }
     var verify by remember { mutableIntStateOf(0) }
@@ -309,8 +307,8 @@ private fun QqMusicLogin(
                             session = webSession,
                             desktopLayout = true,
                             entryAction = qqScanWebEntry.takeIf { isQqScan },
-                            onSubmitCookie = { cookie ->
-                                val error = onSubmit(cookie)
+                            onSubmitCookie = { cookie, isCurrent ->
+                                val error = viewModel.signIn(cookie, isCurrent)
                                 if (error == null) onClose()
                                 error
                             },

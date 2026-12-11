@@ -417,5 +417,14 @@ interface SongsDao {
     // region Deletes
     @Delete
     fun delete(song: SongEntity)
+
+    @Query("DELETE FROM song WHERE id = :songId AND isLocal = 1")
+    fun deleteLocalSongById(songId: String)
+
+    @Query("DELETE FROM playCount WHERE song = :songId")
+    fun deletePlayCountBySongId(songId: String)
+
+    @Query("DELETE FROM format WHERE id = :songId")
+    fun deleteFormatBySongId(songId: String)
     // endregion
 }

@@ -47,4 +47,12 @@ class QqWebCookieTest {
         assertEquals(2, cookie.loginType)
         assertEquals("54321", cookie.uid)
     }
+
+    @Test
+    fun recordsBothPreexistingKeysEvenWhenTheOldHeaderIsNotYetACompleteSession() {
+        val header = "qm_keyst=older_alias; qqmusic_key=older_main"
+        assertNull(qqCookie(header))
+        assertEquals(listOf("older_main", "older_alias"), qqMusicKeys(header))
+        assertEquals(listOf("same_fixture"), qqMusicKeys("qm_keyst=same_fixture; qqmusic_key=same_fixture"))
+    }
 }
