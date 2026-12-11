@@ -3,7 +3,6 @@ package com.dd3boh.outertune.constants
 import androidx.datastore.preferences.core.preferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class StartupPageTest {
@@ -45,12 +44,12 @@ class StartupPageTest {
     }
 
     @Test
-    fun pausedQishuiZoneStaysHiddenEvenIfPreviousVersionEnabledIt() {
+    fun qishuiZoneIsHiddenByDefaultAndCanBeEnabled() {
         val page = StartupPage.QISHUI
-        val previouslyEnabled = preferencesOf(ShowQishuiZoneKey to true, StartupPageKey to page.route)
-        assertFalse(page.isVisible(enabled = true))
-        assertEquals(StartupPage.available(preferencesOf()), StartupPage.available(previouslyEnabled))
-        assertEquals(StartupPage.LOCAL_MUSIC, StartupPage.selected(previouslyEnabled))
+        assertEquals(StartupPage.LOCAL_MUSIC, StartupPage.selected(preferencesOf(StartupPageKey to page.route)))
+        val enabled = preferencesOf(ShowQishuiZoneKey to true, StartupPageKey to page.route)
+        assertEquals(page, StartupPage.selected(enabled))
+        assertEquals(StartupPage.available(preferencesOf()), StartupPage.available(enabled) - page)
     }
 
     @Test

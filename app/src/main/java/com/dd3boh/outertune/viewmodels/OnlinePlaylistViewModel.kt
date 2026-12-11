@@ -16,6 +16,9 @@ import com.dd3boh.outertune.source.netease.NeteaseLoginExpired
 import com.dd3boh.outertune.source.qq.QqAccountApi
 import com.dd3boh.outertune.source.qq.QqAccountStore
 import com.dd3boh.outertune.source.qq.QqLoginExpired
+import com.dd3boh.outertune.source.qishui.QishuiAccountApi
+import com.dd3boh.outertune.source.qishui.QishuiAccountStore
+import com.dd3boh.outertune.source.qishui.QishuiLoginExpired
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -35,6 +38,7 @@ class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHa
     private val accountScope = savedStateHandle.get<String>("accountScope").orEmpty()
     private val neteaseAccount = if (isAccountPlaylist && source == LxSearchSource.NETEASE) NeteaseAccountStore.getInstance(application) else null
     private val qqAccount = if (isAccountPlaylist && source == LxSearchSource.QQ) QqAccountStore.getInstance(application) else null
+    private val qishuiAccount = if (isAccountPlaylist && source == LxSearchSource.QISHUI) QishuiAccountStore.getInstance(application) else null
     private var trackIds: List<String>? = null
     private var neteaseTitle = ""
     private var loadJob: Job? = null
@@ -53,6 +57,7 @@ class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHa
         if (!isAccountPlaylist) loadMore() else viewModelScope.launch {
             neteaseAccount?.awaitSession()
             qqAccount?.awaitSession()
+            qishuiAccount?.awaitSession()
             if (!matchesAccount()) {
                 invalidateAccount()
                 return@launch
@@ -62,11 +67,14 @@ class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHa
             loadMore()
             neteaseAccount?.session?.collect { if (it?.scopeId != accountScope) invalidateAccount() }
             qqAccount?.session?.collect { if (it?.scopeId != accountScope) invalidateAccount() }
+            qishuiAccount?.session?.collect { if (it?.scopeId != accountScope) invalidateAccount() }
         }
     }
 
     private fun matchesAccount(): Boolean = accountScope.isNotBlank() &&
-        (neteaseAccount?.session?.value?.scopeId == accountScope || qqAccount?.session?.value?.scopeId == accountScope)
+        (neteaseAccount?.session?.value?.scopeId == accountScope ||
+            qqAccount?.session?.value?.scopeId == accountScope ||
+            qishuiAccount?.session?.value?.scopeId == accountScope)
 
     private fun invalidateAccount() {
         accountReady = false
@@ -90,10 +98,12 @@ class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHa
         }
         val netease = neteaseAccount?.session?.value
         val qq = qqAccount?.session?.value
+        val qishui = qishuiAccount?.session?.value
         mutableState.update { it.copy(loading = true, error = null) }
         loadJob = viewModelScope.launch {
             try {
                 var title = previous.accountTitle
+                var nextCursor = previous.remoteCursor
                 val page = when {
                     netease != null -> {
                         val ids = trackIds ?: NeteaseApi.getPlaylistTrackIds(netease.cookie, playlistId).getOrThrow()
@@ -110,6 +120,11 @@ class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHa
                         title = it.title.ifBlank { title }
                         it.songs
                     }
+                    qishui != null -> QishuiAccountApi.playlistTracks(qishui, playlistId, previous.remoteCursor).getOrThrow().let {
+                        title = it.title.ifBlank { title }
+                        nextCursor = it.nextCursor
+                        it.songs
+                    }
                     isToplist -> LxDiscoverClient.topListSongs(playlistId, selectedSource, previous.page + 1).getOrThrow()
                     else -> LxPlaylistClient.songs(playlistId, selectedSource, previous.page + 1).getOrThrow()
                 }
@@ -120,6 +135,7 @@ class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHa
                     songs = if (isAccountPlaylist) combined else combined.distinctBy { it.id },
                     page = previous.page + 1, hasMore = page.hasMore,
                     remoteOffset = previous.remoteOffset + page.items.size,
+                    remoteCursor = nextCursor,
                     accountTitle = title,
                 )
             } catch (e: CancellationException) {
@@ -129,6 +145,9 @@ class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHa
                 invalidateAccount()
             } catch (e: QqLoginExpired) {
                 if (qq != null) qqAccount.logout(expected = qq)
+                invalidateAccount()
+            } catch (e: QishuiLoginExpired) {
+                if (qishui != null) qishuiAccount?.logout(expected = qishui)
                 invalidateAccount()
             } catch (e: Exception) {
                 mutableState.update {
@@ -147,5 +166,6 @@ data class OnlinePlaylistState(
     val error: String? = null,
     val canRetry: Boolean = true,
     val remoteOffset: Int = 0,
+    val remoteCursor: String? = null,
     val accountTitle: String = "",
 )

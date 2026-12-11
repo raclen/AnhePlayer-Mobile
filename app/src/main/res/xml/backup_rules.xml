@@ -3,6 +3,7 @@
     <exclude domain="sharedpref" path="kugou_concept_secure.xml" />
     <exclude domain="sharedpref" path="netease_account_prefs.xml" />
     <exclude domain="sharedpref" path="qq_music_account.xml" />
+    <exclude domain="sharedpref" path="qishui_account.xml" />
     <exclude domain="root" path="app_webview/" />
     <exclude domain="sharedpref" path="webdav_secure.xml" />
     <exclude domain="sharedpref" path="app_update_download.xml" />

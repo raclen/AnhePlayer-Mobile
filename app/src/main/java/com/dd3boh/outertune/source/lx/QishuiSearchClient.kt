@@ -20,7 +20,6 @@ import kotlinx.serialization.json.intOrNull
 import java.net.URLEncoder
 import java.security.SecureRandom
 import java.util.UUID
-import kotlin.math.roundToInt
 
 /** 官方公共目录搜索，播放和下载仍交给用户导入的洛雪脚本。 */
 object QishuiSearchClient {
@@ -219,61 +218,13 @@ private fun parseSearchResponse(root: JsonObject, limit: Int): List<LxMusicInfo>
     return entries.map { entry ->
         val track = ((entry as? JsonObject)?.get("entity") as? JsonObject)?.get("track") as? JsonObject
             ?: throw QishuiResponseException("汽水搜索结果缺少歌曲信息，请稍后重试")
-        track.toMusicInfo()
+        try {
+            qishuiSearchTrack(track)
+        } catch (error: IllegalStateException) {
+            throw QishuiResponseException(error.message ?: "汽水搜索结果格式异常，请稍后重试")
+        }
     }.distinctBy { it.id }.take(limit.coerceIn(1, 15))
-}
-
-private val searchTags = Regex("<[^>]+>")
-
-private fun JsonObject.toMusicInfo(): LxMusicInfo {
-    val base = this["base_info"] as? JsonObject
-        ?: throw QishuiResponseException("汽水搜索结果缺少歌曲信息，请稍后重试")
-    // JSON 整数也按原始文本取值，不经过 Double，避免 19 位歌曲 ID 精度丢失。
-    val songId = base.string("id").takeIf(String::isNotBlank)
-        ?: throw QishuiResponseException("汽水搜索结果缺少歌曲 ID，请稍后重试")
-    val title = cleanText(base.string("name")).takeIf(String::isNotBlank)
-        ?: throw QishuiResponseException("汽水搜索结果缺少歌曲名称，请稍后重试")
-    val related = this["related_info"] as? JsonObject
-    val artists = (related?.get("artist_links") as? JsonArray).orEmpty().mapNotNull { artist ->
-        val item = artist as? JsonObject ?: return@mapNotNull null
-        val name = cleanText(item.string("name")).takeIf(String::isNotBlank) ?: return@mapNotNull null
-        JsonObject(mapOf("id" to JsonPrimitive(item.string("id")), "name" to JsonPrimitive(name)))
-    }
-    val singer = artists.joinToString(" / ") { it.string("name") }.ifBlank { "未知歌手" }
-    val album = related?.get("album_link") as? JsonObject
-    val albumName = cleanText(album?.string("name").orEmpty())
-    val albumId = album?.string("id")?.takeIf(String::isNotBlank)
-    val picUrl = QishuiSearchClient.coverUrl((this["display_info"] as? JsonObject)?.get("cover_url"))
-    val duration = base.string("duration_ms").toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 }
-        ?.div(1000)?.takeIf { it <= Int.MAX_VALUE }
-    val seconds = duration?.roundToInt()
-    val interval = seconds?.let { "%02d:%02d".format(it / 60, it % 60) }
-    // 映射为现有脚本兼容的 track 形状，只保留目录字段；player_info 等播放凭据不得持久化。
-    val raw = JsonObject(buildMap {
-        put("id", JsonPrimitive(songId))
-        put("name", JsonPrimitive(title))
-        put("artists", JsonArray(artists))
-        put("singer", JsonPrimitive(singer))
-        put("albumName", JsonPrimitive(albumName))
-        put("album", JsonObject(buildMap {
-            put("name", JsonPrimitive(albumName))
-            albumId?.let { put("id", JsonPrimitive(it)) }
-            picUrl?.let { put("url_cover", JsonPrimitive(it)) }
-        }))
-        duration?.let { put("duration", JsonPrimitive(it)) }
-        interval?.let { put("interval", JsonPrimitive(it)) }
-    })
-    return LxMusicInfo(
-        id = "qs_$songId", songmid = songId, name = title, singer = singer,
-        source = LxSearchSource.QISHUI.sourceId, interval = interval,
-        meta = LxMusicMeta(songId = songId, albumName = albumName, albumId = albumId, picUrl = picUrl),
-        // 汽水 bit_rates 不冒充洛雪 qualitys，仍由脚本决定播放音质。
-        raw = raw,
-    )
 }
 
 private fun JsonObject.string(key: String): String =
     (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
-
-private fun cleanText(value: String): String = value.replace(searchTags, "")
-    .replace("&nbsp;", " ").replace("&amp;", "&").trim()

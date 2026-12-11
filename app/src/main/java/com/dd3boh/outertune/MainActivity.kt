@@ -730,7 +730,7 @@ class MainActivity : ComponentActivity() {
                                         if (showQqZone.value) QqMusicScreen(navController)
                                     }
                                     composable(Screens.Qishui.route) {
-                                        if (showQishuiZone) QishuiMusicScreen()
+                                        if (showQishuiZone) QishuiMusicScreen(navController)
                                     }
                                     composable(Screens.Download.route) {
                                         DownloadScreen(navController)

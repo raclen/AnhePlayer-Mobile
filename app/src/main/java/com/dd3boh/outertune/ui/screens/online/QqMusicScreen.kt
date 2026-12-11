@@ -1,29 +1,39 @@
 package com.dd3boh.outertune.ui.screens.online
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -39,6 +49,8 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -50,8 +62,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -63,6 +80,7 @@ import com.dd3boh.outertune.LocalSnackbarHostState
 import com.dd3boh.outertune.constants.SwipeToQueueKey
 import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.playback.queues.ListQueue
+import com.dd3boh.outertune.source.qq.QqQrKind
 import com.dd3boh.outertune.source.qq.qqWebLogin
 import com.dd3boh.outertune.ui.screens.search.OnlineSongRow
 import com.dd3boh.outertune.ui.utils.LandscapeDetailSplit
@@ -72,13 +90,19 @@ import com.dd3boh.outertune.ui.utils.isLandscapeTwoPane
 import com.dd3boh.outertune.utils.rememberPreference
 import com.dd3boh.outertune.viewmodels.QqMusicTab
 import com.dd3boh.outertune.viewmodels.QqMusicViewModel
+import com.dd3boh.outertune.viewmodels.QqQrUiState
 
 @Composable
 internal fun QqMusicScreen(navController: NavController, viewModel: QqMusicViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsState()
+    val qrState by viewModel.qrState.collectAsState()
     val profile = state.profile
     var loginOpen by remember { mutableStateOf(false) }
     var logoutOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(profile) {
+        // 原生扫码登录成功后账号流会更新 profile，登录页随之关闭。
+        if (profile != null) loginOpen = false
+    }
     val connection = LocalPlayerConnection.current
     val currentSong = connection?.mediaMetadata?.collectAsState()?.value
     val isPlaying = connection?.isPlaying?.collectAsState()?.value == true
@@ -193,7 +217,14 @@ internal fun QqMusicScreen(navController: NavController, viewModel: QqMusicViewM
         } else {
             content(padding, true)
         }
-        if (loginOpen) QqMusicLogin(onClose = { loginOpen = false }, onSubmit = viewModel::signIn)
+        if (loginOpen) {
+            QqMusicLogin(
+                viewModel = viewModel,
+                qrState = qrState,
+                onClose = { loginOpen = false },
+                onSubmit = viewModel::signIn,
+            )
+        }
         if (logoutOpen) {
             AlertDialog(
                 onDismissRequest = { logoutOpen = false },
@@ -207,10 +238,25 @@ internal fun QqMusicScreen(navController: NavController, viewModel: QqMusicViewM
 }
 
 @Composable
-private fun QqMusicLogin(onClose: () -> Unit, onSubmit: suspend (String) -> String?) {
+private fun QqMusicLogin(
+    viewModel: QqMusicViewModel,
+    qrState: QqQrUiState,
+    onClose: () -> Unit,
+    onSubmit: suspend (String) -> String?,
+) {
     var method by rememberSaveable { mutableStateOf(QqLoginMethod.QQ_QR) }
     var verify by remember { mutableIntStateOf(0) }
     var reload by remember { mutableIntStateOf(0) }
+    val qrKind = when (method) {
+        QqLoginMethod.QQ_QR -> QqQrKind.QQ
+        QqLoginMethod.WECHAT_QR -> QqQrKind.WECHAT
+        QqLoginMethod.WEB -> null
+    }
+    // 切换页签或关闭登录页时取消上一个二维码的轮询。
+    DisposableEffect(method) {
+        if (qrKind != null) viewModel.startQrLogin(qrKind) else viewModel.stopQrLogin()
+        onDispose { viewModel.stopQrLogin() }
+    }
     MusicLoginPage(
         title = "QQ 音乐登录",
         onBack = onClose,
@@ -234,29 +280,139 @@ private fun QqMusicLogin(onClose: () -> Unit, onSubmit: suspend (String) -> Stri
         },
         tabCount = QqLoginMethod.entries.size,
         actions = {
-            TextButton(onClick = { verify++ }) { Text("验证登录") }
-            IconButton(onClick = { reload++ }) { Icon(Icons.Rounded.Refresh, "重新加载网页") }
+            if (method == QqLoginMethod.WEB) {
+                TextButton(onClick = { verify++ }) { Text("验证登录") }
+                IconButton(onClick = { reload++ }) { Icon(Icons.Rounded.Refresh, "重新加载网页") }
+            } else {
+                IconButton(onClick = viewModel::refreshQr) {
+                    Icon(Icons.Rounded.Refresh, "刷新二维码")
+                }
+            }
         },
     ) {
         Column(Modifier.fillMaxSize()) {
-            Text(method.hint, Modifier.padding(12.dp),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                method.hint,
+                Modifier.padding(12.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Box(Modifier.weight(1f)) {
-                key(method) {
-                    MusicWebLoginPane(
-                        session = qqWebLogin,
-                        entryAction = method.entryAction,
-                        desktopLayout = true,
-                        onSubmitCookie = { cookie ->
-                            val error = onSubmit(cookie)
-                            if (error == null) onClose()
-                            error
-                        },
-                        manualCheck = verify,
-                        reload = reload,
-                    )
+                if (method == QqLoginMethod.WEB) {
+                    key(method) {
+                        MusicWebLoginPane(
+                            session = qqWebLogin,
+                            desktopLayout = true,
+                            onSubmitCookie = { cookie ->
+                                val error = onSubmit(cookie)
+                                if (error == null) onClose()
+                                error
+                            },
+                            manualCheck = verify,
+                            reload = reload,
+                        )
+                    }
+                } else {
+                    QqNativeQrTab(qrState, viewModel::refreshQr)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun QqNativeQrTab(state: QqQrUiState, onRefresh: () -> Unit) {
+    val target = when (state.kind) {
+        QqQrKind.QQ -> "手机 QQ"
+        QqQrKind.WECHAT -> "微信"
+        null -> "手机 QQ / 微信"
+    }
+    val qrBitmap = state.qrBitmap
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier
+                .size(250.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color.White)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(18.dp)),
+            contentAlignment = Alignment.Center,
+        ) {
+            when {
+                state.isLoading -> CircularProgressIndicator()
+                qrBitmap != null -> {
+                    Image(
+                        bitmap = qrBitmap.asImageBitmap(),
+                        contentDescription = "QQ 音乐登录二维码",
+                        modifier = Modifier.fillMaxSize().padding(10.dp),
+                        filterQuality = FilterQuality.None,
+                    )
+                    if (state.isExpired || state.isSuccess) {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.78f))
+                                .clickable(onClick = onRefresh),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(
+                                    Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(36.dp),
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    if (state.isSuccess) "登录成功" else "二维码已过期\n点击刷新",
+                                    color = Color.White,
+                                    textAlign = TextAlign.Center,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
+                    }
+                }
+                state.error != null -> Text(
+                    state.error.orEmpty(),
+                    modifier = Modifier.padding(16.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center,
+                )
+                else -> CircularProgressIndicator()
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(
+            state.statusText,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = if (state.isSuccess) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "二维码可直接截图，再到${target}的「扫一扫 → 相册」中识别。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        if (state.error != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                state.error.orEmpty(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                textAlign = TextAlign.Center,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        OutlinedButton(onClick = onRefresh) {
+            Text("刷新二维码")
         }
     }
 }

@@ -16,8 +16,8 @@ internal enum class StartupPage(
     NETEASE("netease-recommend", "网易云推荐", ShowNeteaseRecommendKey),
     KUGOU("kugou", "酷狗专区", ShowKugouKey),
     QQ("qq-music", "QQ 音乐", ShowQqZoneKey, visibleByDefault = false),
-    // 保留旧偏好和路由用于升级兼容；在账号接入之前不能显示专区。
-    QISHUI("qishui", "汽水音乐", ShowQishuiZoneKey, visibleByDefault = false, availableInApp = false),
+    // 默认不显示；设置中开启后可进入扫码或手机号验证码登录。
+    QISHUI("qishui", "汽水音乐", ShowQishuiZoneKey, visibleByDefault = false),
     RADIO("radio", "电台", ShowRadioKey);
 
     fun isVisible(enabled: Boolean) = availableInApp && enabled
