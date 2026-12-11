@@ -9,6 +9,7 @@
 
 package com.dd3boh.outertune.playback
 
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
@@ -24,6 +25,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.util.LruCache
 import android.widget.Toast
+import androidx.core.app.ServiceCompat
 import androidx.core.content.getSystemService
 import androidx.core.net.toUri
 import androidx.datastore.preferences.core.edit
@@ -134,6 +136,7 @@ import com.dd3boh.outertune.utils.scanners.uriListFromString
 import com.dd3boh.wma.JniWmaPreparer
 import com.dd3boh.wma.WmaException
 import com.dd3boh.wma.WmaFailure
+import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import dagger.hilt.android.AndroidEntryPoint
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
@@ -211,6 +214,8 @@ class MusicService : MediaLibraryService(),
     lateinit var player: ExoPlayer
     lateinit var equalizerController: EqualizerController
     private lateinit var mediaSession: MediaLibrarySession
+    private var selfControllerFuture: ListenableFuture<MediaController>? = null
+    private var isShuttingDownForExit = false
 
     // Player components
     private lateinit var connectivityObserver: NetworkConnectivityObserver
@@ -431,7 +436,12 @@ class MusicService : MediaLibraryService(),
         // Keep a connected controller so that notification works
         val sessionToken = SessionToken(this, ComponentName(this, MusicService::class.java))
         val controllerFuture = MediaController.Builder(this, sessionToken).buildAsync()
-        controllerFuture.addListener({ controllerFuture.get() }, MoreExecutors.directExecutor())
+        selfControllerFuture = controllerFuture
+        controllerFuture.addListener({
+            if (!controllerFuture.isCancelled) {
+                runCatching { controllerFuture.get() }
+            }
+        }, MoreExecutors.directExecutor())
 
         connectivityManager = getSystemService()!!
         connectivityObserver = NetworkConnectivityObserver(this, defaultNetworkOnly = true)
@@ -1409,10 +1419,50 @@ class MusicService : MediaLibraryService(),
         session: MediaSession,
         startInForegroundRequired: Boolean,
     ) {
+        if (isShuttingDownForExit) return
         // FG keep alive
         if (player.isPlaying || !dataStore.get(KeepAliveKey, false)) {
             super.onUpdateNotification(session, startInForegroundRequired)
         }
+    }
+
+    private fun releaseSelfController() {
+        val future = selfControllerFuture ?: return
+        selfControllerFuture = null
+        runCatching { MediaController.releaseFuture(future) }
+    }
+
+    /**
+     * 用户主动触发彻底退出应用时调用：
+     * 先持久化队列与播放断点，再停止播放、释放内部绑定、移除前台通知并结束服务，
+     * 避免服务以 START_STICKY 状态残留或被系统自动拉起。
+     */
+    fun shutdownForAppExit() {
+        if (isShuttingDownForExit) return
+        isShuttingDownForExit = true
+        Log.i(TAG, "shutdownForAppExit() called")
+        playbackHandoff.onRadioSelected = null
+        cancelMusicWatchdog()
+        clearNetworkWait()
+        networkWatchJob?.cancel()
+        audioFocusJob?.cancel()
+        queueLoadJob?.cancel()
+
+        player.playWhenReady = false
+        player.pause()
+        // 清空媒体项前先落盘，保留当前队列与播放进度。
+        deInitQueue()
+        player.stop()
+        player.clearMediaItems()
+        closeAudioEffectSession()
+        if (::equalizerController.isInitialized) {
+            equalizerController.release()
+        }
+        releaseSelfController()
+
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        (getSystemService(NOTIFICATION_SERVICE) as? NotificationManager)?.cancel(NOTIFICATION_ID)
+        pauseAllPlayersAndStopSelf()
     }
 
     override fun onDestroy() {
@@ -1433,6 +1483,7 @@ class MusicService : MediaLibraryService(),
         mediaSession.player.stop()
         mediaSession.release()
         mediaSession.player.release()
+        releaseSelfController()
         super.onDestroy()
         Log.i(TAG, "Terminated MusicService.")
     }

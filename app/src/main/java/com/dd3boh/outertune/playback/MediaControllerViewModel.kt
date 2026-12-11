@@ -129,6 +129,25 @@ class MediaControllerViewModel(application: Application) : AndroidViewModel(appl
         }
     }
 
+    /**
+     * 主动退出应用时立即断开与 MusicService 的绑定，避免服务因仍存在绑定方而延迟销毁。
+     */
+    fun releaseForExit() {
+        val future = controllerFuture
+        controllerFuture = null
+        if (future != null) {
+            if (future.isDone) {
+                if (!future.isCancelled) {
+                    runCatching { future.get()?.release() }
+                }
+            } else {
+                future.cancel(true)
+            }
+        }
+        controllerLifecycle?.destroy()
+        controllerLifecycle = null
+    }
+
     override fun onDestroy(owner: LifecycleOwner) {
         customCommandListenersImpl.release()
         connectionListenersImpl.release()

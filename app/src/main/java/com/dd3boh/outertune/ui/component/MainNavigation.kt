@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -97,12 +98,14 @@ private data class MenuItem(
  * - 歌单
  * - 设置
  * - 关于
+ * - 退出应用（彻底关闭）
  */
 @Composable
 fun MainNavigationDrawer(
     currentRoute: String?,
     onNavigate: (String) -> Unit,
     hasUnreadUpdate: Boolean = false,
+    onExitApp: () -> Unit = {},
 ) {
     val (showKugou) = rememberPreference(ShowKugouKey, defaultValue = true)
     val (showNeteaseRecommend) = rememberPreference(ShowNeteaseRecommendKey, defaultValue = true)
@@ -349,6 +352,28 @@ fun MainNavigationDrawer(
                     }
                 },
                 onClick = { onNavigate("settings/about") },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(itemHeight)
+                    .padding(NavigationDrawerItemDefaults.ItemPadding)
+            )
+
+            Spacer(Modifier.height(dividerSpacing))
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = dividerSpacing),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            )
+
+            // ── 退出应用 ──
+            NavigationDrawerItem(
+                label = { Text(stringResource(R.string.exit_app)) },
+                selected = false,
+                icon = { Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null) },
+                colors = NavigationDrawerItemDefaults.colors(
+                    unselectedIconColor = MaterialTheme.colorScheme.error,
+                    unselectedTextColor = MaterialTheme.colorScheme.error,
+                ),
+                onClick = onExitApp,
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(itemHeight)

@@ -225,6 +225,10 @@
     <string name="clear_search_history_confirm">是否确定要清除所有搜索历史？</string>
     <string name="imported_playlist">已导入的播放列表</string>
     <string name="about">关于</string>
+    <string name="exit_app">退出应用</string>
+    <string name="exit_app_confirm_title">彻底退出应用</string>
+    <string name="exit_app_confirm_message">将停止当前播放与后台服务，并彻底关闭应用进程。</string>
+    <string name="exit_app_confirm_action">彻底退出</string>
     <string name="app_version">应用版本</string>
     <string name="new_version_available">有新版本</string>
     <string name="translation_models">翻译模型</string>

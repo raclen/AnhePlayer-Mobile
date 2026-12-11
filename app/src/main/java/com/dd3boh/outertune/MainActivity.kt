@@ -15,6 +15,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -52,6 +55,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -67,6 +72,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.contentColorFor
 import androidx.compose.material3.rememberDrawerState
@@ -164,6 +170,7 @@ import com.dd3boh.outertune.ui.screens.PlayerScreen
 import com.dd3boh.outertune.ui.screens.RadioScreen
 import com.dd3boh.outertune.ui.screens.RadioListScreen
 import com.dd3boh.outertune.ui.screens.RADIO_LIST_ROUTE
+import com.dd3boh.outertune.radio.RadioPlaybackService
 import com.dd3boh.outertune.radio.RadioPlayerManager
 import com.dd3boh.outertune.radio.RadioViewModel
 import com.dd3boh.outertune.radio.DomesticRadioCatalog
@@ -221,6 +228,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+import kotlin.system.exitProcess
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -250,6 +258,7 @@ class MainActivity : ComponentActivity() {
     private var permissionScanPending = false
     private var audioPermissionDenied = false
     private var permissionScanGeneration = 0L
+    private var isExitingApp = false
     private val audioPermissionResults = Channel<Boolean>(Channel.CONFLATED)
 
     internal val hasAudioPermission: Boolean
@@ -656,6 +665,7 @@ class MainActivity : ComponentActivity() {
                         ) {
                             Log.v(MAIN_TAG, "RC-3")
                             val drawerState = rememberDrawerState(DrawerValue.Closed)
+                            var showExitConfirmDialog by rememberSaveable { mutableStateOf(false) }
 
                             val navHost: @Composable() (() -> Unit) = @Composable {
                                 NavHost(
@@ -1201,6 +1211,11 @@ class MainActivity : ComponentActivity() {
                                             haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                                             coroutineScope.launch { drawerState.close() }
                                         },
+                                        onExitApp = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                            coroutineScope.launch { drawerState.close() }
+                                            showExitConfirmDialog = true
+                                        },
                                     )
                                 },
                             ) {
@@ -1246,11 +1261,38 @@ class MainActivity : ComponentActivity() {
                                     playerBottomSheetState.isCollapsed &&
                                     drawerState.currentValue == DrawerValue.Closed &&
                                     drawerState.targetValue == DrawerValue.Closed &&
+                                    !showExitConfirmDialog &&
                                     !menuState.isVisible && snackbarHostState.currentSnackbarData == null,
                                 onViewUpdate = {
                                     navController.navigate("settings/about") { launchSingleTop = true }
                                 },
                             )
+
+                            if (showExitConfirmDialog) {
+                                AlertDialog(
+                                    onDismissRequest = { showExitConfirmDialog = false },
+                                    title = { Text(stringResource(R.string.exit_app_confirm_title)) },
+                                    text = { Text(stringResource(R.string.exit_app_confirm_message)) },
+                                    confirmButton = {
+                                        TextButton(
+                                            onClick = {
+                                                showExitConfirmDialog = false
+                                                exitAppCompletely()
+                                            },
+                                            colors = ButtonDefaults.textButtonColors(
+                                                contentColor = MaterialTheme.colorScheme.error,
+                                            ),
+                                        ) {
+                                            Text(stringResource(R.string.exit_app_confirm_action))
+                                        }
+                                    },
+                                    dismissButton = {
+                                        TextButton(onClick = { showExitConfirmDialog = false }) {
+                                            Text(stringResource(android.R.string.cancel))
+                                        }
+                                    },
+                                )
+                            }
 
                             val playbackErrorDialogInfo by playerConnection?.playbackErrorDialogInfo?.collectAsState()
                                 ?: remember { mutableStateOf(null) }
@@ -1300,6 +1342,45 @@ class MainActivity : ComponentActivity() {
             }
             }
         }
+    }
+
+    /**
+     * 彻底关闭应用：先取消进行中的下载、释放电台与音乐前台服务并落盘队列进度，
+     * 再从最近任务移除 Activity 并终止进程，确保车机等无法划掉卡片的设备上可真正冷启动。
+     */
+    private fun exitAppCompletely() {
+        if (isExitingApp) return
+        isExitingApp = true
+        AppLogManager.i(MAIN_TAG, "用户主动触发彻底退出应用")
+
+        // 1. 取消进行中的单曲下载，触发暂存文件清理（不删除已下载音频）
+        runCatching { downloadUtil.downloadMgr.cancelAll() }
+
+        // 2. 停止电台播放、释放 MediaSession 与 WakeLock，并结束 START_STICKY 前台服务
+        runCatching { RadioPlayerManager.release() }
+        runCatching { stopService(Intent(this, RadioPlaybackService::class.java)) }
+
+        // 3. 优雅关闭音乐服务：先保存播放队列和断点，再停播、解绑内部控制器、移除通知并 stopSelf
+        val musicService = playerConnection?.service
+        runCatching { musicService?.shutdownForAppExit() }
+        lifecycle.removeObserver(controllerViewModel)
+        runCatching { controllerViewModel.releaseForExit() }
+        playerConnection = null
+        runCatching { stopService(Intent(this, MusicService::class.java)) }
+
+        // 4. 兜底清理残留的播放通知
+        runCatching {
+            val nm = getSystemService(NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(MusicService.NOTIFICATION_ID)
+            nm?.cancel(RadioPlaybackService.NOTIFICATION_ID)
+        }
+
+        // 5. 关闭页面并从最近任务列表移除，短暂延迟等待服务 onDestroy 完成，再彻底结束进程
+        finishAndRemoveTask()
+        Handler(Looper.getMainLooper()).postDelayed({
+            Process.killProcess(Process.myPid())
+            exitProcess(0)
+        }, 250L)
     }
 
     private fun setSystemBarAppearance(isDark: Boolean) {
