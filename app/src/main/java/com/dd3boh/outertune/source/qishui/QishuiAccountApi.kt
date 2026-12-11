@@ -19,6 +19,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.Callback
@@ -51,15 +52,13 @@ internal data class QishuiHttpResult(val status: Int, val body: String, val head
 /**
  * 汽水账号登录与只读账号资料。
  *
- * 扫码和短信均走汽水官方 PC passport 入口，用户必须在自己手机上确认；
- * 二维码内容原样使用服务端下发的 qrcode_index_url，本地只负责渲染。
+ * 扫码走汽水车机开放平台（抖音授权 + ticket-guard），手机号短信仍走汽水 PC passport；
  * 账号资料与歌单只读取当前登录账号，登录不会解锁会员音频。
  */
 internal object QishuiAccountApi {
     private const val PASSPORT_HOST = "https://api.qishui.com"
     private const val PC_HOST = "https://api.qishui.com"
     private const val LUNA_HOST = "https://beta-luna.douyin.com"
-    private const val SCAN_LOGIN_URL = "https://bff-pc.qishui.com/light/invoke/scan_login"
     private const val AID = "386088"
     private const val PC_IID = "27960026095955"
     private const val VERSION_CODE = "30020100"
@@ -93,89 +92,16 @@ internal object QishuiAccountApi {
         .retryOnConnectionFailure(false)
         .build()
 
-    suspend fun createQr(): Result<QishuiQrTicket> = safe("获取汽水登录二维码失败，请稍后重试") {
-        val jar = QishuiCookieJar()
-        val msToken = randomMsToken()
-        val portraitId = randomPortraitId()
-        val traceId = randomTraceId()
-        val url = passportUrl(
-            "/passport/web/get_qrcode/",
-            commonParams(msToken, traceId) + mapOf(
-                "next" to PASSPORT_HOST,
-                "need_logo" to "false",
-                "need_short_url" to "false",
-            ),
-        )
-        val response = execute("GET", url, passportHeaders(portraitId, traceId), null, jar)
-        val root = checkedJson(response)
-        val data = root.obj("data")
-            ?: throw QishuiProtocolException("汽水登录服务返回了无法识别的数据，请稍后重试")
-        val errorCode = data.qishuiText("error_code").toIntOrNull() ?: 0
-        if (errorCode != 0) throw QishuiProtocolException(qrErrorMessage(errorCode))
-        val token = data.qishuiText("token")
-        if (token.isBlank()) throw QishuiProtocolException("汽水登录服务未返回二维码，请稍后重试")
-        // 官方 PC 客户端原样展示服务端的 qrcode_index_url；改写成 light/invoke/scan_login
-        // 会被服务端当成汽水手机客户端专用链接，抖音扫码只能看到「请使用汽水音乐手机客户端扫码」。
-        val indexUrl = data.qishuiText("qrcode_index_url")
-        val scanUrl = officialScanUrl(indexUrl) ?: buildScanUrl(queryToken(indexUrl) ?: token)
-        // check_qrconnect 必须原样回传服务端下发的 is_frontier。
-        val isFrontier = when (val value = data["is_frontier"]) {
-            is JsonPrimitive -> value.booleanOrNull ?: (value.content == "true")
-            else -> false
-        }
-        val expiresAt = data.qishuiText("expire_time").toLongOrNull()?.times(1000)
-            ?.takeIf { it > System.currentTimeMillis() }
-            ?: (System.currentTimeMillis() + 180_000)
-        QishuiQrTicket(token, scanUrl, expiresAt, jar, isFrontier, msToken, portraitId)
-    }
+    /**
+     * 登录二维码走汽水车机开放平台：抖音 App 扫码后显示「汽水音乐车载版」授权页，
+     * 确认即换取 ticket-guard 凭据。passport 的 PC 扫码链路已不再使用。
+     */
+    suspend fun createQr(): Result<QishuiQrTicket> = QishuiCarApi.createQr()
 
-    suspend fun checkQr(ticket: QishuiQrTicket): Result<QishuiQrCheck> =
-        safe("查询汽水扫码状态失败，请稍后重试") {
-            val traceId = randomTraceId()
-            val (form, encoded) = formData(
-                "need_logo" to "false",
-                "need_short_url" to "false",
-                "is_frontier" to ticket.isFrontier.toString(),
-                "token" to ticket.token,
-                "is_new_login" to "1",
-                "next" to PASSPORT_HOST,
-            )
-            val url = passportUrl("/passport/web/check_qrconnect/", commonParams(ticket.msToken, traceId))
-            val response = execute(
-                "POST",
-                url,
-                passportHeaders(ticket.portraitId, traceId) + mapOf(
-                    "Content-Type" to FORM_CONTENT_TYPE,
-                    "x-ss-stub" to md5Upper(encoded),
-                ),
-                form,
-                ticket.jar,
-            )
-            val root = checkedJson(response)
-            val data = root.obj("data")
-                ?: throw QishuiProtocolException("汽水扫码服务返回了无法识别的数据，请稍后重试")
-            val decision = decideQrStatus(data)
-            // 不论状态文案如何，只要上游已下发完整登录态就按成功处理。
-            if (ticket.jar.sessionId() != null && ticket.jar.hasSessionCookie()) {
-                return@safe successDecision(ticket, data)
-            }
-            if (decision.status != QishuiQrStatus.CONFIRMED) return@safe decision
-            val redirect = data.qishuiText("redirect_url")
-            if (redirect.isNotBlank()) {
-                try {
-                    followRedirects(redirect, ticket.jar)
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (_: Exception) {
-                    // 补跳失败不致命：下一轮轮询仍可能直接下发登录态。
-                }
-            }
-            if (ticket.jar.sessionId() != null && ticket.jar.hasSessionCookie()) {
-                successDecision(ticket, data)
-            } else {
-                decision.copy(status = QishuiQrStatus.CONFIRMED, message = "已确认，正在获取登录状态")
-            }
-        }
+    suspend fun checkQr(ticket: QishuiQrTicket): Result<QishuiQrCheck> = QishuiCarApi.checkQr(ticket)
+
+    suspend fun completeQrLogin(authCode: String): Result<QishuiLoginCredentials> =
+        QishuiCarApi.completeQrLogin(authCode)
 
     suspend fun sendSms(mobile: String): Result<QishuiSmsTicket> =
         safe("发送汽水登录验证码失败，请稍后重试") {
@@ -266,7 +192,10 @@ internal object QishuiAccountApi {
             if (!qishuiCookieHasSession(cookie, sessionId)) {
                 throw QishuiProtocolException("登录响应缺少 sessionid，请重新登录")
             }
-            QishuiLoginCredentials(cookie, sessionId, parseUserInfo(data["user_info"]))
+            QishuiLoginCredentials(
+                QishuiCredential.Passport(cookie, sessionId),
+                parseUserInfo(data["user_info"]),
+            )
         }
 
     suspend fun profile(cookie: String): Result<QishuiProfile> =
@@ -278,6 +207,11 @@ internal object QishuiAccountApi {
             parseProfile(root)
         }
 
+    suspend fun profile(credential: QishuiCredential): Result<QishuiProfile> = when (credential) {
+        is QishuiCredential.Passport -> profile(credential.cookie)
+        is QishuiCredential.Car -> QishuiCarApi.profile(credential)
+    }
+
     suspend fun playlists(cookie: String): Result<QishuiPlaylistPage> =
         safe("加载汽水账号歌单失败，请稍后重试") {
             val url = "$PC_HOST/luna/pc/me/playlist?aid=$AID&iid=$PC_IID&version_code=$VERSION_CODE"
@@ -286,6 +220,11 @@ internal object QishuiAccountApi {
             checkAccountStatus(root)
             parsePlaylists(root)
         }
+
+    suspend fun playlists(credential: QishuiCredential): Result<QishuiPlaylistPage> = when (credential) {
+        is QishuiCredential.Passport -> playlists(credential.cookie)
+        is QishuiCredential.Car -> QishuiCarApi.playlists(credential)
+    }
 
     suspend fun collectedPlaylists(cookie: String): Result<QishuiPlaylistPage> =
         safe("加载汽水账号收藏失败，请稍后重试") {
@@ -296,8 +235,22 @@ internal object QishuiAccountApi {
             parseCollectedPlaylists(root)
         }
 
+    suspend fun collectedPlaylists(credential: QishuiCredential): Result<QishuiPlaylistPage> = when (credential) {
+        is QishuiCredential.Passport -> collectedPlaylists(credential.cookie)
+        is QishuiCredential.Car -> QishuiCarApi.collectedPlaylists(credential)
+    }
+
     suspend fun playlistTracks(
         session: QishuiSession,
+        playlistId: String,
+        cursor: String?,
+    ): Result<QishuiPlaylistTracks> = when (val credential = session.credential) {
+        is QishuiCredential.Passport -> playlistTracksPassport(credential.cookie, playlistId, cursor)
+        is QishuiCredential.Car -> QishuiCarApi.playlistTracks(credential, playlistId, cursor)
+    }
+
+    private suspend fun playlistTracksPassport(
+        cookie: String,
         playlistId: String,
         cursor: String?,
     ): Result<QishuiPlaylistTracks> = safe("加载汽水账号歌单歌曲失败，请稍后重试") {
@@ -308,70 +261,10 @@ internal object QishuiAccountApi {
             put("count", 30)
             cursor?.takeIf { it.isNotBlank() }?.let { put("cursor", it) }
         }.toString().toRequestBody(JSON_MEDIA)
-        val response = execute("POST", "$LUNA_HOST/luna/playlist/detail", appHeaders(session.cookie), payload, null)
+        val response = execute("POST", "$LUNA_HOST/luna/playlist/detail", appHeaders(cookie), payload, null)
         val root = checkedJson(response)
         checkAccountStatus(root)
         parsePlaylistTracks(root)
-    }
-
-    internal fun decideQrStatus(data: JsonObject): QishuiQrCheck {
-        val status = data.qishuiText("status").lowercase()
-        val errorCode = data.qishuiText("error_code").toIntOrNull() ?: 0
-        val accountFlow = data.qishuiText("account_flow").lowercase()
-        val description = data.qishuiText("description")
-        if (errorCode == 2046 || accountFlow == "verify") {
-            return QishuiQrCheck(QishuiQrStatus.SCANNED, "需要二次验证，请打开汽水音乐 App 完成安全验证")
-        }
-        if (errorCode == 7) {
-            return QishuiQrCheck(QishuiQrStatus.WAITING, "操作过于频繁，正在冷却重试", throttled = true)
-        }
-        if (status == "3" || status == "confirmed") {
-            return QishuiQrCheck(QishuiQrStatus.CONFIRMED, "已确认，正在获取登录状态")
-        }
-        if (status == "2" || status == "scanned") {
-            return QishuiQrCheck(QishuiQrStatus.SCANNED, "已扫码，请在手机上确认")
-        }
-        if (status in setOf("4", "5", "refused", "expired") || errorCode == 4 ||
-            Regex("expire|过期|失效", RegexOption.IGNORE_CASE).containsMatchIn(description)
-        ) {
-            val refused = status == "refused" || Regex("refus|拒绝", RegexOption.IGNORE_CASE).containsMatchIn(description)
-            return QishuiQrCheck(
-                QishuiQrStatus.EXPIRED,
-                if (refused) "已在手机端拒绝登录" else "二维码已失效，请重新生成",
-            )
-        }
-        if (status in setOf("error", "failed") || (errorCode != 0 && status !in setOf("new", "1", ""))) {
-            return QishuiQrCheck(QishuiQrStatus.FAILED, "扫码登录失败，请重新生成二维码")
-        }
-        return QishuiQrCheck(QishuiQrStatus.WAITING, "等待扫码")
-    }
-
-    internal fun buildScanUrl(token: String, computerName: String = "AnhePlayer"): String {
-        if (token.isBlank()) throw QishuiProtocolException("二维码地址缺少 token")
-        val query = listOf("token" to token, "os" to "Windows", "computer_name" to computerName)
-            .joinToString("&") { (key, value) ->
-                "${URLEncoder.encode(key, "UTF-8")}=${URLEncoder.encode(value, "UTF-8")}"
-            }
-        // 抖音/客户端把 + 解析成空格，官方实现同样显式替换。
-        return "$SCAN_LOGIN_URL?${query.replace("+", "%20")}"
-    }
-
-    /**
-     * 官方 PC 客户端原样使用服务端下发的二维码地址；这里只做形式校验。
-     * 改写这条链接会让扫码端进入手机客户端专用页面，无法完成 PC 登录确认。
-     */
-    internal fun officialScanUrl(raw: String): String? {
-        val url = raw.trim()
-        if (url.isEmpty()) return null
-        val parsed = try {
-            url.toHttpUrl()
-        } catch (_: IllegalArgumentException) {
-            return null
-        }
-        if (parsed.scheme != "https") return null
-        if (parsed.host != "qishui.com" && !parsed.host.endsWith(".qishui.com")) return null
-        if (parsed.queryParameter("token").isNullOrBlank()) return null
-        return url
     }
 
     internal fun normalizeMobile(raw: String): String? {
@@ -389,20 +282,6 @@ internal object QishuiAccountApi {
     /** 官方 PC 登录 SDK 的表单编码：UTF-8 字节逐字节 XOR 5，转小写十六进制。 */
     internal fun xor5Hex(value: String): String = value.toByteArray(Charsets.UTF_8)
         .joinToString("") { byte -> ((byte.toInt() and 0xFF) xor 5).toString(16).padStart(2, '0') }
-
-    private fun successDecision(ticket: QishuiQrTicket, data: JsonObject): QishuiQrCheck {
-        val sessionId = ticket.jar.sessionId()
-            ?: throw QishuiProtocolException("登录响应缺少 sessionid，请重新扫码")
-        val cookie = ticket.jar.headerFor(PASSPORT_HOST.toHttpUrl())
-        if (!qishuiCookieHasSession(cookie, sessionId)) {
-            throw QishuiProtocolException("登录响应缺少 sessionid，请重新扫码")
-        }
-        return QishuiQrCheck(
-            QishuiQrStatus.SUCCESS,
-            "登录成功",
-            QishuiLoginCredentials(cookie, sessionId, parseUserInfo(data["user_info"])),
-        )
-    }
 
     private suspend fun followRedirects(url: String, jar: QishuiCookieJar) {
         var current = url
@@ -531,12 +410,6 @@ internal object QishuiAccountApi {
         return builder.build().toString()
     }
 
-    private fun queryToken(url: String): String? = try {
-        url.toHttpUrl().queryParameter("token")?.takeIf { it.isNotBlank() }
-    } catch (_: IllegalArgumentException) {
-        null
-    }
-
     private fun passportHeaders(portraitId: String, traceId: String): Map<String, String> = mapOf(
         "Accept" to "application/json, text/javascript",
         "User-Agent" to PC_UA,
@@ -647,6 +520,67 @@ internal object QishuiAccountApi {
 }
 
 internal object QishuiAccountResponses {
+    /** 车机协议 /me/info/ 的 my_info。 */
+    fun profileFromCar(root: JsonObject): QishuiProfile {
+        val info = root.carObj("my_info") ?: root
+        val uid = listOf("id", "uid", "user_id", "user_id_str").firstNotNullOfOrNull { key ->
+            info.qishuiText(key).takeIf(String::isNotBlank)
+        } ?: throw QishuiProtocolException("汽水账号资料缺少用户 ID")
+        val nickname = listOf("nickname", "name", "screen_name").firstNotNullOfOrNull { key ->
+            info.qishuiText(key).takeIf(String::isNotBlank)
+        }.orEmpty()
+        val douyinId = listOf("douyin_id", "unique_id", "short_id").firstNotNullOfOrNull { key ->
+            info.qishuiText(key).takeIf(String::isNotBlank)
+        }.orEmpty()
+        val vip = info["is_vip"]?.qishuiText().let { it == "true" || it == "1" }
+        return QishuiProfile(uid, nickname, firstAvatar(info), douyinId, vip)
+    }
+
+    /** 车机协议歌单：base_info + relation_info.owner + display_info.url_cover + resource_cnt。 */
+    fun carPlaylist(playlist: JsonObject): LxPlaylistInfo? {
+        val base = playlist.carObj("base_info") ?: playlist
+        val id = listOf("id", "playlist_id").firstNotNullOfOrNull { key ->
+            base.qishuiText(key).takeIf { it.isNotBlank() && it != "0" }
+        } ?: return null
+        val name = listOf("title", "name").firstNotNullOfOrNull { key ->
+            qishuiCleanText(base.qishuiText(key)).takeIf(String::isNotBlank)
+        } ?: return null
+        val cover = carCover(playlist.carObj("display_info")?.get("url_cover"))
+        val count = listOf("track_cnt", "count_tracks", "track_count", "song_count")
+            .firstNotNullOfOrNull { key ->
+                playlist.carObj("resource_cnt")?.qishuiText(key)?.toIntOrNull()?.takeIf { it >= 0 }
+                    ?: playlist.qishuiText(key).toIntOrNull()?.takeIf { it >= 0 }
+            }
+        val creator = playlist.carObj("relation_info")?.carObj("owner")?.let { owner ->
+            listOf("nickname", "name").firstNotNullOfOrNull { key ->
+                owner.qishuiText(key).takeIf(String::isNotBlank)
+            }
+        }.orEmpty()
+        return LxPlaylistInfo(
+            id = id,
+            name = name,
+            source = LxSearchSource.QISHUI,
+            creator = creator,
+            songCount = count,
+            thumbnailUrl = cover,
+        )
+    }
+
+    /** 车机封面对象的模板与 PC/搜索不同（`~tplv-xxx-image.image`）。 */
+    private fun carCover(cover: JsonElement?): String? {
+        if (cover is JsonPrimitive) return cover.contentOrNull?.takeIf { it.startsWith("http") }
+        val info = cover as? JsonObject ?: return null
+        val uri = info.qishuiText("uri")
+        val template = info.qishuiText("template_prefix")
+        val first = (info["urls"] as? JsonArray)?.firstOrNull()
+            ?.let { (it as? JsonPrimitive)?.contentOrNull }?.takeIf { it.startsWith("http") } ?: return null
+        if (uri.isNotBlank() && first.endsWith("/")) {
+            val suffix = template.takeIf { it.isNotBlank() }?.let { "~$it-image.image" }.orEmpty()
+            return "$first$uri$suffix"
+        }
+        return if (uri.isBlank() || first.contains(uri)) first else "$first$uri"
+    }
+
     fun profile(root: JsonObject): QishuiProfile {
         val data = root.obj("data") ?: root
         val nested = data.obj("data")

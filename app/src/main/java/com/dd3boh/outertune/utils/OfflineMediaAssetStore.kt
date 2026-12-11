@@ -27,9 +27,9 @@ object OfflineMediaAssetStore {
             .build()
     }
 
-    fun coversDir(context: Context): File = File(context.filesDir, COVERS_DIR).apply { mkdirs() }
+    private fun coversDir(context: Context): File = File(context.filesDir, COVERS_DIR)
 
-    fun lyricsDir(context: Context): File = File(context.filesDir, LYRICS_DIR).apply { mkdirs() }
+    private fun lyricsDir(context: Context): File = File(context.filesDir, LYRICS_DIR)
 
     /** 判断路径是否位于本应用私有离线封面目录。 */
     fun isManagedCoverPath(context: Context, path: String?): Boolean {
@@ -87,7 +87,6 @@ object OfflineMediaAssetStore {
         mimeType: String? = null,
     ): File? {
         if (bytes.isEmpty()) return null
-        dir.mkdirs()
         val detectedMime = DownloadedMetadataWriter.detectImageMimeType(bytes) ?: mimeType
         val ext = when (detectedMime) {
             "image/png" -> "png"
@@ -96,7 +95,11 @@ object OfflineMediaAssetStore {
         }
         val keys = candidateKeys(songId, localPath)
         val primaryKey = keys.firstOrNull() ?: return null
-        return writeCoverAtomic(dir, primaryKey, ext, bytes)
+        val saved = writeInPrivateDir(dir, "$primaryKey.$ext") { it.writeBytes(bytes) } ?: return null
+        for (otherExt in IMAGE_EXTENSIONS) {
+            if (otherExt != ext) runCatching { File(dir, "$primaryKey.$otherExt").delete() }
+        }
+        return saved
     }
 
     /** 持久化歌词到本地私有离线目录。 */
@@ -114,19 +117,8 @@ object OfflineMediaAssetStore {
         lyrics: String,
     ): File? {
         if (lyrics.isBlank()) return null
-        dir.mkdirs()
         val primaryKey = candidateKeys(songId, localPath).firstOrNull() ?: return null
-        return runCatching {
-            val target = File(dir, "$primaryKey.lrc")
-            val temp = File(dir, "$primaryKey.lrc.tmp")
-            temp.writeText(lyrics, Charsets.UTF_8)
-            if (target.exists()) target.delete()
-            if (!temp.renameTo(target)) {
-                temp.copyTo(target, overwrite = true)
-                temp.delete()
-            }
-            target
-        }.getOrNull()
+        return writeInPrivateDir(dir, "$primaryKey.lrc") { it.writeText(lyrics, Charsets.UTF_8) }
     }
 
     /** 读取应用私有离线目录保存的歌词。 */
@@ -176,20 +168,22 @@ object OfflineMediaAssetStore {
         }
     }.getOrNull()
 
-    private fun writeCoverAtomic(dir: File, key: String, ext: String, bytes: ByteArray): File? = runCatching {
-        for (otherExt in IMAGE_EXTENSIONS) {
-            if (otherExt != ext) File(dir, "$key.$otherExt").delete()
+    private inline fun writeInPrivateDir(dir: File, name: String, write: (File) -> Unit): File? {
+        return try {
+            if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) return null
+            val target = File(dir, name)
+            val temp = File.createTempFile(".offline-", ".tmp", dir)
+            try {
+                // 不先删除旧文件，也不在替换失败时覆盖它。Android 的同目录重命名可原子替换。
+                write(temp)
+                target.takeIf { temp.renameTo(it) }
+            } finally {
+                runCatching { temp.delete() }
+            }
+        } catch (_: Exception) {
+            null
         }
-        val target = File(dir, "$key.$ext")
-        val temp = File(dir, "$key.$ext.tmp")
-        temp.writeBytes(bytes)
-        if (target.exists()) target.delete()
-        if (!temp.renameTo(target)) {
-            temp.copyTo(target, overwrite = true)
-            temp.delete()
-        }
-        target
-    }.getOrNull()
+    }
 
     internal fun candidateKeys(songId: String?, localPath: String?): List<String> = buildList {
         localPath?.takeIf { it.isNotBlank() }?.let { add(sha256("path:$it")) }

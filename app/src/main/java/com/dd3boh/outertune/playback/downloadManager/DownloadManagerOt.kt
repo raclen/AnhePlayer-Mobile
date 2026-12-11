@@ -61,9 +61,17 @@ class DownloadManagerOt(
         fileExtension: String = ".mka",
     ) {
 
-        // if already exists, immediately emit success
-        local.getFilePathIfExists(mediaId)?.let {
-            _events.tryEmit(DownloadEvent.Success(mediaId, it))
+        try {
+            local.ensureWritable()
+            // 查询目录和已有文件也可能遇到 provider 故障，必须进入失败事件而非冒泡。
+            local.requireFilePathIfExists(mediaId)?.let {
+                _events.tryEmit(DownloadEvent.Success(mediaId, it))
+                return
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            _events.tryEmit(DownloadEvent.Failure(mediaId, error))
             return
         }
 
@@ -74,28 +82,21 @@ class DownloadManagerOt(
 
         jobs.remove(mediaId)?.cancel()
         jobs[mediaId] = scope.launch {
-            // 部分音源 CDN 会根据 UA 拒绝请求，这里用常见浏览器 UA 避免 403
-            val request = Request.Builder()
-                .url(url)
-                .header("User-Agent", DOWNLOAD_USER_AGENT)
-                .header("Accept", "*/*")
-                .build()
-            // 拒绝平台加密容器直链（下载回来无法播放，也无法写入标签）
-            val urlPath = request.url.encodedPath.lowercase(java.util.Locale.ROOT)
-            if (ENCRYPTED_EXTENSIONS.any { urlPath.endsWith(it) }) {
-                _events.tryEmit(
-                    DownloadEvent.Failure(
-                        mediaId,
-                        DownloadInvalidContentException("音源返回加密格式，已拒绝下载"),
-                    ),
-                )
-                jobs.remove(mediaId)
-                return@launch
-            }
             var rawTempFile: File? = null
             var stagedFile: File? = null
             var taggedFile: File? = null
             try {
+                // 部分音源 CDN 会根据 UA 拒绝请求，这里用常见浏览器 UA 避免 403
+                val request = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", DOWNLOAD_USER_AGENT)
+                    .header("Accept", "*/*")
+                    .build()
+                // 拒绝平台加密容器直链（下载回来无法播放，也无法写入标签）
+                val urlPath = request.url.encodedPath.lowercase(java.util.Locale.ROOT)
+                if (ENCRYPTED_EXTENSIONS.any { urlPath.endsWith(it) }) {
+                    throw DownloadInvalidContentException("音源返回加密格式，已拒绝下载")
+                }
                 val call = httpClient.newCall(request)
                 calls[mediaId] = call
                 val (contentType, finalUrl) = call.execute().use { resp ->
@@ -192,17 +193,17 @@ class DownloadManagerOt(
                 if (saved != null) {
                     _events.tryEmit(DownloadEvent.Success(mediaId, saved, metadataWarning))
                 } else {
-                    throw IOException("Failed to save file")
+                    throw DownloadStorageException()
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                reportException(e)
+                if (e !is DownloadStorageException && e !is SecurityException) reportException(e)
                 _events.tryEmit(DownloadEvent.Failure(mediaId, e))
             } finally {
-                rawTempFile?.delete()
-                stagedFile?.delete()
-                taggedFile?.delete()
+                runCatching { rawTempFile?.delete() }
+                runCatching { stagedFile?.delete() }
+                runCatching { taggedFile?.delete() }
                 calls.remove(mediaId)
                 jobs.remove(mediaId)
             }
@@ -215,13 +216,13 @@ class DownloadManagerOt(
         displayName: String? = null,
         fileExtension: String = ".mka",
     ) {
-        // if already exists, immediately emit success
-        local.getFilePathIfExists(mediaId)?.let {
-            _events.tryEmit(DownloadEvent.Success(mediaId, it))
-            return
-        }
-
         try {
+            local.ensureWritable()
+            // if already exists, immediately emit success
+            local.requireFilePathIfExists(mediaId)?.let {
+                _events.tryEmit(DownloadEvent.Success(mediaId, it))
+                return
+            }
             val total = data.size.toLong()
             var downloaded = 0L
 
@@ -252,17 +253,16 @@ class DownloadManagerOt(
             }
 
             // save to disk
-            val saved = local.saveFile(
-                mediaId,
-                countingStream,
-                displayName = displayName,
-                fileExtension = fileExtension,
-            )
+            val saved = countingStream.use { input ->
+                local.saveFile(mediaId, input, displayName = displayName, fileExtension = fileExtension)
+            }
             if (saved != null) {
                 _events.tryEmit(DownloadEvent.Success(mediaId, saved))
             } else {
-                throw IOException("Failed to save file")
+                throw DownloadStorageException()
             }
+        } catch (error: CancellationException) {
+            throw error
         } catch (e: Throwable) {
             _events.tryEmit(DownloadEvent.Failure(mediaId, e))
         }

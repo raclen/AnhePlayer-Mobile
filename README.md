@@ -45,13 +45,13 @@ AnhePlayer 可以播放手机里的音乐、导入洛雪歌单、浏览免登录
 | 网易云推荐 | 扫码、官方移动网页登录或手动输入 Cookie 后，查看当前账号的私人雷达、每日推荐和自己创建或收藏的歌单。 | 播放需支持网易云的洛雪音源，不会因账号登录解锁会员音频。 |
 | QQ 音乐 | 入口默认隐藏。开启后，可用另一台手机的 QQ「扫一扫」扫描播放器内的二维码，不使用相册或长按识别。扫码受限时可切换微信扫码或 QQ 音乐官方网页登录。专区只读取该账号的「猜你喜欢」与「我的歌单」。 | 登录只读取当前账号资料和歌单；播放需支持 QQ 音乐的洛雪音源。 |
 | 酷狗专区 | 在 **设置 → 扩展功能 → 酷狗账号** 扫码或短信登录后，可搜索、看推荐歌单与合集，也可选择自动领取官方当日可领的免费权益。 | 用概念版账号直接播放，受账号权益限制；不走洛雪，不支持下载、导出或永久缓存。 |
-| 汽水音乐 | 在 **设置 → 扩展功能** 开启汽水专区后，可用抖音或汽水音乐 App 扫码、手机号验证码登录，查看账号资料和创建、收藏的歌单。 | 登录只读取账号目录，不解锁会员音频；播放或下载仍需支持汽水的洛雪音源。 |
+| 汽水音乐 | 在 **设置 → 扩展功能** 开启汽水专区后，可用抖音 App 扫码（按页面提示同意「汽水音乐车载版」授权）或手机号验证码登录，查看账号资料和创建、收藏的歌单。 | 登录只读取账号目录，不解锁会员音频；播放或下载仍需支持汽水的洛雪音源。 |
 | 电台 | 浏览国内广播，按地区、分类或台名进入列表；首页显示最近播放和内置网络台的前四项，点「全部」查看本机名单，顶部星标打开收藏。 | 网络台名单无需联网，收听仍连接直播源；其他国内广播目录免登录。进入列表或返回电台首页不中断播放，点击首页左上角退出即停止电台。 |
 
 ### 播放与个性化
 
 - **启动首页：** 在 **设置 → 播放与界面 → 启动首页** 从可见入口中选择，本地音乐为默认。下次全新打开时生效，从后台返回不跳页。已隐藏的入口不能选；如果隐藏了原先选好的首页，下次启动会打开本地音乐。
-- **扩展功能：** 在 **设置 → 扩展功能** 管理酷狗账号，并单独显示或隐藏网易云推荐、酷狗专区、QQ 音乐、汽水音乐和电台。QQ 音乐与汽水音乐默认关闭；隐藏入口不会退出账号或清除数据。汽水专区开启后可用抖音或汽水音乐 App 扫码、手机号验证码登录，查看账号资料与创建、收藏的歌单；登录不解锁会员音频。
+- **扩展功能：** 在 **设置 → 扩展功能** 管理酷狗账号，并单独显示或隐藏网易云推荐、酷狗专区、QQ 音乐、汽水音乐和电台。QQ 音乐与汽水音乐默认关闭；隐藏入口不会退出账号或清除数据。汽水专区开启后可用抖音 App 扫码、手机号验证码登录，查看账号资料与创建、收藏的歌单；登录不解锁会员音频。
 - **播放器：** 支持后台播放与媒体通知、多队列与重启恢复、Android Auto、均衡器、速度和音调调整。Material 3 界面可切换浅色／深色主题。优先读取本地音乐内嵌封面与歌词；没有内嵌歌词时，再按设置查找同目录或在线歌词，支持 LRC、TTML 等格式。
 - **本地 WMA：** 支持未加密的 WMA Standard、Pro 和 Lossless。系统未索引时，可在设置里添加文件所在的本机扫描目录（不新增权限）。首次播放在应用内生成 PCM WAV 缓存（最多 512 MiB），不会修改原文件或改变歌曲 ID，也不会清理正在读取的缓存。DRM、损坏或超限文件会提示原因。
 - **电台偏好：** 地区从电台首页选择，不需要定位权限。**设置 → 电台设置** 保留后台播放和自动重连选项；地区与分类不筛掉收藏。旧收藏保留，新国内电台收藏仅保存在本机，不混入桌面端的旧电台同步格式。
@@ -105,7 +105,7 @@ UI 与播放队列统一使用 `MediaMetadata`。平台信息放入 `source`、`
 - [LxSourceInstaller.kt](app/src/main/java/com/dd3boh/outertune/source/lx/LxSourceInstaller.kt)：本地／在线音源脚本导入与链接校验。
 - [KugouConcept.kt](app/src/main/java/com/dd3boh/outertune/source/kugou/KugouConcept.kt)：酷狗概念版账号与独立取流。
 - [NeteaseApi.kt](app/src/main/java/com/dd3boh/outertune/source/netease/NeteaseApi.kt)：网易云登录、账号资料与推荐内容。
-- [QishuiAccountApi.kt](app/src/main/java/com/dd3boh/outertune/source/qishui/QishuiAccountApi.kt)：汽水账号扫码／短信登录、资料与创建／收藏歌单。
+- [QishuiAccountApi.kt](app/src/main/java/com/dd3boh/outertune/source/qishui/QishuiAccountApi.kt)：汽水账号登录入口与账号资料、歌单读取；扫码协议在 [QishuiCarApi.kt](app/src/main/java/com/dd3boh/outertune/source/qishui/QishuiCarApi.kt) 与 [QishuiCarProtocol.kt](app/src/main/java/com/dd3boh/outertune/source/qishui/QishuiCarProtocol.kt)。
 - [PlaylistImporter.kt](app/src/main/java/com/dd3boh/outertune/source/playlist/PlaylistImporter.kt)：在线歌单识别、解析与元数据导入。
 - [LxPlaylistFile.kt](app/src/main/java/com/dd3boh/outertune/source/playlist/LxPlaylistFile.kt)：读取洛雪歌单文件，保留曲目顺序与逐曲平台信息。
 - [user-api-preload.js](app/src/main/assets/script/user-api-preload.js)：洛雪移动版 API 兼容桥接，不是默认音源脚本。

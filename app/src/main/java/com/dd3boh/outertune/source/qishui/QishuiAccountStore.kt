@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import java.util.UUID
 
 internal fun qishuiSessionId(cookie: String): String? {
@@ -31,9 +32,11 @@ internal class QishuiAccountStore private constructor(context: Context) {
     private val prefs = context.getSharedPreferences("qishui_account", Context.MODE_PRIVATE)
     // 登录设备身份独立于账号会话持久化；退出登录或会话损坏时不能清除。
     private val cipher = AccountCookieCipher("anhe.qishui.account.v1")
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     init {
         QishuiDeviceIdentity.load(prefs).also(QishuiAccountApi::useDeviceIdentity)
+        QishuiDeviceIdentity.bindCarPrefs(prefs)
     }
 
     private val changes = Mutex()
@@ -43,9 +46,15 @@ internal class QishuiAccountStore private constructor(context: Context) {
         changes.withLock {
             val encrypted = prefs.getString("session", null) ?: return@withLock
             try {
-                val cookie = cipher.open(encrypted)
-                // 加密 Cookie 自身带认证，恢复时只需确认仍含可用的 sessionid。
-                check(qishuiCookieHasSession(cookie))
+                val raw = cipher.open(encrypted)
+                // v2.0.81 之前保存的是裸 Cookie 字符串，升级后按旧格式兼容读取。
+                val credential = runCatching {
+                    json.decodeFromString(QishuiStoredCredential.serializer(), raw).toCredential()
+                }.getOrNull()
+                    ?: raw.takeIf { qishuiCookieHasSession(it) }?.let { cookie ->
+                        qishuiSessionId(cookie)?.let { QishuiCredential.Passport(cookie, it) }
+                    }
+                    ?: error("缺少有效会话")
                 val uid = prefs.getString("uid", null)?.takeIf { it.isNotBlank() } ?: error("缺少账号 ID")
                 val scopeId = prefs.getString("scope", null)?.takeIf { it.isNotBlank() } ?: error("缺少会话标记")
                 val profile = QishuiProfile(
@@ -55,7 +64,7 @@ internal class QishuiAccountStore private constructor(context: Context) {
                     douyinId = prefs.getString("douyin", "").orEmpty(),
                     isVip = prefs.getBoolean("vip", false),
                 )
-                _session.value = QishuiSession(cookie, profile, scopeId)
+                _session.value = QishuiSession(credential, profile, scopeId)
             } catch (_: Exception) {
                 clearAccountPrefs()
             }
@@ -71,11 +80,13 @@ internal class QishuiAccountStore private constructor(context: Context) {
         withContext(Dispatchers.IO) {
             initialized.join()
             if (profile.uid.isBlank()) return@withContext "汽水账号资料无效，请重新登录"
-            if (!qishuiCookieHasSession(credentials.cookie, credentials.sessionId)) {
+            if (!credentials.credential.isUsable()) {
                 return@withContext "登录凭证无效，请重新登录"
             }
             try {
-                val encrypted = cipher.seal(credentials.cookie)
+                val encrypted = cipher.seal(
+                    json.encodeToString(QishuiStoredCredential.serializer(), credentials.credential.toStored()),
+                )
                 changes.withLock {
                     currentCoroutineContext().ensureActive()
                     val scopeId = UUID.randomUUID().toString()
@@ -91,7 +102,7 @@ internal class QishuiAccountStore private constructor(context: Context) {
                             .putString("scope", scopeId)
                             .commit(),
                     )
-                    _session.value = QishuiSession(credentials.cookie, profile, scopeId)
+                    _session.value = QishuiSession(credentials.credential, profile, scopeId)
                 }
                 null
             } catch (error: CancellationException) {
@@ -132,4 +143,9 @@ internal class QishuiAccountStore private constructor(context: Context) {
             instance ?: QishuiAccountStore(context.applicationContext).also { instance = it }
         }
     }
+}
+
+private fun QishuiCredential.isUsable(): Boolean = when (this) {
+    is QishuiCredential.Car -> ticket.isNotBlank() && guardKey.isNotBlank() && deviceId.isNotBlank()
+    is QishuiCredential.Passport -> qishuiCookieHasSession(cookie, sessionId)
 }

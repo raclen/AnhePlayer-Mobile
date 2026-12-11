@@ -258,9 +258,9 @@ private fun QishuiLoginCard(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) { Text(if (login.busy) "请稍候…" else "生成登录二维码") }
                 } else {
-                    QishuiQrImage(login.qr.scanUrl)
+                    QishuiQrImage(login.qr.scanUrl, login.qr.qrcodeBase64)
                     Text(
-                        "打开抖音 App 或汽水音乐 App，使用扫一扫扫描二维码，并在手机上确认登录。",
+                        "打开抖音 App 使用扫一扫，按页面提示同意「汽水音乐车载版」授权即可登录。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -455,25 +455,36 @@ private fun QishuiAccountCard(
 }
 
 @Composable
-private fun QishuiQrImage(content: String) {
-    val image by produceState<QishuiQrImageState>(QishuiQrImageState(), content) {
+private fun QishuiQrImage(content: String, qrcodeBase64: String? = null) {
+    val image by produceState<QishuiQrImageState>(QishuiQrImageState(), content, qrcodeBase64) {
         value = withContext(Dispatchers.Default) {
             try {
-                val matrix = QRCodeWriter().encode(
-                    content,
-                    BarcodeFormat.QR_CODE,
-                    360,
-                    360,
-                    mapOf(EncodeHintType.CHARACTER_SET to "UTF-8", EncodeHintType.MARGIN to 2),
-                )
-                val pixels = IntArray(matrix.width * matrix.height) { index ->
-                    if (matrix[index % matrix.width, index / matrix.width]) android.graphics.Color.BLACK
-                    else android.graphics.Color.WHITE
+                // 优先展示上游官方二维码 PNG：车机 OpenSDK 与官方客户端同口径，识别率最高。
+                val upstream = qrcodeBase64?.let { raw ->
+                    runCatching {
+                        val bytes = android.util.Base64.decode(raw, android.util.Base64.DEFAULT)
+                        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    }.getOrNull()
                 }
-                QishuiQrImageState(
-                    bitmap = Bitmap.createBitmap(pixels, matrix.width, matrix.height, Bitmap.Config.ARGB_8888)
-                        .asImageBitmap(),
-                )
+                if (upstream != null) {
+                    QishuiQrImageState(bitmap = upstream.asImageBitmap())
+                } else {
+                    val matrix = QRCodeWriter().encode(
+                        content,
+                        BarcodeFormat.QR_CODE,
+                        360,
+                        360,
+                        mapOf(EncodeHintType.CHARACTER_SET to "UTF-8", EncodeHintType.MARGIN to 2),
+                    )
+                    val pixels = IntArray(matrix.width * matrix.height) { index ->
+                        if (matrix[index % matrix.width, index / matrix.width]) android.graphics.Color.BLACK
+                        else android.graphics.Color.WHITE
+                    }
+                    QishuiQrImageState(
+                        bitmap = Bitmap.createBitmap(pixels, matrix.width, matrix.height, Bitmap.Config.ARGB_8888)
+                            .asImageBitmap(),
+                    )
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {

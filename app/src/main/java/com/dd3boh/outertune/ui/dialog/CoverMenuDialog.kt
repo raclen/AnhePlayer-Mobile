@@ -1,12 +1,6 @@
 package com.dd3boh.outertune.ui.dialog
 
-import android.app.Activity
-import android.content.Intent
-import android.net.Uri
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -61,6 +56,8 @@ import com.dd3boh.outertune.extensions.isInternetConnected
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.source.lx.CoverResult
 import com.dd3boh.outertune.ui.component.CoverImage
+import com.dd3boh.outertune.ui.utils.LocalMediaSaveRequest
+import com.dd3boh.outertune.ui.utils.rememberLocalMediaSaver
 import com.dd3boh.outertune.utils.LocalArtworkHelper
 import com.dd3boh.outertune.utils.LocalMediaFileWriter
 import com.dd3boh.outertune.utils.LocalSaveOutcome
@@ -91,17 +88,22 @@ fun CoverMenuDialog(
     var showSearchSheet by rememberSaveable { mutableStateOf(false) }
     var showSearchResults by rememberSaveable { mutableStateOf(false) }
 
-    var pendingSaveMode by remember { mutableStateOf<PendingCoverSaveMode?>(null) }
-    var pendingMediaWrite by remember { mutableStateOf<LocalSaveOutcome.NeedsMediaWritePermission?>(null) }
+    val saver = rememberLocalMediaSaver()
 
     val localPath = mediaMetadata.localPath
-    val coverStatusText = remember(localPath, currentThumbnail) {
-        when {
-            localPath != null && LocalArtworkHelper.hasEmbeddedPicture(localPath) -> "内嵌封面（离线可用）"
-            localPath != null && LocalArtworkHelper.findSidecarCoverFile(localPath) != null -> "同目录本地图片（离线可用）"
-            OfflineMediaAssetStore.isManagedCoverPath(context, currentThumbnail) -> "已离线保存至应用私有目录"
-            currentThumbnail?.startsWith("http") == true -> "在线封面链接（建议保存至本地）"
-            else -> "暂无封面"
+    val coverPath = currentThumbnail
+    val coverStatusText by produceState("正在检查封面…", localPath, coverPath) {
+        value = withContext(Dispatchers.IO) {
+            when {
+                runCatching { OfflineMediaAssetStore.isManagedCoverPath(context, coverPath) }.getOrDefault(false) ->
+                    "已离线保存至应用私有目录"
+                localPath != null && runCatching { LocalArtworkHelper.hasEmbeddedPicture(localPath) }.getOrDefault(false) ->
+                    "内嵌封面（离线可用）"
+                localPath != null && runCatching { LocalArtworkHelper.findSidecarCoverFile(localPath) != null }.getOrDefault(false) ->
+                    "同目录本地图片（离线可用）"
+                coverPath?.startsWith("http") == true -> "在线封面链接（建议保存至本地）"
+                else -> "暂无封面"
+            }
         }
     }
 
@@ -112,104 +114,44 @@ fun CoverMenuDialog(
         onCoverUpdated(newThumb)
     }
 
-    fun handleSaveOutcome(mode: PendingCoverSaveMode, outcome: LocalSaveOutcome, onNeedSaf: (Uri?) -> Unit, onNeedMediaWrite: (LocalSaveOutcome.NeedsMediaWritePermission) -> Unit) {
-        when (outcome) {
-            is LocalSaveOutcome.Success -> {
-                if (mode == PendingCoverSaveMode.EMBED && localPath != null) {
-                    applyLocalSavedCover(localPath)
-                    Toast.makeText(context, "封面已写入音频标签", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(context, "封面已保存到同目录：${File(outcome.locationDescription).name}", Toast.LENGTH_SHORT).show()
-                }
-            }
-            is LocalSaveOutcome.NeedsDirectoryPermission -> onNeedSaf(outcome.initialUri)
-            is LocalSaveOutcome.NeedsMediaWritePermission -> onNeedMediaWrite(outcome)
-            is LocalSaveOutcome.Failure -> {
-                Toast.makeText(context, outcome.reason, Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-
-    var safLauncherCallback by remember { mutableStateOf<((Uri?) -> Unit)?>(null) }
-    val directoryPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { treeUri ->
-        if (treeUri != null) {
-            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            runCatching { context.contentResolver.takePersistableUriPermission(treeUri, flags) }
-            safLauncherCallback?.invoke(treeUri)
-        } else {
-            Toast.makeText(context, "未授权目录写权限，已取消保存", Toast.LENGTH_SHORT).show()
-        }
-        safLauncherCallback = null
-    }
-
-    val mediaWriteLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        val pending = pendingMediaWrite ?: return@rememberLauncherForActivityResult
-        pendingMediaWrite = null
-        coroutineScope.launch {
-            isWorking = true
-            val ok = if (result.resultCode == Activity.RESULT_OK) {
-                LocalMediaFileWriter.commitStagedToUri(context, pending.stagedFile, pending.targetUri, localPath)
-            } else {
-                pending.stagedFile.delete()
-                false
-            }
-            isWorking = false
-            if (ok && localPath != null) {
-                applyLocalSavedCover(localPath)
-                Toast.makeText(context, "封面已写入音频标签", Toast.LENGTH_SHORT).show()
-            } else if (result.resultCode != Activity.RESULT_OK) {
-                Toast.makeText(context, "未授予文件修改权限", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(context, "写入音频标签失败", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-
     fun triggerSaveCover(mode: PendingCoverSaveMode) {
         if (localPath.isNullOrBlank()) {
             Toast.makeText(context, "仅支持有本地音频路径的歌曲", Toast.LENGTH_SHORT).show()
             return
         }
-        pendingSaveMode = mode
-        coroutineScope.launch {
-            isWorking = true
-            val resolved = LocalMediaFileWriter.resolveCoverBytes(
-                context = context,
-                songId = mediaMetadata.id,
-                localPath = localPath,
-                thumbnailUrl = currentThumbnail,
-            )
-            if (resolved == null) {
-                isWorking = false
-                Toast.makeText(context, "暂无可用封面，请先搜索并选择一张封面", Toast.LENGTH_SHORT).show()
-                return@launch
-            }
-            val (bytes, mimeType) = resolved
-            val outcome = when (mode) {
-                PendingCoverSaveMode.SIDECAR -> LocalMediaFileWriter.saveCoverSidecar(context, localPath, bytes, mimeType)
-                PendingCoverSaveMode.EMBED -> LocalMediaFileWriter.embedCoverIntoAudio(context, localPath, bytes, mimeType)
-            }
-            isWorking = false
-            handleSaveOutcome(
-                mode = mode,
-                outcome = outcome,
-                onNeedSaf = { initialUri ->
-                    safLauncherCallback = { granted ->
-                        if (granted != null) triggerSaveCover(mode)
+        val thumbnail = currentThumbnail
+        var cover: Pair<ByteArray, String>? = null
+        saver.save(
+            LocalMediaSaveRequest(
+                write = write@{
+                    val resolved = cover ?: LocalMediaFileWriter.resolveCoverBytes(context, mediaMetadata.id, localPath, thumbnail)
+                        ?: return@write LocalSaveOutcome.Failure("暂无可用封面，请先搜索并选择一张封面")
+                    cover = resolved
+                    val (bytes, mimeType) = resolved
+                    when (mode) {
+                        PendingCoverSaveMode.SIDECAR -> LocalMediaFileWriter.saveCoverSidecar(context, localPath, bytes, mimeType)
+                        PendingCoverSaveMode.EMBED -> LocalMediaFileWriter.embedCoverIntoAudio(context, localPath, bytes, mimeType)
                     }
-                    Toast.makeText(context, "请授权歌曲所在文件夹写权限", Toast.LENGTH_SHORT).show()
-                    directoryPickerLauncher.launch(initialUri)
                 },
-                onNeedMediaWrite = { req ->
-                    pendingMediaWrite = req
-                    mediaWriteLauncher.launch(IntentSenderRequest.Builder(req.pendingIntent.intentSender).build())
+                keepInApp = keep@{
+                    val (bytes, mimeType) = cover ?: return@keep false
+                    val saved = withContext(Dispatchers.IO) {
+                        OfflineMediaAssetStore.saveCoverBytes(context, mediaMetadata.id, localPath, bytes, mimeType)
+                    } ?: return@keep false
+                    applyLocalSavedCover(saved.absolutePath)
+                    true
                 },
-            )
-        }
+                onSaved = { outcome ->
+                    if (mode == PendingCoverSaveMode.EMBED) {
+                        applyLocalSavedCover(localPath)
+                        Toast.makeText(context, "封面已写入音频标签", Toast.LENGTH_SHORT).show()
+                    } else {
+                        val name = File(outcome.locationDescription).name
+                        Toast.makeText(context, "封面已保存到同目录：$name", Toast.LENGTH_SHORT).show()
+                    }
+                },
+            ),
+        )
     }
 
     val (titleField, onTitleFieldChange) = rememberSaveable(showSearchSheet, stateSaver = TextFieldValue.Saver) {
@@ -409,7 +351,7 @@ fun CoverMenuDialog(
         HorizontalDivider()
         Spacer(Modifier.height(12.dp))
 
-        if (isWorking) {
+        if (isWorking || saver.isBusy) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,

@@ -1,7 +1,7 @@
 package com.dd3boh.outertune.ui.screens.settings.fragments
 
-import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -70,6 +70,8 @@ import com.dd3boh.outertune.ui.component.button.ResizableIconButton
 import com.dd3boh.outertune.ui.dialog.ActionPromptDialog
 import com.dd3boh.outertune.ui.dialog.DefaultDialog
 import com.dd3boh.outertune.ui.dialog.InfoLabel
+import com.dd3boh.outertune.ui.utils.persistWritableDirectory
+import com.dd3boh.outertune.ui.utils.tryLaunchStorageAccess
 import com.dd3boh.outertune.utils.dlCoroutine
 import com.dd3boh.outertune.utils.formatFileSize
 import com.dd3boh.outertune.utils.rememberPreference
@@ -86,6 +88,9 @@ fun ColumnScope.DownloadsFrag() {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val downloadUtil = LocalDownloadUtil.current
+
+    fun displayDirectory(uri: Uri): String =
+        runCatching { absoluteFilePathFromUri(context, uri) }.getOrNull() ?: uri.toString()
 
     val (downloadPath, onDownloadPathChange) = rememberPreference(DownloadPathKey, "")
     val (scanPaths, onScanPathsChange) = rememberPreference(ScanPathsKey, defaultValue = "")
@@ -122,8 +127,7 @@ fun ColumnScope.DownloadsFrag() {
     PreferenceEntry(
         title = { Text(stringResource(R.string.dl_main_path_title)) },
         description = if (downloadPath != "") {
-            uriListFromString(downloadPath).firstOrNull()
-                ?.let { absoluteFilePathFromUri(context, it) } ?: downloadPath
+            uriListFromString(downloadPath).firstOrNull()?.let(::displayDirectory) ?: downloadPath
         } else {
             stringResource(R.string.dl_main_path_builtin_default)
         },
@@ -299,14 +303,10 @@ fun ColumnScope.DownloadsFrag() {
             val dirPickerLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenDocumentTree()
             ) { uri ->
-                if (tempFilePath.toString() == uri.toString()) return@rememberLauncherForActivityResult
-                if (uri?.path != null) {
-                    // Take persistable URI permission
-                    val contentResolver = context.contentResolver
-                    val takeFlags: Int = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                    contentResolver.takePersistableUriPermission(uri, takeFlags)
-
+                if (uri != null && context.persistWritableDirectory(uri)) {
                     tempFilePath = uri
+                } else if (uri != null) {
+                    Toast.makeText(context, "未获得目录读写权限，请选择可写的目录或恢复默认", Toast.LENGTH_LONG).show()
                 }
             }
 
@@ -336,7 +336,7 @@ fun ColumnScope.DownloadsFrag() {
             ) {
                 tempFilePath?.let {
                     Text(
-                        text = absoluteFilePathFromUri(context, it) ?: it.toString(),
+                        text = displayDirectory(it),
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(8.dp)
                     )
@@ -345,7 +345,11 @@ fun ColumnScope.DownloadsFrag() {
 
             // add folder button
             Column {
-                Button(onClick = { dirPickerLauncher.launch(null) }) {
+                Button(onClick = {
+                    if (!dirPickerLauncher.tryLaunchStorageAccess(null)) {
+                        Toast.makeText(context, "无法打开系统目录选择器，请恢复默认下载目录", Toast.LENGTH_LONG).show()
+                    }
+                }) {
                     Text(stringResource(R.string.scan_paths_add_folder))
                 }
 
@@ -474,11 +478,11 @@ fun ColumnScope.DownloadsFrag() {
                 ActivityResultContracts.OpenDocumentTree()
             ) { uri ->
                 if (uri == null) return@rememberLauncherForActivityResult
-                if (tempScanPaths.any { it.toString() == uri.toString() }) return@rememberLauncherForActivityResult
-                val contentResolver = context.contentResolver
-                val takeFlags: Int = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                contentResolver.takePersistableUriPermission(uri, takeFlags)
-                tempScanPaths.add(uri)
+                if (context.persistWritableDirectory(uri)) {
+                    if (uri !in tempScanPaths) tempScanPaths.add(uri)
+                } else {
+                    Toast.makeText(context, "未获得目录读写权限", Toast.LENGTH_LONG).show()
+                }
             }
 
             // folders list
@@ -501,7 +505,7 @@ fun ColumnScope.DownloadsFrag() {
                             .background(if (valid) Color.Transparent else MaterialTheme.colorScheme.errorContainer)
                             .clickable { }) {
                         Text(
-                            text = absoluteFilePathFromUri(context, tmpPath) ?: tmpPath.toString(),
+                            text = displayDirectory(tmpPath),
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier
                                 .weight(1f)
@@ -523,7 +527,11 @@ fun ColumnScope.DownloadsFrag() {
 
             // add folder button
             Column {
-                Button(onClick = { dirPickerLauncher.launch(null) }) {
+                Button(onClick = {
+                    if (!dirPickerLauncher.tryLaunchStorageAccess(null)) {
+                        Toast.makeText(context, "无法打开系统目录选择器", Toast.LENGTH_LONG).show()
+                    }
+                }) {
                     Text(stringResource(R.string.scan_paths_add_folder))
                 }
 

@@ -19,15 +19,18 @@ import com.dd3boh.outertune.playback.downloadManager.DownloadEvent
 import com.dd3boh.outertune.playback.downloadManager.DownloadHttpException
 import com.dd3boh.outertune.playback.downloadManager.DownloadInvalidContentException
 import com.dd3boh.outertune.playback.downloadManager.DownloadManagerOt
+import com.dd3boh.outertune.playback.downloadManager.DownloadStorageException
+import com.dd3boh.outertune.playback.downloadManager.canReconcileDownloadScan
+import com.dd3boh.outertune.playback.downloadManager.withDownloadStorageAccess
 import com.dd3boh.outertune.source.lx.LxSourceRuntime
 import com.dd3boh.outertune.utils.dataStore
 import com.dd3boh.outertune.utils.dlCoroutine
 import com.dd3boh.outertune.utils.get
 import com.dd3boh.outertune.utils.reportException
-import com.dd3boh.outertune.utils.scanners.InvalidAudioFileException
 import com.dd3boh.outertune.utils.scanners.fileFromUri
 import com.dd3boh.outertune.utils.scanners.uriListFromString
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -148,7 +151,13 @@ class DownloadUtil @Inject constructor(
 
     fun clearDownloads() {
         downloadMgr.cancelAll()
-        localMgr.getAvailableFiles(false).keys.forEach(localMgr::deleteFile)
+        val files = try {
+            localMgr.getAvailableFiles(false)
+        } catch (error: DownloadStorageException) {
+            Log.w(tag, error.message.orEmpty())
+            return
+        }
+        files.keys.forEach(localMgr::deleteFile)
         downloads.value = emptyMap()
         database.transaction {
             removeAllDownloadedSongs()
@@ -170,29 +179,22 @@ class DownloadUtil @Inject constructor(
         try {
             val now = LocalDateTime.now()
             val discovered = mutableMapOf<String, LocalDateTime>()
-            val availableFiles = localMgr.getAvailableFiles(false)
             val existingBeforeScan = database.downloadedOrQueuedSongs().first()
+            val availableFiles = localMgr.getAvailableFiles(false)
 
-            // 目录权限暂时失效或目录尚未初始化时不要清空数据库，否则下载列表会瞬间消失。
-            if (!localMgr.isReady) return
             // 扫描结果为空通常意味着 SAF 临时权限/IO 异常；保留已有记录等待下次扫描。
-            if (availableFiles.isEmpty() && existingBeforeScan.isNotEmpty()) {
-                val activeDownloads = downloads.value.filterValues { it == STATE_DOWNLOADING }
-                downloads.value = activeDownloads + existingBeforeScan
-                    .filter { it.song.dateDownload != null }
-                    .associate { it.song.id to it.song.dateDownload!! }
+            if (!canReconcileDownloadScan(availableFiles.keys, existingBeforeScan.map { it.song.id }.toSet())) {
+                restoreDownloadRecords()
                 return
             }
 
             availableFiles.forEach { (mediaId, uri) ->
-                try {
-                    val file = fileFromUri(context, uri)
-                        ?: throw InvalidAudioFileException("无法访问下载文件")
-                    database.registerDownloadSong(mediaId, now, file.absolutePath)
-                    discovered[mediaId] = now
-                } catch (error: InvalidAudioFileException) {
-                    reportException(error)
+                val localPath = withDownloadStorageAccess {
+                    // 车机 provider 不一定有可还原的物理路径，保留已扫描到的文档 URI。
+                    fileFromUri(context, uri)?.absolutePath ?: uri.toString()
                 }
+                database.registerDownloadSong(mediaId, now, localPath)
+                discovered[mediaId] = now
             }
 
             val activeDownloads = downloads.value
@@ -204,6 +206,11 @@ class DownloadUtil @Inject constructor(
                     .forEach { removeDownloadSong(it.song.id) }
             }
             downloads.value = activeDownloads + discovered
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w(tag, "下载扫描未完成，保留已有记录")
+            restoreDownloadRecords()
         } finally {
             isProcessingDownloads.value = false
         }
@@ -215,23 +222,33 @@ class DownloadUtil @Inject constructor(
         try {
             val activeDownloads = downloads.value.filterValues { it == STATE_DOWNLOADING }
             val databaseDownloads = database.downloadedOrQueuedSongs().first()
-            val foundIds = if (!localMgr.isReady) {
-                emptySet()
-            } else {
-                localMgr.getAvailableFiles(false).keys
+            val foundIds = localMgr.getAvailableFiles(false).keys
+            if (!canReconcileDownloadScan(foundIds, databaseDownloads.map { it.song.id }.toSet())) {
+                restoreDownloadRecords()
+                return
             }
-            if (localMgr.isReady) {
-                val missing = databaseDownloads.filter {
-                    it.song.dateDownload != null && it.song.id !in foundIds && downloads.value[it.song.id] != STATE_DOWNLOADING
-                }
-                database.transaction { missing.forEach { removeDownloadSong(it.song.id) } }
+            val missing = databaseDownloads.filter {
+                it.song.dateDownload != null && it.song.id !in foundIds && downloads.value[it.song.id] != STATE_DOWNLOADING
             }
+            database.transaction { missing.forEach { removeDownloadSong(it.song.id) } }
             downloads.value = activeDownloads + databaseDownloads
-                .filter { it.song.dateDownload != null && (!localMgr.isReady || it.song.id in foundIds) }
+                .filter { it.song.dateDownload != null && it.song.id in foundIds }
                 .associate { it.song.id to it.song.dateDownload!! }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            Log.w(tag, "下载重扫未完成，保留已有记录")
+            restoreDownloadRecords()
         } finally {
             isProcessingDownloads.value = false
         }
+    }
+
+    private suspend fun restoreDownloadRecords() {
+        val stored = database.downloadedOrQueuedSongs().first()
+            .mapNotNull { song -> song.song.dateDownload?.let { song.song.id to it } }
+            .toMap()
+        downloads.update { stored + it.filterValues { date -> date == STATE_DOWNLOADING } }
     }
 
     private fun enqueueDownload(song: MediaMetadata) {
@@ -242,16 +259,6 @@ class DownloadUtil @Inject constructor(
             return
         }
         if (downloads.value.containsKey(song.id)) return
-        // 下载目录没设置时直接报错，不然要等解析完、下完才在保存阶段失败
-        if (!localMgr.isReady) {
-            failedDownloadRequests[song.id] = song
-            reportDownloadFailure(
-                mediaId = song.id,
-                title = song.title,
-                reason = context.getString(R.string.download_error_no_directory),
-            )
-            return
-        }
         if (song.source == null) {
             // 没有可用的音源信息：以前这里是静默 return，用户点下载毫无反应
             failedDownloadRequests[song.id] = song
@@ -275,6 +282,8 @@ class DownloadUtil @Inject constructor(
         CoroutineScope(dlCoroutine).launch {
             try {
                 check(com.dd3boh.outertune.source.SourceCapabilities.canDownload(pending.song)) { "该来源不支持下载" }
+                // provider 可写性检查只在 IO 协程中执行，保存时仍再次检查拔盘/权限变化。
+                localMgr.ensureWritable()
                 database.transaction { insert(pending.song) }
                 val quality = pending.currentQuality
                 val audio = LxSourceRuntime.resolveAudio(pending.song, qualityOverride = quality)
@@ -287,7 +296,9 @@ class DownloadUtil @Inject constructor(
                     fileExtension = downloadFileExtension(audio.quality),
                 )
             } catch (error: Throwable) {
-                reportException(error)
+                if (error is CancellationException && error !is TimeoutCancellationException) throw error
+                // 存储异常的 cause 可能携带 provider 路径或私有 hints，不发往诊断日志。
+                if (error !is DownloadStorageException && error !is SecurityException) reportException(error)
                 if (!retryDownload(mediaId, error)) markDownloadFailed(mediaId, error)
             }
         }
@@ -314,14 +325,11 @@ class DownloadUtil @Inject constructor(
     private suspend fun handleDownloadSuccess(event: DownloadEvent.Success) {
         val (mediaId, uri, metadataWarning) = event
         val downloadedAt = LocalDateTime.now()
-        val file = fileFromUri(context, uri)
+        // 保存已经成功，物理路径还原失败不能让事件收集协程退出。
+        val localPath = runCatching { fileFromUri(context, uri)?.absolutePath }.getOrNull() ?: uri.toString()
         val pending = pendingDownloadRequests.remove(mediaId)
         database.transaction {
-            if (file != null) {
-                registerDownloadSong(mediaId, downloadedAt, file.absolutePath)
-            } else {
-                updateDownloadStatus(mediaId, downloadedAt)
-            }
+            registerDownloadSong(mediaId, downloadedAt, localPath)
         }
         downloads.update { it + (mediaId to downloadedAt) }
         // 实际音质与请求不一致（降档回退）时如实告知，避免用户误以为拿到了所选音质
@@ -382,6 +390,8 @@ class DownloadUtil @Inject constructor(
     /** 把异常翻译成用户能看懂的原因 */
     private fun describeDownloadError(error: Throwable?): String = when {
         error == null -> context.getString(R.string.download_error_unknown)
+        error is DownloadStorageException -> error.message.orEmpty()
+        error is SecurityException -> DownloadStorageException.PERMISSION_MESSAGE
         error is DownloadHttpException ->
             if (error.responseCode == HTTP_NOT_FOUND) {
                 // 已经把所有音质都试过了
@@ -420,6 +430,7 @@ class DownloadUtil @Inject constructor(
      * HTTP 401/403/410（直链过期）时保持音质、重新解析地址后重试一次。
      */
     private fun retryDownload(mediaId: String, error: Throwable): Boolean {
+        if (error is DownloadStorageException || error is SecurityException) return false
         val pending = pendingDownloadRequests[mediaId] ?: return false
 
         if (error is DownloadHttpException && error.responseCode in EXPIRED_DIRECT_LINK_CODES) {

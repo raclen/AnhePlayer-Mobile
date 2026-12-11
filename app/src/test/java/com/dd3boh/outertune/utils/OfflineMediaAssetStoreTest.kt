@@ -7,6 +7,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.nio.file.Files
 
 class OfflineMediaAssetStoreTest {
@@ -51,6 +52,36 @@ class OfflineMediaAssetStoreTest {
             val found = OfflineMediaAssetStore.findCoverFileInDir(dir, "LS_new", path)
             assertNotNull(found)
             assertArrayEquals(pngBytes, found!!.readBytes())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `unavailable private directory returns a save failure instead of throwing`() {
+        val blockedDir = Files.createTempFile("offline_blocked", ".tmp").toFile()
+        try {
+            val cover = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1)
+            assertNull(OfflineMediaAssetStore.saveCoverBytesToDir(blockedDir, "song", null, cover))
+            assertNull(OfflineMediaAssetStore.saveLyricsToDir(blockedDir, "song", null, "[00:00.00]歌词"))
+        } finally {
+            blockedDir.delete()
+        }
+    }
+
+    @Test
+    fun `failed cover replacement preserves the previous cover and leaves no staging file`() {
+        val dir = Files.createTempDirectory("offline_cover_rollback").toFile()
+        try {
+            val jpg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1)
+            val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+            val original = OfflineMediaAssetStore.saveCoverBytesToDir(dir, "song", null, jpg)!!
+            val blockedTarget = File(dir, "${original.nameWithoutExtension}.png")
+            assertTrue(blockedTarget.mkdir())
+
+            assertNull(OfflineMediaAssetStore.saveCoverBytesToDir(dir, "song", null, png))
+            assertArrayEquals(jpg, OfflineMediaAssetStore.findCoverFileInDir(dir, "song", null)?.readBytes())
+            assertEquals(setOf(original.name, blockedTarget.name), dir.list().orEmpty().toSet())
         } finally {
             dir.deleteRecursively()
         }

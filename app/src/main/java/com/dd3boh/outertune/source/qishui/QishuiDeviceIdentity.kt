@@ -16,8 +16,10 @@ internal data class QishuiDeviceIdentity(
     companion object {
         private const val KEY_DEVICE = "passport_device_id"
         private const val KEY_INSTALL = "passport_install_id"
+        private const val KEY_CAR_DEVICE = "car_device_id"
         private val DEVICE_PATTERN = Regex("[1-9][0-9]{15}")
         private val INSTALL_PATTERN = Regex("[1-9][0-9]{14}")
+        private val CAR_DEVICE_PATTERN = Regex("[1-9][0-9]{18}")
 
         fun load(prefs: SharedPreferences): QishuiDeviceIdentity {
             val device = prefs.getString(KEY_DEVICE, null)?.takeIf(DEVICE_PATTERN::matches)
@@ -35,6 +37,28 @@ internal data class QishuiDeviceIdentity(
             deviceId = randomDigits(16),
             installId = randomDigits(15),
         )
+
+        /**
+         * 车机开放平台的 19 位 device_id：服务端按它做设备级限流与凭据绑定，
+         * 必须跨登录、跨启动复用。由 [QishuiAccountStore] 注入账号偏好。
+         */
+        @Volatile
+        private var carPrefs: SharedPreferences? = null
+
+        internal fun bindCarPrefs(prefs: SharedPreferences) {
+            carPrefs = prefs
+        }
+
+        fun carDeviceId(prefs: SharedPreferences? = carPrefs): String {
+            prefs?.getString(KEY_CAR_DEVICE, null)?.takeIf(CAR_DEVICE_PATTERN::matches)?.let { return it }
+            val generated = buildString(19) {
+                val random = SecureRandom()
+                append(random.nextInt(9) + 1)
+                repeat(18) { append(random.nextInt(10)) }
+            }
+            prefs?.edit()?.putString(KEY_CAR_DEVICE, generated)?.apply()
+            return generated
+        }
 
         /** 首位非 0 的纯数字编号，与官方 PC 客户端形态一致。 */
         private fun randomDigits(length: Int): String {

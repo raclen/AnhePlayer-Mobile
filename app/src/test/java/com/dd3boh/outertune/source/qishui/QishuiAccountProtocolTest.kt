@@ -21,12 +21,7 @@ class QishuiAccountProtocolTest {
     private fun json(body: String): JsonObject = lxJson.parseToJsonElement(body).jsonObject
 
     @Test
-    fun buildsOfficialScanPageUrlAndNormalizesMobile() {
-        val scan = QishuiAccountApi.buildScanUrl("a b+c")
-        assertTrue(scan.startsWith("https://bff-pc.qishui.com/light/invoke/scan_login?"))
-        assertTrue(scan.contains("token=a%20b%2Bc"))
-        assertTrue(scan.contains("os=Windows"))
-        assertTrue(scan.contains("computer_name=AnhePlayer"))
+    fun normalizesMobileForPassportSms() {
         assertEquals("+86 13800138000", QishuiAccountApi.normalizeMobile("138 0013 8000"))
         assertEquals("+86 13800138000", QishuiAccountApi.normalizeMobile("86 13800138000"))
         assertNull(QishuiAccountApi.normalizeMobile("12345"))
@@ -34,33 +29,32 @@ class QishuiAccountProtocolTest {
     }
 
     @Test
-    fun keepsOfficialQrPayloadAndEncodesSmsFields() {
-        val official = "https://bff-pc.qishui.com/ucenter_web/app/sdk-next?device_platform=PC&qr_source_aid=386088&token=abc"
-        assertEquals(official, QishuiAccountApi.officialScanUrl(official))
-        assertNull(QishuiAccountApi.officialScanUrl("https://evil.example/scan?token=abc"))
-        assertNull(QishuiAccountApi.officialScanUrl("http://bff-pc.qishui.com/scan?token=abc"))
-        assertNull(QishuiAccountApi.officialScanUrl("https://bff-pc.qishui.com/scan"))
-        assertEquals("3731", QishuiAccountApi.xor5Hex("24"))
-        assertEquals("3d332534363d", QishuiAccountApi.xor5Hex("86 138"))
+    fun parsesCarProfileAndPlaylists() {
+        val profile = QishuiAccountResponses.profileFromCar(
+            json("""{"my_info":{"id":"42","nickname":"风宝","is_vip":true,"avatar_url":"https://cdn.example/a.jpg"}}"""),
+        )
+        assertEquals("42", profile.uid)
+        assertEquals("风宝", profile.nickname)
+        assertTrue(profile.isVip)
+        val playlist = QishuiAccountResponses.carPlaylist(
+            json(
+                """{"base_info":{"id":"p1","title":"我的歌单"},
+                "relation_info":{"owner":{"nickname":"风宝"}},
+                "display_info":{"url_cover":{"urls":["https://p3-luna.douyinpic.com/img/"],"uri":"cover"}},
+                "resource_cnt":{"track_cnt":12}}""",
+            ),
+        )
+        assertEquals("p1", playlist?.id)
+        assertEquals("我的歌单", playlist?.name)
+        assertEquals(12, playlist?.songCount)
+        assertEquals("风宝", playlist?.creator)
+        assertEquals(LxSearchSource.QISHUI, playlist?.source)
     }
 
     @Test
-    fun decidesQrStatesWithoutEchoingUpstreamText() {
-        fun state(body: String) = QishuiAccountApi.decideQrStatus(json(body))
-        assertEquals(QishuiQrStatus.WAITING, state("""{"status":"new"}""").status)
-        assertEquals(QishuiQrStatus.SCANNED, state("""{"status":"2"}""").status)
-        assertEquals(QishuiQrStatus.CONFIRMED, state("""{"status":"3"}""").status)
-        assertEquals(QishuiQrStatus.EXPIRED, state("""{"status":"expired"}""").status)
-        assertTrue(state("""{"status":"refused"}""").message.contains("拒绝"))
-        assertEquals(QishuiQrStatus.FAILED, state("""{"status":"error","error_code":5}""").status)
-        val mfa = state("""{"status":"new","error_code":2046}""")
-        assertEquals(QishuiQrStatus.SCANNED, mfa.status)
-        assertTrue(mfa.message.contains("二次验证"))
-        val throttled = state("""{"status":"new","error_code":7}""")
-        assertEquals(QishuiQrStatus.WAITING, throttled.status)
-        assertTrue(throttled.throttled)
-        val failed = state("""{"status":"failed","description":"private-token"}""")
-        assertFalse(failed.message.contains("private-token"))
+    fun encodesSmsFieldXor5() {
+        assertEquals("3731", QishuiAccountApi.xor5Hex("24"))
+        assertEquals("3d332534363d", QishuiAccountApi.xor5Hex("86 138"))
     }
 
     @Test

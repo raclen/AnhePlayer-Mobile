@@ -31,11 +31,7 @@ internal object UpdateApkValidator {
             val actual = digest.digest().joinToString("") { "%02x".format(it) }
             if (actual != expected) throw UpdateDownloadException("安装包校验失败，请重新下载")
         }
-        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            PackageManager.GET_SIGNING_CERTIFICATES
-        } else {
-            PackageManager.GET_SIGNATURES
-        }
+        val flags = signatureQueryFlags(Build.VERSION.SDK_INT)
         val manager = context.packageManager
         val archive = manager.getPackageArchiveInfo(file.absolutePath, flags)
             ?: throw UpdateDownloadException("安装包无法识别，请重新下载")
@@ -49,28 +45,42 @@ internal object UpdateApkValidator {
         ) {
             throw UpdateDownloadException("安装包版本不匹配，请重新检查更新")
         }
-        if (!signaturesMatch(installed, archive)) {
-            throw UpdateDownloadException("安装包签名与当前应用不一致，无法覆盖安装")
+        when (compareSignatures(installed, archive)) {
+            UpdateSignatureComparison.MATCH -> Unit
+            UpdateSignatureComparison.MISMATCH ->
+                throw UpdateDownloadException("安装包签名与当前应用不一致，无法覆盖安装")
+            UpdateSignatureComparison.UNAVAILABLE ->
+                throw UpdateDownloadException("无法读取可靠的应用签名信息，暂时无法验证覆盖安装")
         }
     }
 
     @Suppress("DEPRECATION")
-    private fun signaturesMatch(installed: PackageInfo, archive: PackageInfo): Boolean {
+    internal fun signatureQueryFlags(sdkInt: Int): Int =
+        if (sdkInt >= Build.VERSION_CODES.P) {
+            // AOSP Android 9/10 解析 APK 时仍靠 GET_SIGNATURES 触发证书收集，两个标志必须同时传入。
+            PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+
+    @Suppress("DEPRECATION")
+    private fun compareSignatures(installed: PackageInfo, archive: PackageInfo): UpdateSignatureComparison {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val current = installed.signingInfo ?: return false
-            val next = archive.signingInfo ?: return false
-            val currentSigners = current.apkContentsSigners.map { it.toCharsString() }.toSet()
-            if (currentSigners.isEmpty()) return false
-            return if (current.hasMultipleSigners() || next.hasMultipleSigners()) {
-                currentSigners == next.apkContentsSigners.map { it.toCharsString() }.toSet()
-            } else {
-                // 支持系统认可的签名轮换，不接受与已安装证书毫无关联的安装包。
-                val history = next.signingCertificateHistory?.map { it.toCharsString() }.orEmpty()
-                currentSigners.all { it in history }
-            }
+            // 旧接口在轮换后可能只返回最旧证书，现代数据缺失时不能据此放行。
+            return compareUpdateSignatures(modernCertificates(installed), modernCertificates(archive))
         }
         val current = installed.signatures?.map { it.toCharsString() }?.toSet().orEmpty()
         val next = archive.signatures?.map { it.toCharsString() }?.toSet().orEmpty()
-        return current.isNotEmpty() && current == next
+        return compareLegacyUpdateSignatures(current, next)
+    }
+
+    private fun modernCertificates(info: PackageInfo): UpdateSigningCertificates? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+        val signingInfo = info.signingInfo ?: return null
+        return UpdateSigningCertificates(
+            signers = signingInfo.apkContentsSigners?.map { it.toCharsString() }?.toSet().orEmpty(),
+            hasMultipleSigners = signingInfo.hasMultipleSigners(),
+            history = signingInfo.signingCertificateHistory?.map { it.toCharsString() }?.toSet().orEmpty(),
+        )
     }
 }

@@ -114,9 +114,9 @@ internal class QishuiMusicViewModel @Inject constructor(application: Application
         loadJob = viewModelScope.launch {
             try {
                 val page = if (tab == QishuiMusicTab.CREATED) {
-                    QishuiAccountApi.playlists(session.cookie).getOrThrow()
+                    QishuiAccountApi.playlists(session.credential).getOrThrow()
                 } else {
-                    QishuiAccountApi.collectedPlaylists(session.cookie).getOrThrow()
+                    QishuiAccountApi.collectedPlaylists(session.credential).getOrThrow()
                 }
                 currentCoroutineContext().ensureActive()
                 if (account.session.value !== session) return@launch
@@ -151,10 +151,10 @@ internal class QishuiMusicViewModel @Inject constructor(application: Application
                         qr = ticket,
                         busy = false,
                         polling = true,
-                        message = "请使用抖音 App 或汽水音乐 App 扫码",
+                        message = "请使用抖音 App 扫码，确认「汽水音乐车载版」授权",
                     )
                 }
-                val lifespan = (ticket.expiresAt - System.currentTimeMillis()).coerceIn(0, 180_000)
+                val lifespan = (ticket.expiresAt - System.currentTimeMillis()).coerceIn(0, 300_000)
                 val deadline = SystemClock.elapsedRealtime() + lifespan
                 var failures = 0
                 var pollDelay = 2_500L
@@ -174,8 +174,23 @@ internal class QishuiMusicViewModel @Inject constructor(application: Application
                                     it.copy(message = check.message.ifBlank { "等待扫码" })
                                 }
                             }
-                            QishuiQrStatus.SCANNED, QishuiQrStatus.CONFIRMED -> mutableLogin.update {
+                            QishuiQrStatus.SCANNED -> mutableLogin.update {
                                 it.copy(message = check.message)
+                            }
+                            QishuiQrStatus.CONFIRMED -> {
+                                // 车机协议的授权码只能兑换一次，兑换放在轮询循环外完成。
+                                val authCode = check.authCode
+                                    ?: throw IllegalStateException("授权码缺失，请重新扫码")
+                                mutableLogin.update {
+                                    it.copy(message = "已授权，正在获取登录凭据…")
+                                }
+                                val credentials = withTimeoutOrNull(30_000) {
+                                    QishuiAccountApi.completeQrLogin(authCode)
+                                }?.getOrThrow()
+                                    ?: throw IllegalStateException("获取登录凭据超时，请重新扫码")
+                                if (request != loginGeneration) return@launch
+                                completeLogin(credentials)
+                                return@launch
                             }
                             QishuiQrStatus.SUCCESS -> {
                                 val credentials = check.credentials
@@ -297,7 +312,7 @@ internal class QishuiMusicViewModel @Inject constructor(application: Application
         mutableLogin.update {
             it.copy(qr = null, polling = false, busy = true, message = "正在验证汽水账号…", error = null)
         }
-        val profileResult = QishuiAccountApi.profile(credentials.cookie)
+        val profileResult = QishuiAccountApi.profile(credentials.credential)
         val profile = profileResult.getOrNull() ?: credentials.profile
         if (profile == null) {
             val error = profileResult.exceptionOrNull()

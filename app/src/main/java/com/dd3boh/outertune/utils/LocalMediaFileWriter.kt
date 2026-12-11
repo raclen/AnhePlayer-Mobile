@@ -10,6 +10,8 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.system.Os
+import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import com.dd3boh.outertune.playback.DownloadedMetadataWriter
 import com.dd3boh.outertune.utils.scanners.documentFileFromUri
@@ -19,6 +21,7 @@ import com.kyant.taglib.TagLib
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 
 sealed interface LocalSaveOutcome {
     data class Success(val locationDescription: String) : LocalSaveOutcome
@@ -27,6 +30,7 @@ sealed interface LocalSaveOutcome {
         val pendingIntent: PendingIntent,
         val stagedFile: File,
         val targetUri: Uri,
+        val audioPath: String,
     ) : LocalSaveOutcome
     data class Failure(val reason: String) : LocalSaveOutcome
 }
@@ -61,7 +65,8 @@ object LocalMediaFileWriter {
     ): LocalSaveOutcome = withContext(Dispatchers.IO) {
         if (imageBytes.isEmpty()) return@withContext LocalSaveOutcome.Failure("暂无可保存的封面图片")
         val audioFile = File(audioPath)
-        val ext = when (DownloadedMetadataWriter.detectImageMimeType(imageBytes) ?: mimeType) {
+        val resolvedMime = DownloadedMetadataWriter.detectImageMimeType(imageBytes) ?: mimeType
+        val ext = when (resolvedMime) {
             "image/png" -> "png"
             "image/webp" -> "webp"
             else -> "jpg"
@@ -71,7 +76,7 @@ object LocalMediaFileWriter {
             context = context,
             audioFile = audioFile,
             targetFileName = targetName,
-            mimeType = mimeType,
+            mimeType = resolvedMime,
             bytes = imageBytes,
         )
     }
@@ -114,21 +119,14 @@ object LocalMediaFileWriter {
         context: Context,
         stagedFile: File,
         targetUri: Uri,
-        audioPath: String? = null,
+        audioPath: String,
     ): Boolean = withContext(Dispatchers.IO) {
         try {
-            val written = context.contentResolver.openOutputStream(targetUri, "wt")?.use { out ->
-                stagedFile.inputStream().use { input -> input.copyTo(out) }
-                true
-            } ?: false
-            if (written && !audioPath.isNullOrBlank()) {
-                MediaScannerConnection.scanFile(context, arrayOf(audioPath), null, null)
-            }
+            val written = writeStagedToUri(context, stagedFile, targetUri)
+            if (written) rescanAudio(context, audioPath)
             written
-        } catch (_: Exception) {
-            false
         } finally {
-            stagedFile.delete()
+            discardStagedFile(stagedFile)
         }
     }
 
@@ -158,12 +156,9 @@ object LocalMediaFileWriter {
         }
         if (!thumbnailUrl.isNullOrBlank()) {
             if (thumbnailUrl.startsWith("http://") || thumbnailUrl.startsWith("https://")) {
-                OfflineMediaAssetStore.downloadAndSaveCover(context, songId, localPath, thumbnailUrl)?.let { saved ->
-                    val bytes = runCatching { saved.readBytes() }.getOrNull()
-                    if (bytes != null && bytes.isNotEmpty()) {
-                        val mime = DownloadedMetadataWriter.detectImageMimeType(bytes) ?: "image/jpeg"
-                        return@withContext bytes to mime
-                    }
+                // 封面可下载时不依赖缓存可写，仍允许直接导出到用户授权的目录。
+                return@withContext OfflineMediaAssetStore.fetchCoverBytes(thumbnailUrl)?.also { (bytes, mimeType) ->
+                    OfflineMediaAssetStore.saveCoverBytes(context, songId, localPath, bytes, mimeType)
                 }
             } else if (thumbnailUrl.startsWith("/")) {
                 val file = File(thumbnailUrl)
@@ -180,17 +175,19 @@ object LocalMediaFileWriter {
     }
 
     private fun extractEmbeddedPictureBytes(audioPath: String): Pair<ByteArray, String>? {
-        val retriever = MediaMetadataRetriever()
         return try {
-            retriever.setDataSource(audioPath)
-            val bytes = retriever.embeddedPicture ?: return null
-            if (bytes.isEmpty()) return null
-            val mime = DownloadedMetadataWriter.detectImageMimeType(bytes) ?: "image/jpeg"
-            bytes to mime
+            val retriever = MediaMetadataRetriever()
+            try {
+                retriever.setDataSource(audioPath)
+                val bytes = retriever.embeddedPicture ?: return null
+                if (bytes.isEmpty()) return null
+                val mime = DownloadedMetadataWriter.detectImageMimeType(bytes) ?: "image/jpeg"
+                bytes to mime
+            } finally {
+                runCatching { retriever.release() }
+            }
         } catch (_: Exception) {
             null
-        } finally {
-            runCatching { retriever.release() }
         }
     }
 
@@ -201,7 +198,7 @@ object LocalMediaFileWriter {
         mimeType: String,
         bytes: ByteArray,
     ): LocalSaveOutcome {
-        val parentDir = audioFile.parentFile
+        val parentDir = audioFile.takeIf(File::isAbsolute)?.parentFile
             ?: return LocalSaveOutcome.Failure("无法定位音频所在目录")
 
         // 1. 优先通过已授权的 SAF 目录树写入（适配 Android 11+ 与外置 U 盘）
@@ -215,17 +212,7 @@ object LocalMediaFileWriter {
         // 2. 回退到直接文件写入（Android <= 9 或有写权限的目录）
         if (parentDir.isDirectory && parentDir.canWrite()) {
             val targetFile = File(parentDir, targetFileName)
-            val written = runCatching {
-                val temp = File(parentDir, "$targetFileName.tmp")
-                temp.writeBytes(bytes)
-                if (targetFile.exists()) targetFile.delete()
-                if (!temp.renameTo(targetFile)) {
-                    temp.copyTo(targetFile, overwrite = true)
-                    temp.delete()
-                }
-                true
-            }.getOrDefault(false)
-            if (written) {
+            if (replaceAlongside(targetFile) { it.writeBytes(bytes) }) {
                 return LocalSaveOutcome.Success(targetFile.absolutePath)
             }
         }
@@ -238,69 +225,102 @@ object LocalMediaFileWriter {
         audioPath: String,
         editStaged: (File) -> Boolean,
     ): LocalSaveOutcome {
-        val audioFile = File(audioPath)
-        if (!audioFile.isFile || !audioFile.canRead()) {
-            return LocalSaveOutcome.Failure("找不到或无法读取音频文件")
-        }
-        val ext = audioFile.extension.ifBlank { "mp3" }
-        val stagedFile = File.createTempFile("anhe_tag_", ".$ext", context.cacheDir)
+        var stagedFile: File? = null
         var keepStagedForPermission = false
         try {
-            audioFile.copyTo(stagedFile, overwrite = true)
-            val ok = runCatching { editStaged(stagedFile) }.getOrDefault(false)
-            if (!ok || stagedFile.length() <= 0L) {
+            val audioFile = File(audioPath)
+            val parentDir = audioFile.takeIf(File::isAbsolute)?.parentFile
+                ?: return LocalSaveOutcome.Failure("无法定位音频所在目录")
+            val docFile = findSafDirectory(context, parentDir)?.let { dir ->
+                runCatching { dir.findFile(audioFile.name)?.takeIf { it.isFile && it.canWrite() } }.getOrNull()
+            }
+            val canReadDirectly = audioFile.isFile && audioFile.canRead()
+            val canReplaceDirectly = canReadDirectly && audioFile.canWrite() && parentDir.canWrite()
+            val mediaUri by lazy {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) findMediaStoreAudioUri(context, audioPath) else null
+            }
+            if (docFile == null && !canReplaceDirectly && mediaUri == null) {
+                return LocalSaveOutcome.NeedsDirectoryPermission(suggestInitialDirectoryUri(parentDir))
+            }
+
+            val ext = audioFile.extension.ifBlank { "mp3" }
+            val staged = File.createTempFile("anhe_tag_", ".$ext", context.cacheDir).also { stagedFile = it }
+            val input = if (canReadDirectly) audioFile.inputStream() else {
+                docFile?.let { context.contentResolver.openInputStream(it.uri) }
+            } ?: return LocalSaveOutcome.Failure("找不到或无法读取音频文件")
+            input.use { source -> staged.outputStream().use { source.copyTo(it) } }
+            val ok = runCatching { editStaged(staged) }.getOrDefault(false)
+            if (!ok || staged.length() <= 0L) {
                 return LocalSaveOutcome.Failure("该音频格式暂不支持写入标签")
             }
 
-            // 1. SAF 目录树直写
-            findSafFile(context, audioFile)?.let { docFile ->
-                val written = runCatching {
-                    context.contentResolver.openOutputStream(docFile.uri, "wt")?.use { out ->
-                        stagedFile.inputStream().use { input -> input.copyTo(out) }
-                        true
-                    } ?: false
-                }.getOrDefault(false)
-                if (written) {
-                    MediaScannerConnection.scanFile(context, arrayOf(audioPath), null, null)
-                    return LocalSaveOutcome.Success(audioPath)
-                }
+            // 目录可写时先用同目录临时文件替换，复制失败不会截断原曲。
+            if (canReplaceDirectly && replaceAlongside(audioFile) { staged.copyTo(it, overwrite = true) }) {
+                rescanAudio(context, audioPath)
+                return LocalSaveOutcome.Success(audioPath)
             }
 
-            // 2. 直接 File 写入
-            if (audioFile.canWrite()) {
-                val written = runCatching {
-                    stagedFile.inputStream().use { input ->
-                        audioFile.outputStream().use { out -> input.copyTo(out) }
-                    }
-                    true
-                }.getOrDefault(false)
-                if (written) {
-                    MediaScannerConnection.scanFile(context, arrayOf(audioPath), null, null)
+            docFile?.let {
+                if (writeStagedToUri(context, staged, it.uri)) {
+                    rescanAudio(context, audioPath)
                     return LocalSaveOutcome.Success(audioPath)
                 }
+                return LocalSaveOutcome.Failure("无法写入音频文件，请确认存储已连接且可写")
             }
 
             // 3. Android 11+ 通过 MediaStore.createWriteRequest 申请单文件写入授权
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val mediaUri = findMediaStoreAudioUri(context, audioPath)
-                if (mediaUri != null) {
-                    val pendingIntent = MediaStore.createWriteRequest(context.contentResolver, listOf(mediaUri))
-                    keepStagedForPermission = true
-                    return LocalSaveOutcome.NeedsMediaWritePermission(
-                        pendingIntent = pendingIntent,
-                        stagedFile = stagedFile,
-                        targetUri = mediaUri,
-                    )
+                mediaUri?.let { uri ->
+                    val pendingIntent = runCatching { MediaStore.createWriteRequest(context.contentResolver, listOf(uri)) }.getOrNull()
+                    if (pendingIntent != null) {
+                        keepStagedForPermission = true
+                        return LocalSaveOutcome.NeedsMediaWritePermission(pendingIntent, staged, uri, audioPath)
+                    }
                 }
             }
 
-            return LocalSaveOutcome.NeedsDirectoryPermission(suggestInitialDirectoryUri(audioFile.parentFile))
-        } catch (e: Exception) {
-            return LocalSaveOutcome.Failure(e.message ?: "写入失败")
+            return LocalSaveOutcome.NeedsDirectoryPermission(suggestInitialDirectoryUri(parentDir))
+        } catch (error: Exception) {
+            Log.w("LocalMediaFileWriter", "无法准备或保存音频标签：${error.javaClass.simpleName}")
+            return LocalSaveOutcome.Failure("无法读取或写入音频文件，请确认存储已连接且有可用空间")
         } finally {
-            if (!keepStagedForPermission) {
-                stagedFile.delete()
+            if (!keepStagedForPermission) stagedFile?.let(::discardStagedFile)
+        }
+    }
+
+    internal fun discardStagedFile(file: File) {
+        runCatching { file.delete() }
+    }
+
+    private fun rescanAudio(context: Context, audioPath: String) {
+        runCatching { MediaScannerConnection.scanFile(context, arrayOf(audioPath), null, null) }
+    }
+
+    private fun writeStagedToUri(context: Context, staged: File, target: Uri): Boolean = try {
+        // 先打开完整的暂存副本，避免暂存文件已被清理时仍打开并截断目标音频。
+        staged.inputStream().use { input ->
+            context.contentResolver.openOutputStream(target, "wt")?.use { output -> input.copyTo(output) }
+        } != null
+    } catch (error: Exception) {
+        Log.w("LocalMediaFileWriter", "无法写入媒体文件：${error.javaClass.simpleName}")
+        false
+    }
+
+    private inline fun replaceAlongside(target: File, write: (File) -> Unit): Boolean {
+        val parent = target.parentFile ?: return false
+        return try {
+            val suffix = if (target.extension.isBlank()) ".tmp" else ".${target.extension}"
+            val temp = File.createTempFile(".anhe-save-", suffix, parent)
+            try {
+                write(temp)
+                Os.rename(temp.absolutePath, target.absolutePath)
+                true
+            } finally {
+                discardStagedFile(temp)
             }
+        } catch (error: Exception) {
+            Log.w("LocalMediaFileWriter", "无法替换本地文件：${error.javaClass.simpleName}")
+            false
         }
     }
 
@@ -310,49 +330,53 @@ object LocalMediaFileWriter {
         fileName: String,
         mimeType: String,
         bytes: ByteArray,
-    ): Boolean = runCatching {
-        val existing = dir.findFile(fileName)
-        val target = existing ?: dir.createFile(mimeType, fileName) ?: return false
-        context.contentResolver.openOutputStream(target.uri, "wt")?.use { out ->
-            out.write(bytes)
-            out.flush()
+    ): Boolean {
+        var newFile: DocumentFile? = null
+        return try {
+            if (!dir.canWrite()) return false
+            val target = dir.findFile(fileName)
+                ?: dir.createFile(mimeType, fileName)?.also { newFile = it }
+                ?: return false
+            context.contentResolver.openOutputStream(target.uri, "wt")?.use { out ->
+                out.write(bytes)
+                out.flush()
+            } ?: throw IOException("No output stream")
             true
-        } ?: false
-    }.getOrDefault(false)
-
-    private fun findSafDirectory(context: Context, targetDir: File): DocumentFile? {
-        val targetPath = targetDir.absolutePath.trimEnd(File.separatorChar)
-        val permissions = context.contentResolver.persistedUriPermissions
-            .filter { it.isWritePermission }
-            .sortedByDescending { fileFromUri(context, it.uri)?.absolutePath?.length ?: 0 }
-
-        for (perm in permissions) {
-            val rootFile = fileFromUri(context, perm.uri) ?: continue
-            val rootPath = rootFile.absolutePath.trimEnd(File.separatorChar)
-            if (targetPath != rootPath && !targetPath.startsWith("$rootPath${File.separator}")) continue
-
-            var current: DocumentFile = documentFileFromUri(context, perm.uri) ?: continue
-            if (targetPath == rootPath) return current
-            val relative = targetPath.removePrefix(rootPath).trimStart(File.separatorChar)
-            for (segment in relative.split(File.separatorChar)) {
-                if (segment.isBlank()) continue
-                current = current.findFile(segment)?.takeIf { it.isDirectory }
-                    ?: current.createDirectory(segment)
-                    ?: break
-            }
-            if (fileFromUri(context, current.uri)?.absolutePath?.trimEnd(File.separatorChar) == targetPath ||
-                current.name == targetDir.name
-            ) {
-                return current
-            }
+        } catch (error: Exception) {
+            runCatching { newFile?.delete() }
+            Log.w("LocalMediaFileWriter", "无法写入授权目录：${error.javaClass.simpleName}")
+            false
         }
-        return null
     }
 
-    private fun findSafFile(context: Context, targetFile: File): DocumentFile? {
-        val parent = targetFile.parentFile ?: return null
-        val dir = findSafDirectory(context, parent) ?: return null
-        return dir.findFile(targetFile.name)
+    private fun findSafDirectory(context: Context, targetDir: File): DocumentFile? {
+        fun normalizedPath(file: File): String =
+            (runCatching { file.canonicalPath }.getOrNull() ?: file.absoluteFile.normalize().path).trimEnd(File.separatorChar)
+
+        val targetPath = normalizedPath(targetDir)
+        val permissions = runCatching { context.contentResolver.persistedUriPermissions }.getOrNull().orEmpty()
+        return permissions.asSequence()
+            .filter { it.isReadPermission && it.isWritePermission }
+            .mapNotNull { permission ->
+                val root = runCatching { fileFromUri(context, permission.uri) }.getOrNull() ?: return@mapNotNull null
+                val rootPath = normalizedPath(root)
+                if (rootPath.isEmpty() || (targetPath != rootPath && !targetPath.startsWith("$rootPath${File.separator}"))) {
+                    return@mapNotNull null
+                }
+                permission.uri to rootPath
+            }
+            .sortedByDescending { (_, path) -> path.length }
+            .firstNotNullOfOrNull { (uri, rootPath) ->
+                runCatching {
+                    var current = documentFileFromUri(context, uri)?.takeIf { it.isDirectory } ?: return@runCatching null
+                    val segments = targetPath.removePrefix(rootPath).split(File.separatorChar).filter(String::isNotEmpty)
+                    // 只沿已授权的实际子目录查找，不按同名目录猜测，也不在查找时创建文件夹。
+                    for (segment in segments) {
+                        current = current.findFile(segment)?.takeIf { it.isDirectory } ?: return@runCatching null
+                    }
+                    current
+                }.getOrNull()
+            }
     }
 
     private fun findMediaStoreAudioUri(context: Context, audioPath: String): Uri? = runCatching {

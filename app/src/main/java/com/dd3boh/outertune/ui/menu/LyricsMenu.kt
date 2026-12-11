@@ -1,13 +1,8 @@
 package com.dd3boh.outertune.ui.menu
 
-import android.app.Activity
 import android.app.SearchManager
 import android.content.Intent
-import android.net.Uri
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -72,12 +67,16 @@ import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.dialog.DefaultDialog
 import com.dd3boh.outertune.ui.dialog.ListDialog
 import com.dd3boh.outertune.ui.dialog.TextFieldDialog
+import com.dd3boh.outertune.ui.utils.LocalMediaSaveRequest
+import com.dd3boh.outertune.ui.utils.rememberLocalMediaSaver
 import com.dd3boh.outertune.utils.LocalMediaFileWriter
 import com.dd3boh.outertune.utils.LocalSaveOutcome
 import com.dd3boh.outertune.utils.OfflineMediaAssetStore
 import com.dd3boh.outertune.utils.rememberPreference
 import com.dd3boh.outertune.viewmodels.LyricsMenuViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.akanework.gramophone.logic.utils.LrcUtils
 import org.akanework.gramophone.logic.utils.SemanticLyrics
 import org.akanework.gramophone.logic.utils.parseLrc
@@ -373,59 +372,7 @@ fun LyricsMenu(
     }
 
     var showSaveLocalDialog by rememberSaveable { mutableStateOf(false) }
-    var isSavingLocal by remember { mutableStateOf(false) }
-    var pendingMediaWrite by remember { mutableStateOf<LocalSaveOutcome.NeedsMediaWritePermission?>(null) }
-    var safLauncherCallback by remember { mutableStateOf<((Uri?) -> Unit)?>(null) }
-
-    val directoryPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocumentTree()
-    ) { treeUri ->
-        if (treeUri != null) {
-            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            runCatching { context.contentResolver.takePersistableUriPermission(treeUri, flags) }
-            safLauncherCallback?.invoke(treeUri)
-        } else {
-            Toast.makeText(context, "未授权目录写权限，已取消保存", Toast.LENGTH_SHORT).show()
-        }
-        safLauncherCallback = null
-    }
-
-    val mediaWriteLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        val pending = pendingMediaWrite ?: return@rememberLauncherForActivityResult
-        pendingMediaWrite = null
-        val localPath = mediaMetadataProvider().localPath
-        coroutineScope.launch {
-            isSavingLocal = true
-            val ok = if (result.resultCode == Activity.RESULT_OK) {
-                LocalMediaFileWriter.commitStagedToUri(context, pending.stagedFile, pending.targetUri, localPath)
-            } else {
-                pending.stagedFile.delete()
-                false
-            }
-            isSavingLocal = false
-            if (ok) {
-                showSaveLocalDialog = false
-                Toast.makeText(context, "歌词已写入音频标签", Toast.LENGTH_SHORT).show()
-            } else if (result.resultCode != Activity.RESULT_OK) {
-                Toast.makeText(context, "未授予文件修改权限", Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(context, "写入音频标签失败", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-
-    fun resolveSavableLyrics(): String? {
-        val meta = mediaMetadataProvider()
-        return lyricsProvider()?.lyrics?.takeIf {
-            it.isNotBlank() && it != LyricsEntity.LYRICS_NOT_FOUND
-        } ?: OfflineMediaAssetStore.readLyrics(context, meta.id, meta.localPath)
-            ?: meta.localPath?.let { path ->
-                LocalLyricsProvider.getEmbeddedLyricsRaw(path)
-                    ?: LrcUtils.loadLyricsFile(File(path))?.takeIf { it.isNotBlank() }
-            }
-    }
+    val saver = rememberLocalMediaSaver()
 
     fun triggerSaveLyrics(embed: Boolean) {
         val meta = mediaMetadataProvider()
@@ -434,45 +381,39 @@ fun LyricsMenu(
             Toast.makeText(context, "仅支持有本地音频路径的歌曲", Toast.LENGTH_SHORT).show()
             return
         }
-        val lyricsText = resolveSavableLyrics()
-        if (lyricsText.isNullOrBlank()) {
-            Toast.makeText(context, "暂无可保存的歌词，请先搜索或刷新歌词", Toast.LENGTH_SHORT).show()
-            return
-        }
-        coroutineScope.launch {
-            isSavingLocal = true
-            OfflineMediaAssetStore.saveLyrics(context, meta.id, localPath, lyricsText)
-            val outcome = if (embed) {
-                LocalMediaFileWriter.embedLyricsIntoAudio(context, localPath, lyricsText)
-            } else {
-                LocalMediaFileWriter.saveLyricsSidecar(context, localPath, lyricsText)
-            }
-            isSavingLocal = false
-            when (outcome) {
-                is LocalSaveOutcome.Success -> {
+        var lyrics = lyricsProvider()?.lyrics?.takeIf { it.isNotBlank() && it != LyricsEntity.LYRICS_NOT_FOUND }
+        var savedInApp: Boolean? = null
+        saver.save(
+            LocalMediaSaveRequest(
+                write = write@{
+                    val text = lyrics ?: withContext(Dispatchers.IO) {
+                        OfflineMediaAssetStore.readLyrics(context, meta.id, localPath)
+                            ?: LocalLyricsProvider.getEmbeddedLyricsRaw(localPath)
+                            ?: LrcUtils.loadLyricsFile(File(localPath))?.takeIf { it.isNotBlank() }
+                    } ?: return@write LocalSaveOutcome.Failure("暂无可保存的歌词，请先搜索或刷新歌词")
+                    lyrics = text
+                    if (savedInApp == null) {
+                        savedInApp = withContext(Dispatchers.IO) {
+                            OfflineMediaAssetStore.saveLyrics(context, meta.id, localPath, text) != null
+                        }
+                    }
+                    if (embed) {
+                        LocalMediaFileWriter.embedLyricsIntoAudio(context, localPath, text)
+                    } else {
+                        LocalMediaFileWriter.saveLyricsSidecar(context, localPath, text)
+                    }
+                },
+                keepInApp = { savedInApp == true },
+                onSaved = { outcome ->
                     showSaveLocalDialog = false
                     Toast.makeText(
                         context,
                         if (embed) "歌词已写入音频标签" else "歌词已保存：${File(outcome.locationDescription).name}",
                         Toast.LENGTH_SHORT
                     ).show()
-                }
-                is LocalSaveOutcome.NeedsDirectoryPermission -> {
-                    safLauncherCallback = { granted ->
-                        if (granted != null) triggerSaveLyrics(embed)
-                    }
-                    Toast.makeText(context, "请授权歌曲所在文件夹写权限", Toast.LENGTH_SHORT).show()
-                    directoryPickerLauncher.launch(outcome.initialUri)
-                }
-                is LocalSaveOutcome.NeedsMediaWritePermission -> {
-                    pendingMediaWrite = outcome
-                    mediaWriteLauncher.launch(IntentSenderRequest.Builder(outcome.pendingIntent.intentSender).build())
-                }
-                is LocalSaveOutcome.Failure -> {
-                    Toast.makeText(context, outcome.reason, Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
+                },
+            ),
+        )
     }
 
     if (showSaveLocalDialog) {
@@ -486,7 +427,7 @@ fun LyricsMenu(
                 }
             }
         ) {
-            if (isSavingLocal) {
+            if (saver.isBusy) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,

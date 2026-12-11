@@ -7,9 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import android.util.Log
 import java.io.File
-import java.io.IOException
 import java.io.InputStream
 
 /**
@@ -20,7 +18,6 @@ import java.io.InputStream
  * 用户如果在设置里选择了自定义目录，则不会使用这个后端。
  */
 class MediaStoreDownloadDir(private val context: Context) {
-    private val tag = "MediaStoreDownloadDir"
     private val resolver = context.contentResolver
 
     /** 相对路径（带结尾 /），MediaStore 要求 */
@@ -34,17 +31,37 @@ class MediaStoreDownloadDir(private val context: Context) {
 
     fun getDisplayPath(): String = "/storage/emulated/0/$relativePath"
 
+    fun ensureWritable() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return
+        val root = Environment.getExternalStorageDirectory()
+        val directory = File(root, relativePath)
+        val existingParent = generateSequence(directory) { it.parentFile }
+            .takeWhile { it == root || it.path.startsWith("${root.path}${File.separator}") }
+            .firstOrNull { it.exists() }
+        if (existingParent?.isDirectory != true || !existingParent.canWrite()) {
+            // 按设备实际可写性判断，不另加旧版的全局写权限或擅自切换保存位置。
+            throw DownloadStorageException(DownloadStorageException.LEGACY_PERMISSION_MESSAGE)
+        }
+    }
+
+    private fun collectionUri(): Uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+    } else {
+        MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+    }
+
     fun saveFile(
         mediaId: String,
         input: InputStream,
         displayName: String?,
         fileExtension: String = ".mka",
-    ): Uri? {
+    ): Uri? = withDownloadStorageAccess {
+        ensureWritable()
         val extension = fileExtension.removePrefix(".").ifBlank { "mka" }
         val mimeType = AudioFormatDetector.mimeTypeForExtension(extension)
         val fileName = "${displayName ?: mediaId} [$mediaId].$extension"
 
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             saveViaMediaStore(fileName, mimeType, input).also { uri ->
                 if (uri != null) cache[mediaId] = uri
             }
@@ -56,37 +73,39 @@ class MediaStoreDownloadDir(private val context: Context) {
     }
 
     private fun saveViaMediaStore(fileName: String, mimeType: String, input: InputStream): Uri? {
-        val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val collection = collectionUri()
         val values = ContentValues().apply {
             put(MediaStore.Audio.Media.DISPLAY_NAME, fileName)
             put(MediaStore.Audio.Media.MIME_TYPE, mimeType)
             put(MediaStore.Audio.Media.RELATIVE_PATH, relativePath)
             put(MediaStore.Audio.Media.IS_PENDING, 1)
         }
-        val uri = resolver.insert(collection, values) ?: return null
-        try {
+        val uri = resolver.insert(collection, values) ?: throw DownloadStorageException()
+        writeDownloadFile(uri, cleanup = { resolver.delete(it, null, null) }) {
             resolver.openOutputStream(uri)?.use { out ->
                 input.copyTo(out)
-            } ?: throw IOException("Cannot open output stream")
+            } ?: throw DownloadStorageException()
             val done = ContentValues().apply {
                 put(MediaStore.Audio.Media.IS_PENDING, 0)
             }
-            resolver.update(uri, done, null, null)
-            return uri
-        } catch (error: Throwable) {
-            runCatching { resolver.delete(uri, null, null) }
-            throw error
+            if (resolver.update(uri, done, null, null) <= 0) throw DownloadStorageException()
         }
+        return uri
     }
 
     private fun saveViaFile(fileName: String, input: InputStream): Uri? {
         val dir = File(Environment.getExternalStorageDirectory(), relativePath)
         if (!dir.exists() && !dir.mkdirs()) {
-            throw IOException("Invalid directory")
+            throw DownloadStorageException()
         }
         val file = File(dir, fileName)
-        file.outputStream().use { out -> input.copyTo(out) }
-        MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), null, null)
+        val temp = File.createTempFile(".anhe-download-", ".tmp", dir)
+        writeDownloadFile(temp, cleanup = { it.delete() }) {
+            it.outputStream().use { out -> input.copyTo(out) }
+            // 只清理由本次创建的临时文件，避免失败时删除之前的同名下载。
+            if (!it.renameTo(file)) throw DownloadStorageException()
+        }
+        runCatching { MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), null, null) }
         return Uri.fromFile(file)
     }
 
@@ -95,16 +114,16 @@ class MediaStoreDownloadDir(private val context: Context) {
         return getAvailableFiles()[mediaId]
     }
 
-    fun deleteFile(mediaId: String): Boolean {
-        val uri = getFilePathIfExists(mediaId) ?: return false
+    fun deleteFile(mediaId: String): Boolean = runCatching {
+        val uri = getFilePathIfExists(mediaId) ?: return@runCatching false
         cache.remove(mediaId)
-        return runCatching { resolver.delete(uri, null, null) > 0 }.getOrDefault(false)
-    }
+        resolver.delete(uri, null, null) > 0
+    }.getOrDefault(false)
 
     /** 已下载文件：mediaId -> uri */
-    fun getAvailableFiles(): Map<String, Uri> {
+    fun getAvailableFiles(): Map<String, Uri> = withDownloadStorageAccess {
         val result = HashMap<String, Uri>()
-        val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val collection = collectionUri()
         // 先读旧目录再读新目录，相同 mediaId 优先使用新目录文件。
         for (path in listOf(legacyRelativePath, relativePath)) {
             val selection: String
@@ -116,30 +135,28 @@ class MediaStoreDownloadDir(private val context: Context) {
                 selection = "${MediaStore.Audio.Media.DATA} LIKE ?"
                 args = arrayOf("%/$path%")
             }
-            runCatching {
-                resolver.query(
-                    collection,
-                    arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DISPLAY_NAME),
-                    selection,
-                    args,
-                    null,
-                )?.use { cursor ->
-                    while (cursor.moveToNext()) {
-                        val id = cursor.getLong(0)
-                        val name = cursor.getString(1) ?: continue
-                        val mediaId = name.substringAfterLast('[', "").substringBeforeLast(']', "")
-                        if (mediaId.isBlank()) continue
-                        result[mediaId] = android.content.ContentUris.withAppendedId(collection, id)
-                    }
+            resolver.query(
+                collection,
+                arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DISPLAY_NAME),
+                selection,
+                args,
+                null,
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(0)
+                    val name = cursor.getString(1) ?: continue
+                    val mediaId = name.substringAfterLast('[', "").substringBeforeLast(']', "")
+                    if (mediaId.isBlank()) continue
+                    result[mediaId] = android.content.ContentUris.withAppendedId(collection, id)
                 }
-            }.onFailure { Log.w(tag, "查询默认下载目录失败: ${it.message}") }
+            } ?: throw DownloadStorageException()
         }
         cache.putAll(result)
-        return result
+        result
     }
 
     fun getUsage(): Long {
-        val collection = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val collection = collectionUri()
         val selection: String
         val args: Array<String>
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -164,8 +181,8 @@ class MediaStoreDownloadDir(private val context: Context) {
         }.getOrDefault(0L)
     }
 
-    private fun exists(uri: Uri): Boolean = runCatching {
+    private fun exists(uri: Uri): Boolean = withDownloadStorageAccess {
         resolver.query(uri, arrayOf(MediaStore.Audio.Media._ID), null, null, null)?.use { it.moveToFirst() }
-            ?: false
-    }.getOrDefault(false)
+            ?: throw DownloadStorageException()
+    }
 }
