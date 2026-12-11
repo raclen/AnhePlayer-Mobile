@@ -119,7 +119,7 @@ fun SettingsScreen(
             )
             SettingsNavPreference(
                 title = { Text("电台设置") },
-                description = "后台播放与自动重连",
+                description = "电台目录、地区筛选与后台保活",
                 icon = { Icon(Icons.Rounded.Radio, null) },
                 onClick = { navController.navigate("settings/radio") }
             )

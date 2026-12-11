@@ -8,9 +8,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -31,9 +35,18 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.RadioAutoReconnectKey
+import com.dd3boh.outertune.constants.RadioBitrateKey
+import com.dd3boh.outertune.constants.RadioCountryKey
+import com.dd3boh.outertune.constants.RadioDomesticRegionKey
 import com.dd3boh.outertune.constants.RadioKeepAliveOnTaskClearKey
+import com.dd3boh.outertune.constants.RadioLanguageKey
+import com.dd3boh.outertune.constants.RadioModeKey
 import com.dd3boh.outertune.constants.RadioWakeLockKey
 import com.dd3boh.outertune.constants.TopBarInsets
+import com.dd3boh.outertune.radio.DomesticRadioCatalog
+import com.dd3boh.outertune.radio.RadioConstants
+import com.dd3boh.outertune.radio.RadioMode
+import com.dd3boh.outertune.ui.component.ListPreference
 import com.dd3boh.outertune.ui.component.PreferenceEntry
 import com.dd3boh.outertune.ui.component.PreferenceGroupTitle
 import com.dd3boh.outertune.ui.component.SwitchPreference
@@ -48,6 +61,15 @@ fun RadioSettingsScreen(
     navController: NavController,
     scrollBehavior: TopAppBarScrollBehavior,
 ) {
+    val (radioModeKey, onRadioModeChange) = rememberPreference(RadioModeKey, defaultValue = RadioMode.DOMESTIC.key)
+    val radioMode = RadioMode.fromKey(radioModeKey)
+    val (domesticRegion, onDomesticRegionChange) = rememberPreference(
+        RadioDomesticRegionKey,
+        defaultValue = DomesticRadioCatalog.regions.first(),
+    )
+    val (countryCode, onCountryCodeChange) = rememberPreference(RadioCountryKey, defaultValue = RadioConstants.DEFAULT_COUNTRY)
+    val (language, onLanguageChange) = rememberPreference(RadioLanguageKey, defaultValue = RadioConstants.DEFAULT_LANGUAGE)
+    val (bitrateKey, onBitrateKeyChange) = rememberPreference(RadioBitrateKey, defaultValue = RadioConstants.DEFAULT_BITRATE)
     val (wakeLock, onWakeLockChange) = rememberPreference(RadioWakeLockKey, defaultValue = true)
     val (autoReconnect, onAutoReconnectChange) = rememberPreference(RadioAutoReconnectKey, defaultValue = true)
     val (keepAliveOnClear, onKeepAliveOnClearChange) = rememberPreference(RadioKeepAliveOnTaskClearKey, defaultValue = true)
@@ -62,6 +84,61 @@ fun RadioSettingsScreen(
         columnModifier = Modifier
             .verticalScroll(rememberScrollState())
     ) {
+        PreferenceGroupTitle(title = "电台偏好")
+
+        ElevatedCard(
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            ListPreference(
+                title = { Text("电台目录") },
+                icon = { Icon(Icons.Rounded.Radio, null) },
+                selectedValue = radioMode.key,
+                values = RadioMode.entries.map { it.key },
+                valueText = { RadioMode.fromKey(it).label },
+                onValueSelected = onRadioModeChange,
+            )
+
+            if (radioMode == RadioMode.DOMESTIC) {
+                ListPreference(
+                    title = { Text("国内地区") },
+                    icon = { Icon(Icons.Rounded.LocationOn, null) },
+                    selectedValue = domesticRegion.takeIf { it in DomesticRadioCatalog.regions }
+                        ?: DomesticRadioCatalog.regions.first(),
+                    values = DomesticRadioCatalog.regions,
+                    valueText = { it },
+                    onValueSelected = onDomesticRegionChange,
+                )
+            } else {
+                ListPreference(
+                    title = { Text("电台国家和地区") },
+                    icon = { Icon(Icons.Rounded.Public, null) },
+                    selectedValue = RadioConstants.normalizeCountryCode(countryCode),
+                    values = RadioConstants.COUNTRY_OPTIONS.map { it.first },
+                    valueText = { RadioConstants.getCountryOptionLabel(it) },
+                    onValueSelected = onCountryCodeChange,
+                )
+
+                ListPreference(
+                    title = { Text("电台语言") },
+                    icon = { Icon(Icons.Rounded.Language, null) },
+                    selectedValue = RadioConstants.normalizeLanguage(language),
+                    values = RadioConstants.LANGUAGE_OPTIONS.map { it.first },
+                    valueText = { RadioConstants.getLanguageOptionLabel(it) },
+                    onValueSelected = onLanguageChange,
+                )
+
+                ListPreference(
+                    title = { Text("电台码率") },
+                    icon = { Icon(Icons.Rounded.Speed, null) },
+                    selectedValue = RadioConstants.normalizeBitrate(bitrateKey),
+                    values = RadioConstants.BITRATE_OPTIONS.map { it.first },
+                    valueText = { RadioConstants.getBitrateLabel(it) },
+                    onValueSelected = onBitrateKeyChange,
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
         PreferenceGroupTitle(title = "后台保活与稳定性")
 
         ElevatedCard(

@@ -5,8 +5,14 @@ import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dd3boh.outertune.constants.DomesticRadioFavoritesKey
-import com.dd3boh.outertune.constants.RadioFavoritesKey
+import com.dd3boh.outertune.constants.GlobalRadioRecentHistoryKey
+import com.dd3boh.outertune.constants.RadioBitrateKey
+import com.dd3boh.outertune.constants.RadioCountryKey
+import com.dd3boh.outertune.constants.RadioDomesticRegionKey
 import com.dd3boh.outertune.constants.RadioFavoriteStationsKey
+import com.dd3boh.outertune.constants.RadioFavoritesKey
+import com.dd3boh.outertune.constants.RadioLanguageKey
+import com.dd3boh.outertune.constants.RadioModeKey
 import com.dd3boh.outertune.constants.RadioRecentHistoryKey
 import com.dd3boh.outertune.utils.dataStore
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -19,6 +25,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -33,28 +40,97 @@ internal data class DomesticDirectoryState(
     val loaded: Boolean = false,
 )
 
+internal data class GlobalRadioFilters(
+    val countryCode: String = RadioConstants.DEFAULT_COUNTRY,
+    val language: String = RadioConstants.DEFAULT_LANGUAGE,
+    val bitrateKey: String = RadioConstants.DEFAULT_BITRATE,
+)
+
+internal data class GlobalDirectoryState(
+    val stations: List<RadioStation> = emptyList(),
+    val loading: Boolean = false,
+    val loadingMore: Boolean = false,
+    val failed: Boolean = false,
+    val cached: Boolean = false,
+    val loaded: Boolean = false,
+    val hasMore: Boolean = false,
+    val nextOffset: Int = 0,
+    val selectedGenreTag: String? = null,
+    val query: String = "",
+)
+
 @HiltViewModel
 internal class RadioViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : ViewModel() {
     private val cache = RadioDirectoryCache.inDirectory(context.cacheDir)
     private val directoryJobs = mutableMapOf<Int, Job>()
+    private var globalDirectoryJob: Job? = null
+    private var globalLoadMoreJob: Job? = null
+    private var globalSearchDebounceJob: Job? = null
+    private var globalRequestGeneration = 0
+
     private val _directories = MutableStateFlow<Map<Int, DomesticDirectoryState>>(emptyMap())
     val directories = _directories.asStateFlow()
 
-    val favoriteStations = context.dataStore.data
+    private val _globalDirectory = MutableStateFlow(GlobalDirectoryState())
+    val globalDirectory = _globalDirectory.asStateFlow()
+
+    val radioMode = context.dataStore.data
+        .map { RadioMode.fromKey(it[RadioModeKey]) }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, RadioMode.DOMESTIC)
+
+    val domesticRegion = context.dataStore.data
+        .map { prefs ->
+            prefs[RadioDomesticRegionKey]?.takeIf { it in DomesticRadioCatalog.regions }
+                ?: DomesticRadioCatalog.regions.first()
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, DomesticRadioCatalog.regions.first())
+
+    val globalFilters = context.dataStore.data
+        .map { prefs ->
+            GlobalRadioFilters(
+                countryCode = RadioConstants.normalizeCountryCode(
+                    prefs[RadioCountryKey] ?: RadioConstants.DEFAULT_COUNTRY,
+                ),
+                language = RadioConstants.normalizeLanguage(
+                    prefs[RadioLanguageKey] ?: RadioConstants.DEFAULT_LANGUAGE,
+                ),
+                bitrateKey = RadioConstants.normalizeBitrate(prefs[RadioBitrateKey]),
+            )
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, GlobalRadioFilters())
+
+    val domesticFavoriteStations = context.dataStore.data
         .map {
             val legacy = RadioFavorites.restore(it[RadioFavoritesKey].orEmpty(), it[RadioFavoriteStationsKey])
+                .filter(DomesticRadioCatalog::canPlay)
             val domestic = RadioFavorites.restoreDomestic(it[DomesticRadioFavoritesKey])
             (domestic + legacy).distinctBy(RadioStation::stationUuid).sortedBy(RadioStation::displayTitle)
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    val globalFavoriteStations = context.dataStore.data
+        .map {
+            RadioFavorites.restore(it[RadioFavoritesKey].orEmpty(), it[RadioFavoriteStationsKey])
+                .filter { station -> station.stationUuid.isRadioStationUuid() }
+        }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val favoriteStations = domesticFavoriteStations
+
     val recent = context.dataStore.data.map { RadioRecentHistory.restore(it[RadioRecentHistoryKey]) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val globalRecent = context.dataStore.data.map { RadioRecentHistory.restoreGlobal(it[GlobalRadioRecentHistoryKey]) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private var queue = emptyList<RadioStation>()
     private var favoriteQueue = false
+    private var queueIsGlobal = false
     private var autoSkipRemaining = 0
     private val skipNext: () -> Unit = { step(1) }
     private val skipPrevious: () -> Unit = { step(-1) }
@@ -63,11 +139,17 @@ internal class RadioViewModel @Inject constructor(
         RadioPlayerManager.initialize(context)
         RadioPlayerManager.onSkipNext = skipNext
         RadioPlayerManager.onSkipPrevious = skipPrevious
-        RadioPlayerManager.currentStation.value?.let { setQueue(listOf(it), it) }
+        RadioPlayerManager.currentStation.value?.let { setQueue(listOf(it), it, isGlobalMode = false) }
         viewModelScope.launch {
-            favoriteStations.collect { favorites ->
+            domesticFavoriteStations.collect { favorites ->
                 val current = RadioPlayerManager.currentStation.value
-                if (favoriteQueue && current != null) setQueue(favorites, current)
+                if (favoriteQueue && !queueIsGlobal && current != null) setQueue(favorites, current, isGlobalMode = false)
+            }
+        }
+        viewModelScope.launch {
+            globalFavoriteStations.collect { favorites ->
+                val current = RadioPlayerManager.currentStation.value
+                if (favoriteQueue && queueIsGlobal && current != null) setQueue(favorites, current, isGlobalMode = true)
             }
         }
         viewModelScope.launch {
@@ -83,6 +165,165 @@ internal class RadioViewModel @Inject constructor(
                         step(1, resetBudget = false)
                     }
                 }
+            }
+        }
+        // 当处于全球电台模式且设置里的国家/语言/码率发生变化时，自动重新加载全球目录。
+        viewModelScope.launch {
+            var activeFilters: GlobalRadioFilters? = null
+            globalFilters.collect { filters ->
+                val changed = activeFilters != null && activeFilters != filters
+                activeFilters = filters
+                if (radioMode.value == RadioMode.INTERNATIONAL && (changed || !_globalDirectory.value.loaded)) {
+                    loadGlobalDirectory(force = changed)
+                }
+            }
+        }
+        viewModelScope.launch {
+            radioMode.collect { mode ->
+                if (mode == RadioMode.INTERNATIONAL && !_globalDirectory.value.loaded && !_globalDirectory.value.loading) {
+                    loadGlobalDirectory(force = false)
+                }
+            }
+        }
+    }
+
+    fun updateDomesticRegion(region: String) {
+        if (region !in DomesticRadioCatalog.regions) return
+        viewModelScope.launch {
+            context.dataStore.edit { prefs -> prefs[RadioDomesticRegionKey] = region }
+        }
+    }
+
+    fun selectGlobalGenre(tag: String?) {
+        val current = _globalDirectory.value
+        if (current.selectedGenreTag == tag && current.loaded) return
+        _globalDirectory.update { it.copy(selectedGenreTag = tag) }
+        loadGlobalDirectory(force = false)
+    }
+
+    fun updateGlobalQuery(query: String) {
+        val trimmed = query.take(120)
+        if (_globalDirectory.value.query == trimmed) return
+        _globalDirectory.update { it.copy(query = trimmed) }
+        globalSearchDebounceJob?.cancel()
+        globalSearchDebounceJob = viewModelScope.launch {
+            if (trimmed.isNotBlank()) delay(280)
+            loadGlobalDirectory(force = false)
+        }
+    }
+
+    fun loadGlobalDirectory(force: Boolean = false) {
+        globalDirectoryJob?.cancel()
+        globalLoadMoreJob?.cancel()
+        val generation = ++globalRequestGeneration
+        val filters = globalFilters.value
+        val stateSnapshot = _globalDirectory.value
+        val genreTag = stateSnapshot.selectedGenreTag
+        val query = stateSnapshot.query.trim()
+        val requestUrl = RadioBrowserClient.stationSearchUrl(
+            countryCode = filters.countryCode,
+            language = filters.language,
+            bitrateKey = filters.bitrateKey,
+            tag = genreTag,
+            query = query,
+            limit = RadioBrowserClient.DEFAULT_PAGE_SIZE,
+            offset = 0,
+        )
+        _globalDirectory.update {
+            it.copy(loading = true, loadingMore = false, failed = false)
+        }
+        globalDirectoryJob = viewModelScope.launch {
+            try {
+                val result = cache.load(
+                    key = RadioDirectoryCache.key(requestUrl),
+                    offset = 0,
+                    limit = RadioBrowserClient.DEFAULT_PAGE_SIZE,
+                    force = force,
+                    onCached = { cached ->
+                        if (generation == globalRequestGeneration) {
+                            _globalDirectory.update {
+                                it.copy(
+                                    stations = cached.page.stations,
+                                    loading = true,
+                                    failed = false,
+                                    cached = true,
+                                    loaded = true,
+                                    hasMore = cached.page.hasMore,
+                                    nextOffset = cached.page.nextOffset,
+                                )
+                            }
+                        }
+                    },
+                ) {
+                    RadioBrowserClient.fetchStations(
+                        countryCode = filters.countryCode,
+                        language = filters.language,
+                        bitrateKey = filters.bitrateKey,
+                        tag = genreTag,
+                        query = query,
+                        offset = 0,
+                        limit = RadioBrowserClient.DEFAULT_PAGE_SIZE,
+                    )
+                }
+                currentCoroutineContext().ensureActive()
+                if (generation != globalRequestGeneration) return@launch
+                _globalDirectory.update {
+                    it.copy(
+                        stations = result.page.stations,
+                        loading = false,
+                        loadingMore = false,
+                        failed = false,
+                        cached = result.cachedAt != null,
+                        loaded = true,
+                        hasMore = result.page.hasMore,
+                        nextOffset = result.page.nextOffset,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (generation != globalRequestGeneration) return@launch
+                _globalDirectory.update {
+                    it.copy(loading = false, loadingMore = false, failed = true)
+                }
+            }
+        }
+    }
+
+    fun loadMoreGlobalDirectory() {
+        val current = _globalDirectory.value
+        if (current.loading || current.loadingMore || !current.hasMore || globalLoadMoreJob?.isActive == true) return
+        val generation = globalRequestGeneration
+        val filters = globalFilters.value
+        _globalDirectory.update { it.copy(loadingMore = true, failed = false) }
+        globalLoadMoreJob = viewModelScope.launch {
+            try {
+                val page = RadioBrowserClient.fetchStations(
+                    countryCode = filters.countryCode,
+                    language = filters.language,
+                    bitrateKey = filters.bitrateKey,
+                    tag = current.selectedGenreTag,
+                    query = current.query.trim(),
+                    offset = current.nextOffset,
+                    limit = RadioBrowserClient.DEFAULT_PAGE_SIZE,
+                )
+                currentCoroutineContext().ensureActive()
+                if (generation != globalRequestGeneration) return@launch
+                _globalDirectory.update { latest ->
+                    val merged = (latest.stations + page.stations).distinctBy(RadioStation::stationUuid)
+                    latest.copy(
+                        stations = merged,
+                        loadingMore = false,
+                        failed = false,
+                        hasMore = page.hasMore,
+                        nextOffset = page.nextOffset,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                if (generation != globalRequestGeneration) return@launch
+                _globalDirectory.update { it.copy(loadingMore = false, failed = true) }
             }
         }
     }
@@ -115,16 +356,29 @@ internal class RadioViewModel @Inject constructor(
         }
     }
 
-    fun play(station: RadioStation, candidates: List<RadioStation>, fromFavorites: Boolean = false) {
-        if (!DomesticRadioCatalog.canPlay(station)) return
+    fun play(
+        station: RadioStation,
+        candidates: List<RadioStation>,
+        fromFavorites: Boolean = false,
+        isGlobalMode: Boolean = false,
+    ) {
+        val playable = if (isGlobalMode) {
+            RadioBrowserClient.canPlayGlobal(station)
+        } else {
+            DomesticRadioCatalog.canPlay(station)
+        }
+        if (!playable) return
         favoriteQueue = fromFavorites
+        queueIsGlobal = isGlobalMode
         autoSkipRemaining = 0
-        setQueue(candidates, station)
-        RadioPlayerManager.play(station)
+        setQueue(candidates, station, isGlobalMode)
+        RadioPlayerManager.play(station, isGlobalMode = isGlobalMode)
     }
 
-    private fun setQueue(candidates: List<RadioStation>, station: RadioStation) {
-        val eligible = candidates.filter(DomesticRadioCatalog::canPlay).distinctBy(RadioStation::stationUuid)
+    private fun setQueue(candidates: List<RadioStation>, station: RadioStation, isGlobalMode: Boolean) {
+        val validator: (RadioStation) -> Boolean =
+            if (isGlobalMode) RadioBrowserClient::canPlayGlobal else DomesticRadioCatalog::canPlay
+        val eligible = candidates.filter(validator).distinctBy(RadioStation::stationUuid)
         queue = if (eligible.any { it.stationUuid == station.stationUuid }) eligible else listOf(station) + eligible
         RadioPlayerManager.updateStationList(queue, queue.indexOfFirst { it.stationUuid == station.stationUuid })
     }
@@ -135,8 +389,9 @@ internal class RadioViewModel @Inject constructor(
         val index = queue.indexOfFirst { it.stationUuid == id }.coerceAtLeast(0)
         val station = queue[(index + delta + queue.size) % queue.size]
         if (resetBudget) autoSkipRemaining = minOf(4, queue.size - 2)
-        setQueue(if (favoriteQueue) favoriteStations.value else queue, station)
-        RadioPlayerManager.play(station)
+        val activeFavorites = if (queueIsGlobal) globalFavoriteStations.value else domesticFavoriteStations.value
+        setQueue(if (favoriteQueue) activeFavorites else queue, station, queueIsGlobal)
+        RadioPlayerManager.play(station, isGlobalMode = queueIsGlobal)
     }
 
     fun retryPlayback() {

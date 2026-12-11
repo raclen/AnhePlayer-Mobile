@@ -22,6 +22,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionResult
 import com.dd3boh.outertune.MainActivity
+import com.dd3boh.outertune.constants.GlobalRadioRecentHistoryKey
 import com.dd3boh.outertune.constants.RadioAutoReconnectKey
 import com.dd3boh.outertune.constants.RadioRecentHistoryKey
 import com.dd3boh.outertune.playback.handlesAudioFocus
@@ -94,6 +95,7 @@ object RadioPlayerManager {
     private var stallWatchdogJob: Job? = null
     private var streamLookupJob: Job? = null
     private var lastRecordedStation: String? = null
+    private var activeStationIsGlobal: Boolean = false
 
     fun updateStationList(list: List<RadioStation>, index: Int) {
         stationList = list
@@ -235,11 +237,19 @@ object RadioPlayerManager {
                     if (player.currentMediaItem?.mediaId != station.stationUuid || lastRecordedStation == station.stationUuid) return
                     lastRecordedStation = station.stationUuid
                     val playedAt = System.currentTimeMillis()
+                    val recordAsGlobal = activeStationIsGlobal && station.stationUuid.isRadioStationUuid() &&
+                        !DomesticRadioCatalog.isStationId(station.stationUuid)
                     CoroutineScope(Dispatchers.Main).launch {
                         try {
                             app.dataStore.edit { prefs ->
-                                RadioRecentHistory.record(prefs[RadioRecentHistoryKey], station, playedAt)?.let {
-                                    prefs[RadioRecentHistoryKey] = it
+                                if (recordAsGlobal) {
+                                    RadioRecentHistory.recordGlobal(prefs[GlobalRadioRecentHistoryKey], station, playedAt)?.let {
+                                        prefs[GlobalRadioRecentHistoryKey] = it
+                                    }
+                                } else {
+                                    RadioRecentHistory.record(prefs[RadioRecentHistoryKey], station, playedAt)?.let {
+                                        prefs[RadioRecentHistoryKey] = it
+                                    }
                                 }
                             }
                         } catch (e: java.io.IOException) {
@@ -324,10 +334,13 @@ object RadioPlayerManager {
         }
     }
 
-    fun play(station: RadioStation, isRetry: Boolean = false) {
+    fun play(station: RadioStation, isRetry: Boolean = false, isGlobalMode: Boolean = activeStationIsGlobal) {
         val player = exoPlayer ?: return
         if (isRetry && !playbackHandoff.isRadioSelected) return
-        if (!DomesticRadioCatalog.canPlay(station)) return
+        val isDomesticId = DomesticRadioCatalog.isStationId(station.stationUuid)
+        val allowGlobal = isGlobalMode && !isDomesticId && RadioBrowserClient.canPlayGlobal(station)
+        if (!allowGlobal && !DomesticRadioCatalog.canPlay(station)) return
+        activeStationIsGlobal = allowGlobal
         streamLookupJob?.cancel()
         streamLookupJob = null
         if (!isRetry) {
@@ -336,7 +349,7 @@ object RadioPlayerManager {
             retryJob?.cancel()
             stopStallWatchdog()
         }
-        if (!DomesticRadioCatalog.isStationId(station.stationUuid)) {
+        if (!isDomesticId && (!allowGlobal || station.playUrl.isNotBlank())) {
             playbackHandoff.selectRadio()
             playResolved(player, station, isRetry)
             return
@@ -351,15 +364,28 @@ object RadioPlayerManager {
         _errorMessage.value = null
         streamLookupJob = CoroutineScope(Dispatchers.Main).launch {
             try {
-                val resolved = withTimeoutOrNull(8_000L) {
-                    DomesticRadioClient.resolveStream(station.stationUuid)
-                }
-                ensureActive()
-                if (resolved == null) {
-                    _playbackState.value = RadioPlaybackState.ERROR
-                    _errorMessage.value = "电台连接超时，直播需要联网，请稍后重试"
+                if (isDomesticId) {
+                    val resolved = withTimeoutOrNull(8_000L) {
+                        DomesticRadioClient.resolveStream(station.stationUuid)
+                    }
+                    ensureActive()
+                    if (resolved == null) {
+                        _playbackState.value = RadioPlaybackState.ERROR
+                        _errorMessage.value = "电台连接超时，直播需要联网，请稍后重试"
+                    } else {
+                        playResolved(player, station.copy(url = "", urlResolved = resolved, hls = 0), isRetry)
+                    }
                 } else {
-                    playResolved(player, station.copy(url = "", urlResolved = resolved, hls = 0), isRetry)
+                    val resolvedStation = withTimeoutOrNull(8_000L) {
+                        RadioBrowserClient.resolveStreamByUuid(station.stationUuid)
+                    }
+                    ensureActive()
+                    if (resolvedStation == null) {
+                        _playbackState.value = RadioPlaybackState.ERROR
+                        _errorMessage.value = "全球电台直播地址获取失败，请尝试切换电台"
+                    } else {
+                        playResolved(player, resolvedStation, isRetry)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -477,6 +503,7 @@ object RadioPlayerManager {
         stationList = emptyList()
         currentIndex = -1
         lastRecordedStation = null
+        activeStationIsGlobal = false
     }
 
     fun release() {

@@ -38,9 +38,51 @@ internal object RadioRecentHistory {
         return favorites.firstOrNull { it.stationUuid == station.stationUuid && DomesticRadioCatalog.canPlay(it) }
     }
 
+    fun restoreGlobal(encoded: String?): List<Entry> = try {
+        if (encoded.isNullOrBlank()) emptyList() else json.decodeFromString<List<Entry>>(encoded)
+            .mapNotNull { entry ->
+                val station = snapshotGlobal(entry.station) ?: return@mapNotNull null
+                if (entry.playedAt > 0) entry.copy(station = station) else null
+            }
+            .distinctBy { it.station.stationUuid }.take(MAX_ENTRIES)
+    } catch (_: IllegalArgumentException) {
+        emptyList()
+    }
+
+    fun recordGlobal(encoded: String?, station: RadioStation, playedAt: Long): String? {
+        if (playedAt <= 0 || !RadioBrowserClient.canPlayGlobal(station)) return encoded
+        val snapshot = snapshotGlobal(station) ?: return encoded
+        val entries = (listOf(Entry(snapshot, playedAt)) + restoreGlobal(encoded).filterNot {
+            it.station.stationUuid == snapshot.stationUuid
+        }).take(MAX_ENTRIES)
+        return json.encodeToString(entries)
+    }
+
+    fun resolveGlobalForPlayback(station: RadioStation, favorites: List<RadioStation>): RadioStation? {
+        if (!station.stationUuid.isRadioStationUuid()) return null
+        val matchedFavorite = favorites.firstOrNull {
+            it.stationUuid == station.stationUuid && RadioBrowserClient.canPlayGlobal(it)
+        }
+        return matchedFavorite ?: station.copy(requiresStreamLookup = true, lastCheckOk = 1)
+    }
+
     private fun snapshot(station: RadioStation): RadioStation? = when {
         DomesticRadioCatalog.isStationId(station.stationUuid) -> DomesticRadioCatalog.snapshot(station)
         station.stationUuid.isRadioStationUuid() -> RadioStation(station.stationUuid, station.displayTitle.take(160))
         else -> null
     }
+
+    private fun snapshotGlobal(station: RadioStation): RadioStation? =
+        if (!station.stationUuid.isRadioStationUuid()) null
+        else RadioStation(
+            stationUuid = station.stationUuid,
+            name = station.displayTitle.take(160),
+            tags = station.tags?.take(512),
+            country = station.country?.take(48),
+            countryCode = station.countryCode?.take(2),
+            language = station.language?.take(60),
+            codec = station.codec?.take(20),
+            bitrate = station.bitrate.coerceIn(0, 10_000),
+            requiresStreamLookup = true,
+        )
 }
