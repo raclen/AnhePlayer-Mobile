@@ -1,6 +1,5 @@
 package com.dd3boh.outertune.ui.screens.online
 
-import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -82,9 +81,7 @@ import com.dd3boh.outertune.LocalSnackbarHostState
 import com.dd3boh.outertune.constants.SwipeToQueueKey
 import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.playback.queues.ListQueue
-import com.dd3boh.outertune.source.qq.QqQrKind
 import com.dd3boh.outertune.source.qq.qqWebLogin
-import com.dd3boh.outertune.source.account.MusicWebCookieSeed
 import com.dd3boh.outertune.ui.screens.search.OnlineSongRow
 import com.dd3boh.outertune.ui.utils.LandscapeDetailSplit
 import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
@@ -256,24 +253,22 @@ private fun QqMusicLogin(
         verify = 0
         reload = 0
     }
-    val qrKind = when (method) {
-        QqLoginMethod.QQ_QR -> QqQrKind.QQ
-        QqLoginMethod.WECHAT_QR -> QqQrKind.WECHAT
-        QqLoginMethod.WEB -> null
-    }
-    val webContinuation = qrState.webContinuation.takeIf { method == QqLoginMethod.QQ_QR }
-    val webAttempt = if (method == QqLoginMethod.WEB) reload else 0
-    val webSession = remember(method, webContinuation, webAttempt) { qqWebLogin.forLoginAttempt() }
-    // 切换页签或关闭登录页时取消上一个二维码的轮询。
+    val isWechatScan = method == QqLoginMethod.WECHAT_QR
+    val isQqScan = method == QqLoginMethod.QQ_QR
+    val webSession = remember(method, reload) { qqWebLogin.forLoginAttempt() }
+    var webQrCaptureAllowed by remember(webSession) { mutableStateOf(false) }
+    // 原生轮询仅用于微信；QQ 的出码与确认必须在同一官方网页会话中完成。
     DisposableEffect(method) {
-        if (qrKind != null) viewModel.startQrLogin(qrKind) else viewModel.stopQrLogin()
+        if (isWechatScan) viewModel.startQrLogin() else viewModel.stopQrLogin()
         onDispose { viewModel.stopQrLogin() }
     }
     MusicLoginPage(
         title = "QQ 音乐登录",
         onBack = onClose,
-        // 原生扫码页保留系统截图；网页登录开启保护，避免截到账号信息。
-        securePolicy = if (qrKind != null && webContinuation == null) SecureFlagPolicy.SecureOff else SecureFlagPolicy.SecureOn,
+        // 只有确实显示待扫码二维码时允许截图，账号确认、授权和普通网页保持保护。
+        securePolicy = if (
+            (isQqScan && webQrCaptureAllowed) || (isWechatScan && qrState.qrBitmap != null && !qrState.isSuccess && !qrState.isExpired)
+        ) SecureFlagPolicy.SecureOff else SecureFlagPolicy.SecureOn,
         tabs = {
             SingleChoiceSegmentedButtonRow {
                 QqLoginMethod.entries.forEachIndexed { index, tab ->
@@ -288,32 +283,32 @@ private fun QqMusicLogin(
         },
         tabCount = QqLoginMethod.entries.size,
         actions = {
-            if (method == QqLoginMethod.WEB) {
-                TextButton(onClick = { verify++ }) { Text("验证登录") }
-                IconButton(onClick = { reload++ }) { Icon(Icons.Rounded.Refresh, "重新加载网页") }
+            if (isWechatScan) {
+                IconButton(onClick = viewModel::startQrLogin) { Icon(Icons.Rounded.Refresh, "刷新二维码") }
             } else {
-                if (webContinuation != null) {
-                    TextButton(onClick = { verify++ }) { Text("验证登录") }
-                }
-                IconButton(onClick = { if (webContinuation != null) reload++ else viewModel.refreshQr() }) {
-                    Icon(Icons.Rounded.Refresh, "刷新二维码")
+                TextButton(onClick = { verify++ }) { Text("验证登录") }
+                IconButton(onClick = { reload++ }) {
+                    Icon(Icons.Rounded.Refresh, if (isQqScan) "刷新二维码" else "重新加载网页")
                 }
             }
         },
     ) {
         Column(Modifier.fillMaxSize()) {
             Text(
-                if (webContinuation != null) "QQ 已确认扫码，请在下方官方页面完成授权；无需重新扫码。" else method.hint,
+                method.hint,
                 Modifier.padding(12.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Box(Modifier.weight(1f)) {
-                if (method == QqLoginMethod.WEB) {
+                if (isWechatScan) {
+                    QqNativeQrTab(state = qrState, onRefresh = viewModel::startQrLogin)
+                } else {
                     key(webSession) {
                         MusicWebLoginPane(
                             session = webSession,
                             desktopLayout = true,
+                            entryAction = qqScanWebEntry.takeIf { isQqScan },
                             onSubmitCookie = { cookie ->
                                 val error = onSubmit(cookie)
                                 if (error == null) onClose()
@@ -323,35 +318,9 @@ private fun QqMusicLogin(
                             reload = 0,
                             freshSessionOnly = true,
                             onRestartLogin = { reload++ },
+                            onQrCaptureAllowed = if (isQqScan) ({ allowed -> webQrCaptureAllowed = allowed }) else null,
                         )
                     }
-                } else if (webContinuation != null) {
-                    key(webContinuation) {
-                        MusicWebLoginPane(
-                            session = webSession,
-                            desktopLayout = true,
-                            initialUrl = webContinuation.url,
-                            initialCookies = webContinuation.cookies.map { MusicWebCookieSeed(it.origin, it.header) },
-                            freshSessionOnly = true,
-                            expectedCallbackState = Uri.parse(webContinuation.url).getQueryParameter("state"),
-                            onRestartLogin = viewModel::refreshQr,
-                            onSubmitCookie = { cookie ->
-                                val error = onSubmit(cookie)
-                                if (error == null) onClose()
-                                error
-                            },
-                            manualCheck = verify,
-                            reload = reload,
-                        )
-                    }
-                } else {
-                    QqNativeQrTab(
-                        state = qrState,
-                        onRefresh = viewModel::refreshQr,
-                        onWebLogin = if (method == QqLoginMethod.QQ_QR) {
-                            { selectMethod(QqLoginMethod.WEB) }
-                        } else null,
-                    )
                 }
             }
         }
@@ -359,7 +328,7 @@ private fun QqMusicLogin(
 }
 
 @Composable
-private fun QqNativeQrTab(state: QqQrUiState, onRefresh: () -> Unit, onWebLogin: (() -> Unit)?) {
+private fun QqNativeQrTab(state: QqQrUiState, onRefresh: () -> Unit) {
     val qrBitmap = state.qrBitmap
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
@@ -378,7 +347,7 @@ private fun QqNativeQrTab(state: QqQrUiState, onRefresh: () -> Unit, onWebLogin:
                 qrBitmap != null -> {
                     Image(
                         bitmap = qrBitmap.asImageBitmap(),
-                        contentDescription = "QQ 音乐登录二维码",
+                        contentDescription = "QQ 音乐微信登录二维码",
                         modifier = Modifier.fillMaxSize().padding(10.dp),
                         filterQuality = FilterQuality.None,
                     )
@@ -430,11 +399,6 @@ private fun QqNativeQrTab(state: QqQrUiState, onRefresh: () -> Unit, onWebLogin:
         Spacer(Modifier.height(12.dp))
         OutlinedButton(onClick = onRefresh) {
             Text("刷新二维码")
-        }
-        if (onWebLogin != null) {
-            TextButton(onClick = onWebLogin) {
-                Text("改用网页登录")
-            }
         }
     }
 }

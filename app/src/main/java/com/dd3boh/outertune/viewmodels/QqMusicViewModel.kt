@@ -12,10 +12,8 @@ import com.dd3boh.outertune.source.qq.QqAccountApi
 import com.dd3boh.outertune.source.qq.QqAccountStore
 import com.dd3boh.outertune.source.qq.QqLoginExpired
 import com.dd3boh.outertune.source.qq.QqProfile
-import com.dd3boh.outertune.source.qq.QqQrKind
 import com.dd3boh.outertune.source.qq.QqQrLoginApi
 import com.dd3boh.outertune.source.qq.QqQrStatus
-import com.dd3boh.outertune.source.qq.QqQrWebContinuation
 import com.dd3boh.outertune.source.qq.qqWebLogin
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -48,14 +46,12 @@ internal data class QqMusicState(
 )
 
 internal data class QqQrUiState(
-    val kind: QqQrKind? = null,
     val isLoading: Boolean = false,
     val qrBitmap: Bitmap? = null,
     val statusText: String = "正在生成登录二维码…",
     val isExpired: Boolean = false,
     val isSuccess: Boolean = false,
     val error: String? = null,
-    val webContinuation: QqQrWebContinuation? = null,
 )
 
 @HiltViewModel
@@ -135,35 +131,31 @@ internal class QqMusicViewModel @Inject constructor(application: Application) : 
         }
     }
 
-    fun startQrLogin(kind: QqQrKind) {
+    fun startQrLogin() {
         qrJob?.cancel()
         qrJob = viewModelScope.launch {
             mutableQrState.value = QqQrUiState(
-                kind = kind,
                 isLoading = true,
-                statusText = "正在生成${kind.label}扫码二维码…",
+                statusText = "正在生成微信登录二维码…",
             )
-            val ticket = QqQrLoginApi.create(kind).getOrElse { error ->
+            val ticket = QqQrLoginApi.create().getOrElse { error ->
                 mutableQrState.value = QqQrUiState(
-                    kind = kind,
                     statusText = "二维码生成失败",
                     error = error.message ?: "生成登录二维码失败，请刷新重试",
                 )
                 return@launch
             }
-            val bitmap = withContext(Dispatchers.Default) { decodeQrBitmap(ticket.imageBytes, kind) }
+            val bitmap = withContext(Dispatchers.Default) { decodeQrBitmap(ticket.imageBytes) }
             if (bitmap == null) {
                 mutableQrState.value = QqQrUiState(
-                    kind = kind,
                     statusText = "二维码解析失败",
                     error = "二维码图片解析失败，请刷新重试",
                 )
                 return@launch
             }
             mutableQrState.value = QqQrUiState(
-                kind = kind,
                 qrBitmap = bitmap,
-                statusText = kind.scanHint,
+                statusText = "请使用微信扫一扫",
             )
 
             var failures = 0
@@ -190,13 +182,6 @@ internal class QqMusicViewModel @Inject constructor(application: Application) : 
                     }
                     is QqQrStatus.Failed -> {
                         failQrLogin("登录失败", status.message)
-                        return@launch
-                    }
-                    is QqQrStatus.ContinueInWeb -> {
-                        mutableQrState.update {
-                            it.copy(qrBitmap = null, webContinuation = status.continuation,
-                                statusText = "QQ 扫码已确认，请继续完成下方官方授权")
-                        }
                         return@launch
                     }
                     is QqQrStatus.Success -> {
@@ -226,29 +211,18 @@ internal class QqMusicViewModel @Inject constructor(application: Application) : 
         mutableQrState.value = QqQrUiState()
     }
 
-    fun refreshQr() {
-        mutableQrState.value.kind?.let(::startQrLogin)
-    }
-
-    private fun decodeQrBitmap(bytes: ByteArray, kind: QqQrKind): Bitmap? {
+    private fun decodeQrBitmap(bytes: ByteArray): Bitmap? {
         val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
         if (bitmap.width >= 240) return bitmap
-        val factor = if (kind == QqQrKind.QQ) 8 else 3
         val scaled = Bitmap.createScaledBitmap(
             bitmap,
-            bitmap.width * factor,
-            bitmap.height * factor,
-            kind == QqQrKind.WECHAT,
+            bitmap.width * 3,
+            bitmap.height * 3,
+            true,
         )
         if (scaled !== bitmap) bitmap.recycle()
         return scaled
     }
-
-    private val QqQrKind.label: String
-        get() = if (this == QqQrKind.QQ) "QQ" else "微信"
-
-    private val QqQrKind.scanHint: String
-        get() = if (this == QqQrKind.QQ) "请使用手机 QQ 扫一扫" else "请使用微信扫一扫"
 
     suspend fun signIn(cookie: String) = account.signIn(cookie)
 

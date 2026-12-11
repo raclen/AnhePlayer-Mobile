@@ -9,20 +9,11 @@ import androidx.webkit.WebViewFeature
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.Cookie
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import java.io.IOException
 import java.util.UUID
 import kotlin.coroutines.resume
 
 internal class MusicWebCookie(val header: String, val identity: String)
-
-/** 仅在内存中承接官方登录会话，保留上游 Cookie 的原始作用域。 */
-internal class MusicWebCookieSeed(val origin: String, val header: String) {
-    override fun toString(): String = "MusicWebCookieSeed"
-}
 
 internal class MusicWebSession(
     val entryUrl: String,
@@ -46,8 +37,6 @@ internal class MusicWebSession(
         return manager
     }
 
-    fun canIsolateLogin(): Boolean = hasProfiles()
-
     fun forLoginAttempt(): MusicWebSession = MusicWebSession(
         entryUrl, "$profileName-${UUID.randomUUID()}", pages, cookieUrls, cookieDomains,
         authCookieNames, parse, thirdPartyCookies, widePage, disposableProfile = true,
@@ -68,31 +57,6 @@ internal class MusicWebSession(
             parse(manager.getCookie(url).orEmpty())?.let { yield(it) }
         }
         for (url in cookieUrls) parse(manager.getCookie(url).orEmpty())?.let { yield(it) }
-    }
-
-    suspend fun seedCookies(manager: CookieManager, seeds: List<MusicWebCookieSeed>) {
-        // 设置回调完成后才加载授权页，避免 WebView 抢跑或将凭据扩散到其他域。
-        withTimeout(5_000) {
-            for (seed in seeds) {
-                val origin = seed.origin.toHttpUrlOrNull()
-                    ?: throw IOException("官方授权会话无效，请重新扫码")
-                if (!allowsNavigation(Uri.parse(seed.origin)) || seed.header.length > 32_768 ||
-                    seed.header.any { it == '\r' || it == '\n' }) {
-                    throw IOException("官方授权会话无效，请重新扫码")
-                }
-                val cookie = Cookie.parse(origin, seed.header)
-                    ?: throw IOException("官方授权会话无效，请重新扫码")
-                if (cookie.expiresAt <= System.currentTimeMillis() || !cookie.matches(origin)) {
-                    throw IOException("官方授权会话已失效，请重新扫码")
-                }
-                val accepted = suspendCancellableCoroutine { continuation ->
-                    manager.setCookie(seed.origin, seed.header) { result ->
-                        if (continuation.isActive) continuation.resume(result)
-                    }
-                }
-                if (!accepted) throw IOException("无法承接官方授权会话，请重新扫码")
-            }
-        }
     }
 
     suspend fun clear() = withContext(Dispatchers.Main.immediate) {

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
+import android.os.SystemClock
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
@@ -46,11 +47,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import com.dd3boh.outertune.source.account.MusicWebQrCaptureState
 import com.dd3boh.outertune.source.account.MusicWebSession
-import com.dd3boh.outertune.source.account.MusicWebCookieSeed
-import com.dd3boh.outertune.source.qq.QqWebLoginProtocol
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -59,17 +60,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
-import java.io.ByteArrayInputStream
 import kotlin.coroutines.resume
+
+internal const val MUSIC_WEB_QR_STATE_CHANNEL = "anheMusicQrDisplay"
 
 /** 静态脚本仅用于在官方入口页选中现有公开控件，不处理登录或凭证。 */
 internal class MusicWebEntryAction(
     val script: String,
     val fallbackHint: String,
     val frameAction: MusicWebFrameAction? = null,
+    val captureContainerScript: String? = null,
 )
 
-/** 仅在指定官方来源的文档中运行，不与网页交换消息。 */
+/** 仅在指定官方来源运行；不读取二维码内容或授权数据。 */
 internal class MusicWebFrameAction(val origin: String, val script: String)
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -82,15 +85,15 @@ internal fun MusicWebLoginPane(
     modifier: Modifier = Modifier,
     entryAction: MusicWebEntryAction? = null,
     desktopLayout: Boolean = false,
-    initialUrl: String = session.entryUrl,
-    initialCookies: List<MusicWebCookieSeed> = emptyList(),
     freshSessionOnly: Boolean = false,
-    expectedCallbackState: String? = null,
     onRestartLogin: (() -> Unit)? = null,
+    onQrCaptureAllowed: ((Boolean) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val submit by rememberUpdatedState(onSubmitCookie)
+    val captureChanged by rememberUpdatedState(onQrCaptureAllowed)
+    val qrCapture = remember { MusicWebQrCaptureState() }
     var view by remember { mutableStateOf<WebView?>(null) }
     var cookies by remember { mutableStateOf<CookieManager?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -105,10 +108,7 @@ internal fun MusicWebLoginPane(
     var lastManualCheck by remember { mutableIntStateOf(manualCheck) }
     var lastReload by remember { mutableIntStateOf(reload) }
     var verificationJob by remember { mutableStateOf<Job?>(null) }
-    var preparationJob by remember { mutableStateOf<Job?>(null) }
     var generation by remember { mutableIntStateOf(0) }
-    var authorizationCallbackSeen by remember { mutableStateOf(expectedCallbackState == null) }
-    var callbackRejected by remember { mutableStateOf(false) }
     var sessionPrepared by remember { mutableStateOf(false) }
     val tried = remember { mutableSetOf<String>() }
     val existingSessions = remember { mutableSetOf<String>() }
@@ -120,21 +120,34 @@ internal fun MusicWebLoginPane(
             url.encodedPath.orEmpty().trimEnd('/') == entry.encodedPath.orEmpty().trimEnd('/')
     }
 
+    fun resetQrCapture() {
+        qrCapture.reset()
+        captureChanged?.invoke(false)
+    }
+
+    fun updateQrCapture() {
+        captureChanged?.invoke(
+            sessionPrepared && !loading && !failure && !verifying && verificationError == null &&
+                lifecycle.currentState == Lifecycle.State.RESUMED && isEntryPage(view?.url) &&
+                qrCapture.isAllowed(SystemClock.elapsedRealtime()),
+        )
+    }
+
     fun verify(manual: Boolean) {
-        if (!sessionPrepared || callbackRejected || verifying || (!manual && (verificationError != null || failure))) return
-        if (!authorizationCallbackSeen) {
-            if (manual) verificationError = "请先在当前官方页面完成 QQ 授权"
-            return
-        }
+        if (!sessionPrepared || verifying || (!manual && (verificationError != null || failure))) return
         val manager = cookies ?: return
         val candidate = session.cookies(manager, view?.url).firstOrNull {
             (manual || it.identity !in tried) &&
                 ((!freshSessionOnly && manual) || it.identity !in existingSessions)
         }
         if (candidate == null) {
-            if (manual) verificationError = "还没有检测到登录，请先在官方网页完成授权"
+            if (manual) {
+                resetQrCapture()
+                verificationError = "还没有检测到登录，请先在官方网页完成授权"
+            }
             return
         }
+        resetQrCapture()
         tried.add(candidate.identity)
         verifying = true
         verificationError = null
@@ -157,10 +170,10 @@ internal fun MusicWebLoginPane(
 
     fun reloadPage() {
         // 授权回调可能含一次性 code；只能重建扫码事务，不能重复加载该回调。
+        resetQrCapture()
         if (onRestartLogin != null) {
             generation++
             verificationJob?.cancel()
-            preparationJob?.cancel()
             verifying = false
             sessionPrepared = false
             onRestartLogin()
@@ -174,32 +187,28 @@ internal fun MusicWebLoginPane(
         loading = true
         pollsLeft = 150
         pollCycle++
-        view?.loadUrl(initialUrl)
-    }
-
-    fun acceptCallback(url: Uri): Boolean {
-        if (callbackRejected) return false
-        val expected = expectedCallbackState ?: return true
-        if (!QqWebLoginProtocol.isCallback(url.toString())) return true
-        if (!session.allowsNavigation(url) || !QqWebLoginProtocol.matchesCallback(url.toString(), expected)) {
-            failure = true
-            callbackRejected = true
-            authorizationCallbackSeen = false
-            generation++
-            verificationJob?.cancel()
-            verifying = false
-            verificationError = "QQ 授权回调与本次扫码不匹配，请重新扫码"
-            return false
-        }
-        authorizationCallbackSeen = true
-        return true
+        view?.loadUrl(session.entryUrl)
     }
 
     DisposableEffect(Unit) {
         onDispose {
             generation++
             verificationJob?.cancel()
-            preparationJob?.cancel()
+            resetQrCapture()
+        }
+    }
+
+    LaunchedEffect(lifecycle, onQrCaptureAllowed != null) {
+        if (onQrCaptureAllowed == null) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            try {
+                while (true) {
+                    updateQrCapture()
+                    delay(200)
+                }
+            } finally {
+                resetQrCapture()
+            }
         }
     }
 
@@ -256,7 +265,7 @@ internal fun MusicWebLoginPane(
             onRelease = { released ->
                 generation++
                 verificationJob?.cancel()
-                preparationJob?.cancel()
+                resetQrCapture()
                 view = null
                 cookies = null
                 released.stopLoading()
@@ -292,35 +301,48 @@ internal fun MusicWebLoginPane(
                         builtInZoomControls = session.widePage
                         displayZoomControls = false
                     }
-                    entryAction?.frameAction?.let { action ->
-                        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                            WebViewCompat.addDocumentStartJavaScript(this, action.script, setOf(action.origin))
+                    if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                        val frame = entryAction?.frameAction
+                        val containerScript = entryAction?.captureContainerScript
+                        if (onQrCaptureAllowed != null && frame != null && containerScript != null &&
+                            WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                            val entry = Uri.parse(session.entryUrl)
+                            val origin = "${entry.scheme}://${entry.encodedAuthority}"
+                            val connectHost = Uri.parse(frame.origin).host
+                            WebViewCompat.addWebMessageListener(this, MUSIC_WEB_QR_STATE_CHANNEL, setOf(origin, frame.origin)) {
+                                    sender, message, source, mainFrame, _ ->
+                                val expectedHost = if (mainFrame) entry.host else connectHost
+                                if (sender === view && expectedHost != null && source.scheme == "https" &&
+                                    source.userInfo == null && source.port in setOf(-1, 443) && source.host == expectedHost &&
+                                    isEntryPage(sender.url) && lifecycle.currentState == Lifecycle.State.RESUMED &&
+                                    message.type == WebMessageCompat.TYPE_STRING) {
+                                    val visible = when (message.data) {
+                                        "qr-visible" -> true
+                                        "qr-hidden" -> false
+                                        else -> null
+                                    }
+                                    if (visible != null) {
+                                        qrCapture.report(mainFrame, visible, SystemClock.elapsedRealtime())
+                                        updateQrCapture()
+                                    }
+                                }
+                            }
+                            WebViewCompat.addDocumentStartJavaScript(this, containerScript, setOf(origin))
                         }
+                        frame?.let { WebViewCompat.addDocumentStartJavaScript(this, it.script, setOf(it.origin)) }
                     }
                     webViewClient = object : WebViewClient() {
-                        override fun shouldInterceptRequest(v: WebView, request: WebResourceRequest): WebResourceResponse? {
-                            // iframe POST 不一定触发导航回调；只核对官方回调请求，不读取响应或交换 code。
-                            val expected = expectedCallbackState ?: return null
-                            val raw = request.url.toString()
-                            if (!QqWebLoginProtocol.isCallback(raw) || !QqWebLoginProtocol.hasCallbackQuery(raw)) return null
-                            val valid = QqWebLoginProtocol.matchesCallback(raw, expected)
-                            v.post { if (view === v) acceptCallback(request.url) }
-                            return if (valid) null else WebResourceResponse(
-                                "text/plain", "UTF-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(byteArrayOf()),
-                            )
-                        }
-
                         override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
                             if (view !== v) return true
-                            if ((request.isForMainFrame || expectedCallbackState != null) &&
-                                !session.allowsNavigation(request.url)) return true
-                            return !acceptCallback(request.url)
+                            if (request.isForMainFrame) resetQrCapture()
+                            return request.isForMainFrame && !session.allowsNavigation(request.url)
                         }
 
                         override fun onPageStarted(v: WebView, url: String, favicon: Bitmap?) {
                             if (view !== v) return
+                            resetQrCapture()
                             entryActionFailed = false
-                            if (!session.allowsNavigation(Uri.parse(url)) || !acceptCallback(Uri.parse(url))) {
+                            if (!session.allowsNavigation(Uri.parse(url))) {
                                 v.stopLoading()
                                 loading = false
                                 failure = true
@@ -332,7 +354,8 @@ internal fun MusicWebLoginPane(
 
                         override fun onPageFinished(v: WebView, url: String) {
                             if (view !== v) return
-                            if (!session.allowsNavigation(Uri.parse(url)) || !acceptCallback(Uri.parse(url))) {
+                            if (!session.allowsNavigation(Uri.parse(url))) {
+                                resetQrCapture()
                                 v.stopLoading()
                                 loading = false
                                 failure = true
@@ -340,54 +363,38 @@ internal fun MusicWebLoginPane(
                             }
                             loading = false
                             completedLoad++
+                            updateQrCapture()
                         }
 
                         override fun onReceivedSslError(v: WebView, handler: SslErrorHandler, error: SslError) {
                             handler.cancel()
                             if (view === v) {
+                                resetQrCapture()
                                 loading = false
                                 failure = true
                             }
                         }
 
                         override fun onReceivedError(v: WebView, request: WebResourceRequest, error: WebResourceError) {
-                            if (request.isForMainFrame) failure = true
+                            if (view === v && request.isForMainFrame) {
+                                resetQrCapture()
+                                failure = true
+                            }
                         }
 
                         override fun onReceivedHttpError(v: WebView, request: WebResourceRequest, error: WebResourceResponse) {
-                            if (request.isForMainFrame) failure = true
+                            if (view === v && request.isForMainFrame) {
+                                resetQrCapture()
+                                failure = true
+                            }
                         }
                     }
-                    val webView = this
-                    val manager = cookies ?: return@apply
-                    preparationJob = scope.launch {
-                        try {
-                            if (!session.allowsNavigation(Uri.parse(initialUrl))) {
-                                verificationError = "官方登录地址无效，请重新登录"
-                                return@launch
-                            }
-                            if (initialCookies.isNotEmpty() && !session.canIsolateLogin()) {
-                                loading = false
-                                verificationError = "当前系统 WebView 不支持安全承接扫码授权，请更新 WebView 或改用网页登录"
-                                return@launch
-                            }
-                            session.seedCookies(manager, initialCookies)
-                            if (view !== webView) return@launch
-                            sessionPrepared = true
-                            webView.loadUrl(initialUrl)
-                        } catch (_: TimeoutCancellationException) {
-                            if (view === webView) {
-                                loading = false
-                                verificationError = "承接官方授权会话超时，请重新扫码"
-                            }
-                        } catch (error: CancellationException) {
-                            throw error
-                        } catch (_: Exception) {
-                            if (view === webView) {
-                                loading = false
-                                verificationError = "无法承接官方授权会话，请重新登录"
-                            }
-                        }
+                    if (session.allowsNavigation(Uri.parse(session.entryUrl))) {
+                        sessionPrepared = true
+                        loadUrl(session.entryUrl)
+                    } else {
+                        loading = false
+                        verificationError = "官方登录地址无效，请重新登录"
                     }
                 }
             },

@@ -49,7 +49,7 @@ internal fun qqCookie(raw: String): QqCookie? {
 }
 
 internal val qqWebLogin = MusicWebSession(
-    entryUrl = "https://y.qq.com/n/ryqq_v2/profile/",
+    entryUrl = QqWebLoginProtocol.PROFILE_URL,
     profileName = "anhe_qq_music_login",
     pages = setOf(
         "y.qq.com", "c.y.qq.com", "u.y.qq.com", "i.y.qq.com", "graph.qq.com", "xui.ptlogin2.qq.com",
