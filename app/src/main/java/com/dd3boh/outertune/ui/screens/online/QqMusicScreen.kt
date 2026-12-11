@@ -1,5 +1,6 @@
 package com.dd3boh.outertune.ui.screens.online
 
+import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -83,6 +84,7 @@ import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.source.qq.QqQrKind
 import com.dd3boh.outertune.source.qq.qqWebLogin
+import com.dd3boh.outertune.source.account.MusicWebCookieSeed
 import com.dd3boh.outertune.ui.screens.search.OnlineSongRow
 import com.dd3boh.outertune.ui.utils.LandscapeDetailSplit
 import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
@@ -259,6 +261,9 @@ private fun QqMusicLogin(
         QqLoginMethod.WECHAT_QR -> QqQrKind.WECHAT
         QqLoginMethod.WEB -> null
     }
+    val webContinuation = qrState.webContinuation.takeIf { method == QqLoginMethod.QQ_QR }
+    val webAttempt = if (method == QqLoginMethod.WEB) reload else 0
+    val webSession = remember(method, webContinuation, webAttempt) { qqWebLogin.forLoginAttempt() }
     // 切换页签或关闭登录页时取消上一个二维码的轮询。
     DisposableEffect(method) {
         if (qrKind != null) viewModel.startQrLogin(qrKind) else viewModel.stopQrLogin()
@@ -268,7 +273,7 @@ private fun QqMusicLogin(
         title = "QQ 音乐登录",
         onBack = onClose,
         // 原生扫码页保留系统截图；网页登录开启保护，避免截到账号信息。
-        securePolicy = if (qrKind != null) SecureFlagPolicy.SecureOff else SecureFlagPolicy.SecureOn,
+        securePolicy = if (qrKind != null && webContinuation == null) SecureFlagPolicy.SecureOff else SecureFlagPolicy.SecureOn,
         tabs = {
             SingleChoiceSegmentedButtonRow {
                 QqLoginMethod.entries.forEachIndexed { index, tab ->
@@ -287,7 +292,10 @@ private fun QqMusicLogin(
                 TextButton(onClick = { verify++ }) { Text("验证登录") }
                 IconButton(onClick = { reload++ }) { Icon(Icons.Rounded.Refresh, "重新加载网页") }
             } else {
-                IconButton(onClick = viewModel::refreshQr) {
+                if (webContinuation != null) {
+                    TextButton(onClick = { verify++ }) { Text("验证登录") }
+                }
+                IconButton(onClick = { if (webContinuation != null) reload++ else viewModel.refreshQr() }) {
                     Icon(Icons.Rounded.Refresh, "刷新二维码")
                 }
             }
@@ -295,17 +303,38 @@ private fun QqMusicLogin(
     ) {
         Column(Modifier.fillMaxSize()) {
             Text(
-                method.hint,
+                if (webContinuation != null) "QQ 已确认扫码，请在下方官方页面完成授权；无需重新扫码。" else method.hint,
                 Modifier.padding(12.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Box(Modifier.weight(1f)) {
                 if (method == QqLoginMethod.WEB) {
-                    key(method) {
+                    key(webSession) {
                         MusicWebLoginPane(
-                            session = qqWebLogin,
+                            session = webSession,
                             desktopLayout = true,
+                            onSubmitCookie = { cookie ->
+                                val error = onSubmit(cookie)
+                                if (error == null) onClose()
+                                error
+                            },
+                            manualCheck = verify,
+                            reload = 0,
+                            freshSessionOnly = true,
+                            onRestartLogin = { reload++ },
+                        )
+                    }
+                } else if (webContinuation != null) {
+                    key(webContinuation) {
+                        MusicWebLoginPane(
+                            session = webSession,
+                            desktopLayout = true,
+                            initialUrl = webContinuation.url,
+                            initialCookies = webContinuation.cookies.map { MusicWebCookieSeed(it.origin, it.header) },
+                            freshSessionOnly = true,
+                            expectedCallbackState = Uri.parse(webContinuation.url).getQueryParameter("state"),
+                            onRestartLogin = viewModel::refreshQr,
                             onSubmitCookie = { cookie ->
                                 val error = onSubmit(cookie)
                                 if (error == null) onClose()

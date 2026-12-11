@@ -95,6 +95,17 @@ internal class QishuiSession(
     val profile: QishuiProfile,
     val scopeId: String,
 ) {
+    // 只在产生这些歌单的账号会话里保留详情参数，不进入路由、历史或播放数据。
+    private val carPlaylists = mutableMapOf<String, QishuiCarPlaylist>()
+
+    @Synchronized
+    fun rememberCarPlaylists(playlists: List<QishuiCarPlaylist>) {
+        playlists.forEach { carPlaylists[it.item.id] = it }
+    }
+
+    @Synchronized
+    fun carPlaylist(id: String): QishuiCarPlaylist? = carPlaylists[id]
+
     // 避免未来改成 data class 或调试打印时带出凭据。
     override fun toString(): String = "QishuiSession(scopeId=$scopeId)"
 }
@@ -150,6 +161,15 @@ internal data class QishuiPlaylistPage(
     val items: List<LxPlaylistInfo>,
     val total: Int? = null,
 )
+
+internal class QishuiCarPlaylist(
+    val item: LxPlaylistInfo,
+    val ownerId: String?,
+    val isPrivate: Boolean?,
+    val type: Int?,
+) {
+    val usesPublicDirectory: Boolean get() = isPrivate == false && type != 1
+}
 
 internal data class QishuiPlaylistTracks(
     val title: String,

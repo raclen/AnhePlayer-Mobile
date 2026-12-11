@@ -40,6 +40,7 @@ class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHa
     private val qqAccount = if (isAccountPlaylist && source == LxSearchSource.QQ) QqAccountStore.getInstance(application) else null
     private val qishuiAccount = if (isAccountPlaylist && source == LxSearchSource.QISHUI) QishuiAccountStore.getInstance(application) else null
     private var trackIds: List<String>? = null
+    private val qishuiCursors = mutableSetOf<String>()
     private var neteaseTitle = ""
     private var loadJob: Job? = null
     private var accountReady = !isAccountPlaylist
@@ -80,6 +81,7 @@ class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHa
         accountReady = false
         loadJob?.cancel()
         trackIds = null
+        qishuiCursors.clear()
         neteaseTitle = ""
         mutableState.value = OnlinePlaylistState(error = "账号已退出或切换，请返回歌单列表", canRetry = false)
     }
@@ -123,6 +125,9 @@ class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHa
                     qishui != null -> QishuiAccountApi.playlistTracks(qishui, playlistId, previous.remoteCursor).getOrThrow().let {
                         title = it.title.ifBlank { title }
                         nextCursor = it.nextCursor
+                        if (it.nextCursor != null && it.nextCursor in qishuiCursors) {
+                            error("汽水的歌单分页游标重复，请稍后重试")
+                        }
                         it.songs
                     }
                     isToplist -> LxDiscoverClient.topListSongs(playlistId, selectedSource, previous.page + 1).getOrThrow()
@@ -130,6 +135,7 @@ class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHa
                 }
                 ensureActive()
                 if (isAccountPlaylist && !matchesAccount()) return@launch
+                if (qishui != null) nextCursor?.let { qishuiCursors.add(it) }
                 val combined = previous.songs + page.items.map { it.toMediaMetadata() }
                 mutableState.value = OnlinePlaylistState(
                     songs = if (isAccountPlaylist) combined else combined.distinctBy { it.id },
@@ -147,7 +153,7 @@ class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHa
                 if (qq != null) qqAccount.logout(expected = qq)
                 invalidateAccount()
             } catch (e: QishuiLoginExpired) {
-                if (qishui != null) qishuiAccount?.logout(expected = qishui)
+                if (qishui != null) qishuiAccount.logout(expected = qishui)
                 invalidateAccount()
             } catch (e: Exception) {
                 mutableState.update {

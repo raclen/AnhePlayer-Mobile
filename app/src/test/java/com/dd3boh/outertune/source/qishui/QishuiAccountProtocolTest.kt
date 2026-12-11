@@ -4,6 +4,8 @@ import com.dd3boh.outertune.source.lx.LxSearchSource
 import com.dd3boh.outertune.source.lx.lxJson
 import com.dd3boh.outertune.source.lx.qishuiText
 import com.dd3boh.outertune.source.lx.toMediaMetadata
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -166,6 +168,104 @@ class QishuiAccountProtocolTest {
         assertFalse(result.songs.hasMore)
         assertNull(result.nextCursor)
         assertEquals("qs_1", result.songs.items.single().id)
+    }
+
+    @Test
+    fun routesOnlyExplicitPublicPlaylistsToTheDirectoryAndPreservesTheOpaqueCursor() = runBlocking {
+        val metadata = QishuiAccountResponses.carPlaylistMetadata(
+            json(
+                """{"base_info":{"id":9007199254740993011,"owner_id":9007199254740993022,"title":"测试歌单","type":2,"is_private":false},
+                "relation_info":{"owner":{"id":"secondary"}},"resource_cnt":{"track_cnt":3}}""",
+            ),
+        )!!
+        val requests = mutableListOf<JsonObject>()
+        val first = readQishuiCarPlaylistPage(metadata, null, readDirectory = { body ->
+            requests += body
+            json(
+                """{"has_more":true,"next_cursor":"page/+002=","media_entities":[
+                {"track_entity":{"base_info":{"id":9007199254740993033,"name":"歌曲","duration_ms":202052},
+                    "related_info":{"artist_links":[{"name":"歌手"}]},"player_info":{"token":"fixture-only"}}},
+                {"entity":{"media":{"track_entity":{"base_info":{"id":"2","name":"次曲"}}}}}],
+                "playlist":{"base_info":{"title":"测试歌单"}}}""",
+            )
+        }, readAccount = { error("公开曲目不使用账号票据") })
+        assertEquals("测试歌单", first.title)
+        assertEquals(listOf("9007199254740993033", "2"), first.songs.items.map { it.songmid })
+        assertEquals("歌手", first.songs.items.first().singer)
+        assertFalse(first.songs.items.first().raw.toString().contains("fixture-only"))
+        assertEquals("page/+002=", first.nextCursor)
+        assertTrue(first.songs.hasMore)
+
+        val last = readQishuiCarPlaylistPage(metadata, first.nextCursor, readDirectory = { body ->
+            requests += body
+            json("""{"has_more":false,"media_entities":[{"entity":{"track":{"id":"3","name":"末曲"}}}]}""")
+        }, readAccount = { error("公开曲目不使用账号票据") })
+        assertEquals("qs_3", last.songs.items.single().id)
+        assertNull(last.nextCursor)
+        assertEquals("0", requests.first().qishuiText("cursor"))
+        assertEquals("page/+002=", requests.last().qishuiText("cursor"))
+        assertEquals("9007199254740993011", requests.first().qishuiText("playlist_id"))
+        assertTrue(requests.first()["playlist_id"]!!.jsonPrimitive.isString)
+        assertEquals("9007199254740993022", requests.first().qishuiText("owner_id"))
+        assertEquals(JsonNull, requests.first()["type"])
+    }
+
+    @Test
+    fun restrictedUnknownAndLikedListsUseTheCurrentAccountOnly() = runBlocking {
+        val entries = listOf("\"is_private\":true,\"type\":2", "\"type\":2", "\"is_private\":false,\"type\":1")
+        for ((index, fields) in entries.withIndex()) {
+            val playlist = QishuiAccountResponses.carPlaylistMetadata(
+                json("""{"base_info":{"id":"99","title":"我的歌单",$fields},"relation_info":{"owner":{"id":"owner-one"}}}"""),
+            )!!
+            val response = readQishuiCarPlaylistPage(playlist, null, readDirectory = {
+                error("权限未知、私密或喜欢的歌单不能走公共目录")
+            }, readAccount = { body ->
+                assertEquals("owner-one", body.qishuiText("owner_id"))
+                if (index == 2) assertEquals("1", body.qishuiText("type")) else assertEquals(JsonNull, body["type"])
+                json("""{"media_entities":[],"has_more":false}""")
+            })
+            assertTrue(response.songs.items.isEmpty())
+        }
+        val defaultOwner = QishuiAccountResponses.carPlaylistMetadata(json("""{"base_info":{"id":"99","title":"我的歌单"}}"""), "current-owner")
+        assertEquals("current-owner", defaultOwner?.ownerId)
+        val publicWithoutOwner = QishuiAccountResponses.carPlaylistMetadata(
+            json("""{"base_info":{"id":"99","title":"公开歌单","type":2,"is_private":false}}"""), "current-owner",
+        )
+        assertTrue(publicWithoutOwner!!.usesPublicDirectory)
+        assertNull(publicWithoutOwner.ownerId)
+    }
+
+    @Test
+    fun nonEmptyOrStuckCarResponsesDoNotMasqueradeAsAnEmptyPlaylist() {
+        listOf(
+            """{"media_entities":[{"unexpected":{}}],"has_more":false}""",
+            """{"media_entities":[],"has_more":true,"next_cursor":"later"}""",
+            """{"media_entities":[{"track":{"id":"5","name":"歌曲"}}],"has_more":true,"next_cursor":"0"}""",
+            """{"playlist":{"resource_cnt":{"track_cnt":3}},"media_entities":[],"has_more":false}""",
+            """{"playlist":{},"has_more":false}""",
+        ).forEach { body ->
+            assertThrows(QishuiProtocolException::class.java) {
+                parseQishuiPlaylistPage(json(body), "0", car = true)
+            }
+        }
+        val actualEmpty = parseQishuiPlaylistPage(
+            json("""{"playlist":{"resource_cnt":{"track_cnt":0}},"media_entities":[],"has_more":false}"""),
+            "0", car = true, expectedCount = 3,
+        )
+        assertTrue(actualEmpty.songs.items.isEmpty())
+        assertFalse(actualEmpty.songs.hasMore)
+    }
+
+    @Test
+    fun keepsPassportPlaylistDetailsOnThePcOriginAndRejectsMalformedLists() {
+        val url = QishuiAccountApi.passportPlaylistUrl("9007199254740993011", "next/+004&").toHttpUrl()
+        assertEquals("api.qishui.com", url.host)
+        assertEquals("/luna/pc/playlist/detail", url.encodedPath)
+        assertEquals("9007199254740993011", url.queryParameter("playlist_id"))
+        assertEquals("next/+004&", url.queryParameter("cursor"))
+        assertThrows(QishuiProtocolException::class.java) {
+            QishuiAccountResponses.playlistTracks(json("""{"status_info":{},"media_resources":[{"entity":{}}]}"""))
+        }
     }
 
     @Test

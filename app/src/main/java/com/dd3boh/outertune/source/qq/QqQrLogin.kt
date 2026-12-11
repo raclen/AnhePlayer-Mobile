@@ -14,7 +14,6 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Cookie
 import okhttp3.CookieJar
-import okhttp3.FormBody
 import okhttp3.Headers
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -25,7 +24,6 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
-import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -42,6 +40,9 @@ internal sealed interface QqQrStatus {
     data class Success(val cookie: String) : QqQrStatus {
         override fun toString(): String = "QqQrStatus.Success"
     }
+    data class ContinueInWeb(val continuation: QqQrWebContinuation) : QqQrStatus {
+        override fun toString(): String = "QqQrStatus.ContinueInWeb"
+    }
     data object Expired : QqQrStatus
     data class Failed(val message: String) : QqQrStatus
 }
@@ -51,6 +52,8 @@ internal class QqQrTicket internal constructor(
     val identifier: String,
     val imageBytes: ByteArray,
     internal val jar: QqLoginCookieJar,
+    internal val oauthState: String = UUID.randomUUID().toString(),
+    internal val loginSignature: String? = null,
 ) {
     override fun toString(): String = "QqQrTicket(kind=$kind)"
 }
@@ -65,6 +68,7 @@ internal data class QqLoginData(val uin: String, val musickey: String) {
 
 internal class QqLoginCookieJar : CookieJar {
     private val cookies = LinkedHashMap<String, Cookie>()
+    private val origins = LinkedHashMap<String, HttpUrl>()
 
     private fun key(cookie: Cookie): String = "${cookie.domain}|${cookie.path}|${cookie.name}"
 
@@ -73,19 +77,34 @@ internal class QqLoginCookieJar : CookieJar {
         val now = System.currentTimeMillis()
         for (cookie in cookies) {
             val stored = key(cookie)
-            if (cookie.expiresAt <= now) this.cookies.remove(stored) else this.cookies[stored] = cookie
+            if (cookie.expiresAt <= now) {
+                this.cookies.remove(stored)
+                origins.remove(stored)
+            } else {
+                this.cookies[stored] = cookie
+                origins[stored] = url
+            }
         }
     }
 
     @Synchronized
     override fun loadForRequest(url: HttpUrl): List<Cookie> =
-        cookies.values.filter { cookie -> cookie.matches(url) }
+        active().filter { cookie -> cookie.matches(url) }
 
     @Synchronized
     fun value(name: String): String? = active().lastOrNull { it.name == name }?.value
 
     @Synchronized
     fun values(): Map<String, String> = active().associate { it.name to it.value }
+
+    @Synchronized
+    fun webCookies(): List<QqQrWebCookie> = active().mapNotNull { cookie ->
+        if (cookie.name !in QqQrWebProtocol.cookieNames) return@mapNotNull null
+        val origin = origins[key(cookie)]?.takeIf(QqQrWebProtocol::cookieOrigin) ?: return@mapNotNull null
+        val scopedOrigin = origin.newBuilder().encodedPath(cookie.path).query(null).fragment(null).build()
+        if (!cookie.matches(scopedOrigin)) return@mapNotNull null
+        QqQrWebCookie(scopedOrigin.toString(), cookie.toString())
+    }
 
     private fun active(): List<Cookie> {
         val now = System.currentTimeMillis()
@@ -98,8 +117,8 @@ internal class QqLoginCookieJar : CookieJar {
 /**
  * QQ 音乐原生扫码登录。
  *
- * QQ 扫码：ptqrshow 出码 → ptqrlogin 轮询 → check_sig 拿 p_skey →
- * graph.qq.com OAuth authorize 换 code → QQConnectLogin.LoginServer/QQLogin 换 musickey。
+ * QQ 扫码：初始化同次登录会话 → ptqrshow 出码 → ptqrlogin 轮询 →
+ * 在固定官方 HTTPS 来源内收取 check_sig 票据，再交由官方网页完成授权和换凭据。
  * 微信扫码：open.weixin.qq.com qrconnect 出码 → l/qrconnect 轮询 →
  * music.login.LoginServer/Login(code,strAppid) 换 musickey。
  * 只保存最终账号 Cookie；二维码图片与登录中间凭据只存在于内存。
@@ -113,7 +132,6 @@ internal object QqQrLoginApi {
     private const val WX_REDIRECT = "https://y.qq.com/portal/wx_redirect.html?login_type=2&surl=https://y.qq.com/"
     private const val WX_HREF = "https://y.qq.com/mediastyle/music_v17/src/css/popup_wechat.css#wechat_redirect"
     private const val MAX_BODY_BYTES = 2_000_000L
-    private const val QQ_UA = "Mozilla/5.0 (compatible; MSIE 9.0; Windows NT 6.1; WOW64; Trident/5.0)"
     private const val WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36"
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private val QQ_CALLBACK = Regex("ptuiCB\\('(\\d+)','[^']*','([^']*)'")
@@ -145,7 +163,23 @@ internal object QqQrLoginApi {
 
     private suspend fun createQqQr(): QqQrTicket {
         val jar = QqLoginCookieJar()
-        val url = "https://ssl.ptlogin2.qq.com/ptqrshow?" + encodeQuery(
+        val initializationUrl = "https://xui.ptlogin2.qq.com/cgi-bin/xlogin?" + encodeQuery(
+            linkedMapOf(
+                "appid" to QQ_APPID,
+                "daid" to QQ_DAID,
+                "pt_3rd_aid" to QQ_MUSIC_AID,
+                "style" to "40",
+                "s_url" to QQ_LOGIN_JUMP,
+                "pt_no_auth" to "1",
+            ),
+        )
+        val initialization = execute("GET", initializationUrl, mapOf("User-Agent" to WEB_UA), null, jar)
+        if (initialization.status != 200) {
+            throw QqQrProtocolException("初始化 QQ 登录会话失败，请稍后重试")
+        }
+        val loginSignature = jar.value("pt_login_sig")
+            ?: throw QqQrProtocolException("QQ 登录服务未返回会话标识，请稍后重试")
+        val url = "https://xui.ptlogin2.qq.com/ssl/ptqrshow?" + encodeQuery(
             linkedMapOf(
                 "appid" to QQ_APPID,
                 "e" to "2",
@@ -159,17 +193,20 @@ internal object QqQrLoginApi {
                 "u1" to QQ_LOGIN_JUMP,
             ),
         )
-        val result = execute("GET", url, mapOf("User-Agent" to QQ_UA), null, jar)
+        val result = execute(
+            "GET", url,
+            mapOf("User-Agent" to WEB_UA, "Referer" to "https://xui.ptlogin2.qq.com/"), null, jar,
+        )
         if (result.status != 200 || result.bytes.isEmpty()) {
             throw QqQrProtocolException("获取 QQ 登录二维码失败，请稍后重试")
         }
         val qrsig = jar.value("qrsig")
             ?: throw QqQrProtocolException("QQ 登录服务未返回二维码标识，请稍后重试")
-        return QqQrTicket(QqQrKind.QQ, qrsig, result.bytes, jar)
+        return QqQrTicket(QqQrKind.QQ, qrsig, result.bytes, jar, loginSignature = loginSignature)
     }
 
     private suspend fun checkQq(ticket: QqQrTicket): QqQrStatus {
-        val url = "https://ssl.ptlogin2.qq.com/ptqrlogin?" + encodeQuery(
+        val url = "https://xui.ptlogin2.qq.com/ssl/ptqrlogin?" + encodeQuery(
             linkedMapOf(
                 "u1" to QQ_LOGIN_JUMP,
                 "ptqrtoken" to qqHash33(ticket.identifier).toString(),
@@ -186,17 +223,27 @@ internal object QqQrLoginApi {
                 "aid" to QQ_APPID,
                 "daid" to QQ_DAID,
                 "pt_3rd_aid" to QQ_MUSIC_AID,
-                "o1vId" to UUID.randomUUID().toString(),
+                "login_sig" to ticket.loginSignature.orEmpty(),
+                "o1vId" to ticket.oauthState,
             ),
         )
         val result = execute(
             "GET",
             url,
-            mapOf("User-Agent" to QQ_UA, "Referer" to "https://xui.ptlogin2.qq.com/"),
+            mapOf("User-Agent" to WEB_UA, "Referer" to "https://xui.ptlogin2.qq.com/"),
             null,
             ticket.jar,
         )
-        return handleQqPollResult(result) { url -> completeQqLogin(url, ticket.jar) }
+        return handleQqPollResult(result) { url ->
+            try {
+                completeQqLogin(url, ticket)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // 本次扫码票据可能已被服务端消费，不重放 check_sig。
+                QqQrStatus.Failed("QQ 扫码已确认，但登录检查中断，请刷新二维码重试")
+            }
+        }
     }
 
     internal suspend fun handleQqPollResult(
@@ -216,7 +263,7 @@ internal object QqQrLoginApi {
             "65" -> QqQrStatus.Expired
             "0" -> {
                 val checkSigUrl = match.groupValues[2].replace("&amp;", "&")
-                if (!checkSigUrl.startsWith("https://")) {
+                if (QqQrWebProtocol.checkSigUrl(checkSigUrl) == null) {
                     QqQrStatus.Failed("QQ 授权地址无效，请改用网页登录")
                 } else {
                     onAuthorized(checkSigUrl)
@@ -226,128 +273,52 @@ internal object QqQrLoginApi {
         }
     }
 
-    private suspend fun completeQqLogin(checkSigUrl: String, jar: QqLoginCookieJar): QqQrStatus {
-        val checkSig = execute(
-            "GET",
-            checkSigUrl,
-            mapOf("User-Agent" to QQ_UA, "Referer" to "https://ssl.ptlogin2.qq.com/"),
-            null,
-            jar,
-            followRedirects = true,
-        )
-        if (checkSig.status !in 200..399) {
-            return QqQrStatus.Failed("QQ 登录检查失败，请重新扫码或改用网页登录")
-        }
-        val pSkey = jar.value("p_skey")
-            ?: return QqQrStatus.Failed("QQ 授权失败（缺少登录票据），请改用网页登录")
-        val gtk = qqHash33(pSkey)
-        val form = FormBody.Builder()
-            .add("response_type", "code")
-            .add("client_id", QQ_MUSIC_AID)
-            .add("redirect_uri", "https://y.qq.com/portal/wx_redirect.html?login_type=1&surl=https://y.qq.com/")
-            .add("scope", "get_user_info,get_app_friends")
-            .add("state", "state")
-            .add("switch", "")
-            .add("from_ptlogin", "1")
-            .add("src", "1")
-            .add("update_auth", "1")
-            .add("openapi", "1010_1030")
-            .add("g_tk", gtk.toString())
-            .add("auth_time", System.currentTimeMillis().toString())
-            .add("ui", UUID.randomUUID().toString())
-            .build()
-        val authorize = execute(
-            "POST",
-            "https://graph.qq.com/oauth2.0/authorize",
-            mapOf(
-                "User-Agent" to QQ_UA,
-                "Referer" to "https://graph.qq.com/oauth2.0/authorize",
-                "Origin" to "https://graph.qq.com",
-            ),
-            form,
-            jar,
-        )
-        if (authorize.status !in 200..399) {
-            return QqQrStatus.Failed("QQ 授权失败，请重新扫码或改用网页登录")
-        }
-        val authorizeText = String(authorize.bytes, Charsets.UTF_8)
-        val location = authorize.headers["Location"].orEmpty()
-        val code = extractQuery(location, "code") ?: extractQuery(authorizeText, "code")
-        val openId = extractQuery(location, "openid") ?: extractQuery(authorizeText, "openid")
-        val accessToken = extractQuery(location, "access_token") ?: extractQuery(authorizeText, "access_token")
-
-        val data = code?.let { qqLoginByCode(it, gtk, jar) }
-            ?: if (!openId.isNullOrBlank() && !accessToken.isNullOrBlank()) {
-                qqLoginByToken(openId, accessToken, jar)
-            } else {
-                null
+    private suspend fun completeQqLogin(checkSigUrl: String, ticket: QqQrTicket): QqQrStatus {
+        var url = QqQrWebProtocol.checkSigUrl(checkSigUrl)
+            ?: return QqQrStatus.Failed("QQ 授权地址无效，请刷新二维码重试")
+        var visitedLoginJump = false
+        // check_sig 只负责取得本次 ptlogin 票据；code 由官方网页消费一次，不在 HTTP 层抢先换取。
+        for (step in 0 until 5) {
+            if (!QqQrWebProtocol.checkSigRedirect(url)) {
+                return QqQrStatus.Failed("QQ 登录检查跳转异常，请刷新二维码重试")
             }
-            ?: return QqQrStatus.Failed("QQ 授权成功，但换取登录凭证失败，请改用网页登录")
-        return QqQrStatus.Success(buildQqCookie(QqQrKind.QQ, data.uin, data.musickey))
+            val result = execute(
+                "GET", url.toString(),
+                mapOf("User-Agent" to WEB_UA, "Referer" to "https://xui.ptlogin2.qq.com/"),
+                null, ticket.jar,
+            )
+            if (result.status in setOf(301, 302, 303, 307, 308)) {
+                val next = result.headers["Location"]?.let(url::resolve)
+                    ?.takeIf(QqQrWebProtocol::checkSigRedirect)
+                    ?: return QqQrStatus.Failed("QQ 登录检查跳转异常，请刷新二维码重试")
+                if (next.host == "graph.qq.com" && next.encodedPath == "/oauth2.0/login_jump") {
+                    if (hasWebLoginTicket(ticket) || visitedLoginJump) return webContinuation(ticket)
+                    // 部分官方流程在 login_jump 才补发票据；同次事务只访问一次固定入口。
+                    visitedLoginJump = true
+                }
+                url = next
+            } else if (result.status in 200..299) {
+                return webContinuation(ticket)
+            } else {
+                return QqQrStatus.Failed("QQ 登录检查失败，请刷新二维码或改用网页登录")
+            }
+        }
+        return QqQrStatus.Failed("QQ 登录检查跳转过多，请刷新二维码重试")
     }
 
-    private suspend fun qqLoginByCode(code: String, gtk: Int, jar: QqLoginCookieJar): QqLoginData? {
-        val body = buildJsonObject {
-            put("comm", buildJsonObject {
-                put("g_tk", gtk)
-                put("platform", "yqq")
-                put("ct", 24)
-                put("cv", 0)
-            })
-            put("req", buildJsonObject {
-                put("module", "QQConnectLogin.LoginServer")
-                put("method", "QQLogin")
-                put("param", buildJsonObject { put("code", code) })
-            })
-        }.toString().toRequestBody(JSON_MEDIA)
-        return parseLoginData(
-            execute(
-                "POST",
-                "https://u.y.qq.com/cgi-bin/musicu.fcg",
-                mapOf("User-Agent" to QQ_UA, "Referer" to "https://y.qq.com/", "Origin" to "https://y.qq.com"),
-                body,
-                jar,
-            ),
-            "req",
-            jar,
+    internal fun webContinuation(ticket: QqQrTicket): QqQrStatus {
+        val authorizeUrl = QqQrWebProtocol.authorizeUrl(ticket.oauthState)
+        if (!hasWebLoginTicket(ticket)) {
+            return QqQrStatus.Failed("QQ 扫码已确认，但没有收到登录票据，请刷新二维码重试")
+        }
+        return QqQrStatus.ContinueInWeb(
+            QqQrWebContinuation(authorizeUrl, ticket.jar.webCookies()),
         )
     }
 
-    private suspend fun qqLoginByToken(openId: String, accessToken: String, jar: QqLoginCookieJar): QqLoginData? {
-        val body = buildJsonObject {
-            put("comm", buildJsonObject {
-                put("cv", 13020508)
-                put("v", 13020508)
-                put("ct", 11)
-                put("tmeAppID", "qqmusic")
-                put("format", "json")
-                put("inCharset", "utf-8")
-                put("outCharset", "utf-8")
-                put("uid", 0)
-                put("tmeLoginType", 2)
-            })
-            put("music.login.LoginServer.Login", buildJsonObject {
-                put("module", "music.login.LoginServer")
-                put("method", "Login")
-                put("param", buildJsonObject {
-                    put("openid", openId)
-                    put("access_token", accessToken)
-                    put("loginMode", 2)
-                })
-            })
-        }.toString().toRequestBody(JSON_MEDIA)
-        return parseLoginData(
-            execute(
-                "POST",
-                "https://u.y.qq.com/cgi-bin/musicu.fcg",
-                mapOf("User-Agent" to QQ_UA, "Referer" to "https://y.qq.com/", "Origin" to "https://y.qq.com"),
-                body,
-                jar,
-            ),
-            "music.login.LoginServer.Login",
-            jar,
-        )
-    }
+    private fun hasWebLoginTicket(ticket: QqQrTicket): Boolean =
+        ticket.jar.loadForRequest(QqQrWebProtocol.authorizeUrl(ticket.oauthState).toHttpUrl())
+            .any { it.name == "p_skey" && it.value.isNotBlank() }
 
     private suspend fun createWeChatQr(): QqQrTicket {
         val jar = QqLoginCookieJar()
@@ -449,16 +420,20 @@ internal object QqQrLoginApi {
         )
     }
 
-    private fun parseLoginData(result: QqHttpResult, nodeName: String, jar: QqLoginCookieJar): QqLoginData? {
+    internal fun parseLoginData(result: QqHttpResult, nodeName: String, jar: QqLoginCookieJar): QqLoginData? {
         if (result.status !in 200..299) return null
         val root = try {
             lxJson.parseToJsonElement(String(result.bytes, Charsets.UTF_8)) as? JsonObject
         } catch (_: IllegalArgumentException) {
             null
         } ?: return null
+        if (root.text("code") != "0") return null
         val node = root[nodeName] as? JsonObject ?: return null
+        if (node.text("code") != "0") return null
         val data = node["data"] as? JsonObject ?: return null
         val musickey = data.text("musickey").ifBlank { data.text("music_key") }
+            .ifBlank { data.text("qqmusic_key") }
+            .ifBlank { data.text("qm_keyst") }
             .ifBlank { jar.value("qm_keyst").orEmpty() }
             .ifBlank { jar.value("qqmusic_key").orEmpty() }
         if (musickey.isBlank()) return null
@@ -494,10 +469,6 @@ internal object QqQrLoginApi {
         "${URLEncoder.encode(key, "UTF-8")}=${URLEncoder.encode(value, "UTF-8")}"
     }
 
-    private fun extractQuery(text: String, name: String): String? = Regex("[?&#]$name=([^&\"'<>\\s]+)")
-        .find(text)?.groupValues?.get(1)
-        ?.let { value -> runCatching { URLDecoder.decode(value, "UTF-8") }.getOrElse { value } }
-
     private fun JsonObject.text(name: String): String =
         (this[name] as? JsonPrimitive)?.contentOrNull.orEmpty()
 
@@ -507,7 +478,6 @@ internal object QqQrLoginApi {
         headers: Map<String, String>,
         body: RequestBody?,
         jar: QqLoginCookieJar,
-        followRedirects: Boolean = false,
     ): QqHttpResult = suspendCancellableCoroutine { continuation ->
         val builder = Request.Builder().url(url)
         headers.forEach { (name, value) -> builder.header(name, value) }
@@ -518,8 +488,6 @@ internal object QqQrLoginApi {
         }
         val client = baseClient.newBuilder()
             .cookieJar(jar)
-            .followRedirects(followRedirects)
-            .followSslRedirects(followRedirects)
             .build()
         val call = client.newCall(builder.build())
         continuation.invokeOnCancellation { call.cancel() }

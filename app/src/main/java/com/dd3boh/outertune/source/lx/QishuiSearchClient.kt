@@ -1,13 +1,15 @@
 package com.dd3boh.outertune.source.lx
 
+import com.dd3boh.outertune.source.qishui.QISHUI_CAR_PLAYLIST_PATH
 import io.ktor.client.HttpClient
-import io.ktor.client.call.body
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.request.headers
-import io.ktor.client.request.request
+import io.ktor.client.request.prepareRequest
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpMethod
+import io.ktor.utils.io.readRemaining
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -17,29 +19,40 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.io.readByteArray
 import java.net.URLEncoder
 import java.security.SecureRandom
 import java.util.UUID
 
-/** 官方公共目录搜索，播放和下载仍交给用户导入的洛雪脚本。 */
+/** 官方公共目录，播放和下载仍交给用户导入的洛雪脚本。 */
 object QishuiSearchClient {
+    private const val MAX_DIRECTORY_BODY_BYTES = 4_000_000L
     private val client by lazy {
         HttpClient(OkHttp) {
+            followRedirects = false
+            engine { config { followRedirects(false); followSslRedirects(false); retryOnConnectionFailure(false) } }
             install(HttpTimeout) { requestTimeoutMillis = 15_000 }
         }
     }
     private val api by lazy {
         QishuiSearchApi { method, url, requestHeaders, body ->
-            val response = client.request(url) {
+            client.prepareRequest(url) {
                 this.method = HttpMethod.parse(method)
                 headers { requestHeaders.forEach { (name, value) -> append(name, value) } }
                 body?.let { setBody(it) }
+            }.execute { response ->
+                val bytes = response.bodyAsChannel().readRemaining(MAX_DIRECTORY_BODY_BYTES + 1).readByteArray()
+                if (bytes.size > MAX_DIRECTORY_BODY_BYTES) {
+                    throw QishuiResponseException("汽水目录返回的数据过大，请稍后重试")
+                }
+                QishuiHttpResponse(response.status.value, bytes.decodeToString())
             }
-            QishuiHttpResponse(response.status.value, response.body<String>())
         }
     }
 
     suspend fun search(query: String, limit: Int = 15): Result<List<LxMusicInfo>> = api.search(query, limit)
+
+    internal suspend fun publicPlaylistDirectory(body: JsonObject): JsonObject = api.publicPlaylistDirectory(body)
 
     internal fun parseResponse(body: String, limit: Int = 15): List<LxMusicInfo> =
         parseSearchResponse(checkedResponse(QishuiHttpResponse(200, body)), limit)
@@ -100,16 +113,23 @@ internal class QishuiSearchApi(
             "last_viewed_media" to JsonObject(emptyMap()),
             "common_params" to JsonObject(emptyMap()),
         )).toString()
-        parseSearchResponse(searchRequest(body), resultLimit).also { songs ->
+        parseSearchResponse(directoryRequest("/search/", body), resultLimit).also { songs ->
             synchronized(cache) { cache[cacheKey] = CacheEntry(now(), songs) }
         }
     }.onFailure { if (it is CancellationException) throw it }
 
-    private suspend fun searchRequest(body: String): JsonObject {
+    internal suspend fun publicPlaylistDirectory(body: JsonObject): JsonObject {
+        // 只读目录，显式构造空的 common_params；不发送登录用户 ID、Cookie 或 ticket-guard。
+        val request = JsonObject(body + ("common_params" to JsonObject(emptyMap())))
+        return directoryRequest(QISHUI_CAR_PLAYLIST_PATH, request.toString())["data"] as? JsonObject
+            ?: throw QishuiResponseException("汽水目录未返回歌单详情，请稍后重试")
+    }
+
+    private suspend fun directoryRequest(path: String, body: String): JsonObject {
         var entry = getToken()
         for (attempt in 0..1) {
             try {
-                return call("POST", buildUrl("open.douyin.com", "/search/"), body, entry.value)
+                return call("POST", buildUrl("open.douyin.com", path), body, entry.value)
             } catch (error: QishuiResponseException) {
                 if (error.code != 28001008) throw error
                 // 旧并发请求不能清空已刷新的令牌；令牌失效最多重试一次。
@@ -118,7 +138,7 @@ internal class QishuiSearchApi(
                 entry = getToken()
             }
         }
-        error("汽水搜索客户端初始化失败，请稍后重试")
+        error("汽水目录客户端初始化失败，请稍后重试")
     }
 
     private suspend fun getToken(): TokenEntry = tokenMutex.withLock {
@@ -126,12 +146,12 @@ internal class QishuiSearchApi(
         val response = call("GET", buildUrl("open.qishui.com", "/client/token/get/", mapOf("trigger_type" to "cold_start")))
         val value = (response["client_token"] as? JsonPrimitive)?.takeIf { it.isString }
             ?.contentOrNull?.takeIf(String::isNotBlank)
-            ?: throw QishuiResponseException("汽水搜索客户端初始化失败，请稍后重试")
+            ?: throw QishuiResponseException("汽水目录客户端初始化失败，请稍后重试")
         val currentTime = now()
         val serverExpiry = response.string("expires_time").toLongOrNull()
             ?.takeIf { it in 1..(Long.MAX_VALUE / 1000) }?.times(1000)
         if (serverExpiry != null && serverExpiry <= currentTime) {
-            throw QishuiResponseException("汽水搜索客户端返回已过期令牌，请稍后重试")
+            throw QishuiResponseException("汽水目录客户端返回已过期令牌，请稍后重试")
         }
         val expiresAt = serverExpiry?.minus(30_000)?.coerceAtLeast(currentTime) ?: (currentTime + 300_000)
         TokenEntry(value, minOf(expiresAt, currentTime + 3_600_000)).also { tokenEntry = it }
@@ -145,9 +165,11 @@ internal class QishuiSearchApi(
             request(method, url, headers, body)
         } catch (error: CancellationException) {
             throw error
+        } catch (error: QishuiResponseException) {
+            throw error
         } catch (_: Exception) {
             // 底层异常可能包含请求 URL 或 Header，不传到界面或日志。
-            throw QishuiResponseException("汽水搜索服务连接失败，请检查网络或稍后重试")
+            throw QishuiResponseException("汽水目录服务连接失败，请检查网络或稍后重试")
         }
         return checkedResponse(response)
     }
@@ -179,25 +201,25 @@ internal class QishuiSearchApi(
     }
 }
 
-private class QishuiResponseException(message: String, val code: Int? = null) : IllegalStateException(message)
+internal class QishuiResponseException(message: String, val code: Int? = null) : IllegalStateException(message)
 
 private fun checkedResponse(response: QishuiHttpResponse): JsonObject {
     if (response.status !in 200..299) {
-        throw QishuiResponseException("汽水搜索请求失败（HTTP ${response.status}），请稍后重试")
+        throw QishuiResponseException("汽水目录请求失败（HTTP ${response.status}），请稍后重试")
     }
     val root = try {
         lxJson.parseToJsonElement(response.body) as? JsonObject
     } catch (_: IllegalArgumentException) {
         null
-    } ?: throw QishuiResponseException("汽水搜索接口返回空响应或无效数据，请稍后重试")
+    } ?: throw QishuiResponseException("汽水目录接口返回空响应或无效数据，请稍后重试")
     val code = (root["err_no"] as? JsonPrimitive)?.intOrNull
-        ?: throw QishuiResponseException("汽水搜索接口返回了无法识别的数据，请稍后重试")
+        ?: throw QishuiResponseException("汽水目录接口返回了无法识别的数据，请稍后重试")
     val nestedValue = (root["data"] as? JsonObject)?.get("error_code")
     val nestedCode = if (nestedValue == null) 0 else (nestedValue as? JsonPrimitive)?.intOrNull
-        ?: throw QishuiResponseException("汽水搜索接口返回了无法识别的数据，请稍后重试")
+        ?: throw QishuiResponseException("汽水目录接口返回了无法识别的数据，请稍后重试")
     val errorCode = if (code != 0) code else nestedCode
     if (errorCode != 0) {
-        throw QishuiResponseException("汽水搜索服务暂不可用（错误码 $errorCode），请稍后重试", errorCode)
+        throw QishuiResponseException("汽水目录服务暂不可用（错误码 $errorCode），请稍后重试", errorCode)
     }
     return root
 }

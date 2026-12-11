@@ -3,8 +3,10 @@ package com.dd3boh.outertune.ui.screens.online
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.net.Uri
+import android.net.http.SslError
 import android.view.View
 import android.webkit.CookieManager
+import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -27,6 +29,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -46,10 +49,17 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import com.dd3boh.outertune.source.account.MusicWebSession
+import com.dd3boh.outertune.source.account.MusicWebCookieSeed
+import com.dd3boh.outertune.source.qq.QqWebLoginProtocol
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.ByteArrayInputStream
 import kotlin.coroutines.resume
 
 /** 静态脚本仅用于在官方入口页选中现有公开控件，不处理登录或凭证。 */
@@ -72,6 +82,11 @@ internal fun MusicWebLoginPane(
     modifier: Modifier = Modifier,
     entryAction: MusicWebEntryAction? = null,
     desktopLayout: Boolean = false,
+    initialUrl: String = session.entryUrl,
+    initialCookies: List<MusicWebCookieSeed> = emptyList(),
+    freshSessionOnly: Boolean = false,
+    expectedCallbackState: String? = null,
+    onRestartLogin: (() -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -89,6 +104,12 @@ internal fun MusicWebLoginPane(
     var pollCycle by remember { mutableIntStateOf(0) }
     var lastManualCheck by remember { mutableIntStateOf(manualCheck) }
     var lastReload by remember { mutableIntStateOf(reload) }
+    var verificationJob by remember { mutableStateOf<Job?>(null) }
+    var preparationJob by remember { mutableStateOf<Job?>(null) }
+    var generation by remember { mutableIntStateOf(0) }
+    var authorizationCallbackSeen by remember { mutableStateOf(expectedCallbackState == null) }
+    var callbackRejected by remember { mutableStateOf(false) }
+    var sessionPrepared by remember { mutableStateOf(false) }
     val tried = remember { mutableSetOf<String>() }
     val existingSessions = remember { mutableSetOf<String>() }
 
@@ -100,10 +121,15 @@ internal fun MusicWebLoginPane(
     }
 
     fun verify(manual: Boolean) {
-        if (verifying || (!manual && (verificationError != null || failure))) return
+        if (!sessionPrepared || callbackRejected || verifying || (!manual && (verificationError != null || failure))) return
+        if (!authorizationCallbackSeen) {
+            if (manual) verificationError = "请先在当前官方页面完成 QQ 授权"
+            return
+        }
         val manager = cookies ?: return
         val candidate = session.cookies(manager, view?.url).firstOrNull {
-            manual || (it.identity !in tried && it.identity !in existingSessions)
+            (manual || it.identity !in tried) &&
+                ((!freshSessionOnly && manual) || it.identity !in existingSessions)
         }
         if (candidate == null) {
             if (manual) verificationError = "还没有检测到登录，请先在官方网页完成授权"
@@ -112,13 +138,34 @@ internal fun MusicWebLoginPane(
         tried.add(candidate.identity)
         verifying = true
         verificationError = null
-        scope.launch {
-            verificationError = submit(candidate.header)
-            verifying = false
+        val currentGeneration = generation
+        verificationJob = scope.launch {
+            try {
+                val error = withTimeout(20_000) { submit(candidate.header) }
+                if (currentGeneration == generation) verificationError = error
+            } catch (_: TimeoutCancellationException) {
+                if (currentGeneration == generation) verificationError = "账号验证超时，请重试验证或返回网页"
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                if (currentGeneration == generation) verificationError = "无法验证账号，请稍后重试"
+            } finally {
+                if (currentGeneration == generation) verifying = false
+            }
         }
     }
 
     fun reloadPage() {
+        // 授权回调可能含一次性 code；只能重建扫码事务，不能重复加载该回调。
+        if (onRestartLogin != null) {
+            generation++
+            verificationJob?.cancel()
+            preparationJob?.cancel()
+            verifying = false
+            sessionPrepared = false
+            onRestartLogin()
+            return
+        }
         if (verifying) return
         verificationError = null
         failure = false
@@ -127,7 +174,33 @@ internal fun MusicWebLoginPane(
         loading = true
         pollsLeft = 150
         pollCycle++
-        view?.loadUrl(session.entryUrl)
+        view?.loadUrl(initialUrl)
+    }
+
+    fun acceptCallback(url: Uri): Boolean {
+        if (callbackRejected) return false
+        val expected = expectedCallbackState ?: return true
+        if (!QqWebLoginProtocol.isCallback(url.toString())) return true
+        if (!session.allowsNavigation(url) || !QqWebLoginProtocol.matchesCallback(url.toString(), expected)) {
+            failure = true
+            callbackRejected = true
+            authorizationCallbackSeen = false
+            generation++
+            verificationJob?.cancel()
+            verifying = false
+            verificationError = "QQ 授权回调与本次扫码不匹配，请重新扫码"
+            return false
+        }
+        authorizationCallbackSeen = true
+        return true
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            generation++
+            verificationJob?.cancel()
+            preparationJob?.cancel()
+        }
     }
 
     LaunchedEffect(lifecycle, pollCycle) {
@@ -181,19 +254,23 @@ internal fun MusicWebLoginPane(
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             onRelease = { released ->
+                generation++
+                verificationJob?.cancel()
+                preparationJob?.cancel()
                 view = null
                 cookies = null
                 released.stopLoading()
                 released.webViewClient = WebViewClient()
                 released.destroy()
+                session.releaseAfterWebView()
             },
             update = { it.visibility = if (verifying || verificationError != null || failure) View.INVISIBLE else View.VISIBLE },
             factory = { context ->
                 WebView(context).apply {
                     view = this
                     cookies = session.createCookieManager(this).also { manager ->
-                        // 扫码入口只自动验证本次产生的会话；旧会话仍可由用户明确点击验证。
-                        if (entryAction != null) {
+                        // 旧会话不能参与自动验证；要求新会话的入口也不能由手动操作复用旧凭据。
+                        if (entryAction != null || freshSessionOnly) {
                             session.cookies(manager, null).forEach { existingSessions.add(it.identity) }
                         }
                     }
@@ -221,13 +298,29 @@ internal fun MusicWebLoginPane(
                         }
                     }
                     webViewClient = object : WebViewClient() {
-                        override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean =
-                            request.isForMainFrame && !session.allowsNavigation(request.url)
+                        override fun shouldInterceptRequest(v: WebView, request: WebResourceRequest): WebResourceResponse? {
+                            // iframe POST 不一定触发导航回调；只核对官方回调请求，不读取响应或交换 code。
+                            val expected = expectedCallbackState ?: return null
+                            val raw = request.url.toString()
+                            if (!QqWebLoginProtocol.isCallback(raw) || !QqWebLoginProtocol.hasCallbackQuery(raw)) return null
+                            val valid = QqWebLoginProtocol.matchesCallback(raw, expected)
+                            v.post { if (view === v) acceptCallback(request.url) }
+                            return if (valid) null else WebResourceResponse(
+                                "text/plain", "UTF-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(byteArrayOf()),
+                            )
+                        }
+
+                        override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean {
+                            if (view !== v) return true
+                            if ((request.isForMainFrame || expectedCallbackState != null) &&
+                                !session.allowsNavigation(request.url)) return true
+                            return !acceptCallback(request.url)
+                        }
 
                         override fun onPageStarted(v: WebView, url: String, favicon: Bitmap?) {
                             if (view !== v) return
                             entryActionFailed = false
-                            if (!session.allowsNavigation(Uri.parse(url))) {
+                            if (!session.allowsNavigation(Uri.parse(url)) || !acceptCallback(Uri.parse(url))) {
                                 v.stopLoading()
                                 loading = false
                                 failure = true
@@ -239,8 +332,22 @@ internal fun MusicWebLoginPane(
 
                         override fun onPageFinished(v: WebView, url: String) {
                             if (view !== v) return
+                            if (!session.allowsNavigation(Uri.parse(url)) || !acceptCallback(Uri.parse(url))) {
+                                v.stopLoading()
+                                loading = false
+                                failure = true
+                                return
+                            }
                             loading = false
                             completedLoad++
+                        }
+
+                        override fun onReceivedSslError(v: WebView, handler: SslErrorHandler, error: SslError) {
+                            handler.cancel()
+                            if (view === v) {
+                                loading = false
+                                failure = true
+                            }
                         }
 
                         override fun onReceivedError(v: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -251,7 +358,37 @@ internal fun MusicWebLoginPane(
                             if (request.isForMainFrame) failure = true
                         }
                     }
-                    loadUrl(session.entryUrl)
+                    val webView = this
+                    val manager = cookies ?: return@apply
+                    preparationJob = scope.launch {
+                        try {
+                            if (!session.allowsNavigation(Uri.parse(initialUrl))) {
+                                verificationError = "官方登录地址无效，请重新登录"
+                                return@launch
+                            }
+                            if (initialCookies.isNotEmpty() && !session.canIsolateLogin()) {
+                                loading = false
+                                verificationError = "当前系统 WebView 不支持安全承接扫码授权，请更新 WebView 或改用网页登录"
+                                return@launch
+                            }
+                            session.seedCookies(manager, initialCookies)
+                            if (view !== webView) return@launch
+                            sessionPrepared = true
+                            webView.loadUrl(initialUrl)
+                        } catch (_: TimeoutCancellationException) {
+                            if (view === webView) {
+                                loading = false
+                                verificationError = "承接官方授权会话超时，请重新扫码"
+                            }
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Exception) {
+                            if (view === webView) {
+                                loading = false
+                                verificationError = "无法承接官方授权会话，请重新登录"
+                            }
+                        }
+                    }
                 }
             },
         )

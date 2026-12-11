@@ -23,11 +23,11 @@ class MusicAccountCookieTest {
     fun qqRequiresMusicKeyAndNormalizesBothAccountIdFormats() {
         val qq = qqCookie("qqmusic_key=test-value; qqmusic_uin=o00054321; p_skey=ignore")!!
         assertEquals("54321", qq.uid)
-        assertEquals(1, qq.loginType)
+        assertEquals(2, qq.loginType)
         assertEquals("qqmusic_key=test-value; qqmusic_uin=o00054321", qq.header)
-        val wechat = qqCookie("qqmusic_key=test-value; uin=o00054321; wxuin=9654321; tmeLoginType=2")!!
+        val wechat = qqCookie("qqmusic_key=test-value; uin=o00054321; wxuin=9654321; tmeLoginType=1")!!
         assertEquals("9654321", wechat.uid)
-        assertEquals(2, wechat.loginType)
+        assertEquals(1, wechat.loginType)
         assertNull(qqCookie("qqmusic_key=test-value; uin=0"))
         assertNull(qqCookie("uin=54321; unrelated_qqmusic_key=test-value"))
     }

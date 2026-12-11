@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.UUID
 
-private val qqCookieNames = setOf("qqmusic_key", "qqmusic_uin", "uin", "p_uin", "wxuin", "login_type", "tmeLoginType")
+private val qqCookieNames = setOf("qqmusic_key", "qm_keyst", "qqmusic_uin", "uin", "p_uin", "wxuin", "login_type", "tmeLoginType")
 
 internal class QqCookie(val header: String, val key: String, val uid: String, val loginType: Int)
 
@@ -29,11 +29,22 @@ internal fun qqUid(raw: String): String? = raw.removePrefix("o").trimStart('0')
 
 internal fun qqCookie(raw: String): QqCookie? {
     val entries = readMusicCookieHeader(raw)
-    val key = entries["qqmusic_key"]?.takeIf { it.length <= 8192 } ?: return null
-    val loginType = if ((entries["tmeLoginType"] ?: entries["login_type"]) == "2") 2 else 1
-    val uid = (if (loginType == 2) listOf("wxuin", "qqmusic_uin", "uin") else listOf("qqmusic_uin", "uin", "p_uin"))
+    val key = (entries["qqmusic_key"] ?: entries["qm_keyst"])?.takeIf { it.length <= 8192 } ?: return null
+    // 网页 login_type 与账号接口 tmeLoginType 的 QQ / 微信取值恰好相反。
+    val loginType = when (entries["tmeLoginType"]) {
+        "1" -> 1
+        "2" -> 2
+        else -> when (entries["login_type"]) {
+            "1" -> 2
+            "2" -> 1
+            else -> if (entries["wxuin"] != null && entries["qqmusic_uin"] == null) 1 else 2
+        }
+    }
+    val uid = (if (loginType == 1) listOf("wxuin", "uin", "qqmusic_uin", "p_uin") else listOf("qqmusic_uin", "uin", "p_uin"))
         .firstNotNullOfOrNull { entries[it]?.let(::qqUid) } ?: return null
-    val header = qqCookieNames.mapNotNull { name -> entries[name]?.let { "$name=$it" } }.joinToString("; ")
+    val header = qqCookieNames.mapNotNull { name ->
+        (if (name == "qqmusic_key") key else entries[name])?.let { "$name=$it" }
+    }.joinToString("; ")
     return QqCookie(header, key, uid, loginType)
 }
 
@@ -42,12 +53,13 @@ internal val qqWebLogin = MusicWebSession(
     profileName = "anhe_qq_music_login",
     pages = setOf(
         "y.qq.com", "c.y.qq.com", "u.y.qq.com", "i.y.qq.com", "graph.qq.com", "xui.ptlogin2.qq.com",
-        "ssl.ptlogin2.qq.com", "ptlogin2.qq.com", "open.weixin.qq.com", "login.weixin.qq.com",
+        "ssl.ptlogin2.qq.com", "ssl.ptlogin2.graph.qq.com", "ptlogin2.qq.com", "open.weixin.qq.com", "login.weixin.qq.com",
     ),
-    cookieUrls = listOf("https://y.qq.com/", "https://y.qq.com/n/ryqq_v2/profile/"),
+    cookieUrls = listOf("https://y.qq.com/", "https://y.qq.com/n/ryqq_v2/profile/", "https://y.qq.com/portal/wx_redirect.html"),
     cookieDomains = setOf("y.qq.com", "qq.com"),
-    authCookieNames = setOf("qqmusic_key", "qqmusic_uin", "login_type", "tmeLoginType"),
-    parse = { qqCookie(it)?.let { cookie -> MusicWebCookie(cookie.header, "${cookie.uid}:${cookie.key}") } },
+    authCookieNames = setOf("qqmusic_key", "qm_keyst", "qqmusic_uin", "uin", "wxuin", "login_type", "tmeLoginType"),
+    // 同一个密钥不会因官网改写 login_type 或用户标识就被当成新授权。
+    parse = { qqCookie(it)?.let { cookie -> MusicWebCookie(cookie.header, cookie.key) } },
     thirdPartyCookies = true,
     widePage = true,
 )

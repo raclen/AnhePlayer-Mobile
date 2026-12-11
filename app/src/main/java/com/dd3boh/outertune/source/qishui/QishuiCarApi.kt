@@ -1,14 +1,13 @@
 package com.dd3boh.outertune.source.qishui
 
-import com.dd3boh.outertune.source.lx.LxPage
+import com.dd3boh.outertune.source.lx.QishuiSearchClient
+import com.dd3boh.outertune.source.lx.QishuiResponseException
 import com.dd3boh.outertune.source.lx.lxJson
-import com.dd3boh.outertune.source.lx.qishuiSearchTrack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -29,8 +28,8 @@ import kotlin.coroutines.resumeWithException
 /**
  * 汽水车机开放平台账号接口。
  *
- * 扫码授权得到的 ticket-guard 凭据只能访问 /api/luna/v1/platform；这里只做
- * 账号资料、创建/收藏歌单与歌单歌曲的只读请求。播放仍交给洛雪脚本。
+ * 账号资料、创建/收藏歌单和受限曲目使用用户授权；明确公开的曲目只走官方目录。
+ * 播放仍交给洛雪脚本。
  */
 internal object QishuiCarApi {
     private const val OPEN_HOST = "https://open.qishui.com"
@@ -41,8 +40,6 @@ internal object QishuiCarApi {
     private const val POST = "POST"
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private val FORM_MEDIA = "application/x-www-form-urlencoded; charset=utf-8".toMediaType()
-    // 歌单详情接口要求回传 owner_id；列表加载时记住，详情页直接复用。
-    private val playlistOwners = mutableMapOf<String, String>()
     private val client = OkHttpClient.Builder()
         .callTimeout(20, TimeUnit.SECONDS)
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -168,7 +165,7 @@ internal object QishuiCarApi {
         return data.carObj("my_info") ?: data
     }
 
-    suspend fun playlists(credential: QishuiCredential.Car): Result<QishuiPlaylistPage> =
+    suspend fun playlists(session: QishuiSession, credential: QishuiCredential.Car): Result<QishuiPlaylistPage> =
         safe("加载汽水账号歌单失败，请稍后重试") {
             val rows = mutableListOf<JsonObject>()
             var cursor = ""
@@ -186,18 +183,19 @@ internal object QishuiCarApi {
                 val page = (data.carArray("playlists") ?: data.carArray("playlist_list")).orEmpty()
                 rows += page.mapNotNull { entry ->
                     val item = entry as? JsonObject ?: return@mapNotNull null
-                    val playlist = item.carObj("playlist") ?: item
-                    rememberOwner(playlist)
-                    playlist
+                    item.carObj("playlist") ?: item
                 }
                 val next = data.carText("next_cursor")
                 if (data.carText("has_more") != "true" || next.isBlank() || next == cursor) break
                 cursor = next
             }
-            QishuiPlaylistPage(rows.mapNotNull { QishuiAccountResponses.carPlaylist(it) })
+            val playlists = rows.mapNotNull { QishuiAccountResponses.carPlaylistMetadata(it, session.profile.uid) }
+                .distinctBy { it.item.id }
+            session.rememberCarPlaylists(playlists)
+            QishuiPlaylistPage(playlists.map { it.item })
         }
 
-    suspend fun collectedPlaylists(credential: QishuiCredential.Car): Result<QishuiPlaylistPage> =
+    suspend fun collectedPlaylists(session: QishuiSession, credential: QishuiCredential.Car): Result<QishuiPlaylistPage> =
         safe("加载汽水账号收藏失败，请稍后重试") {
             val rows = mutableListOf<JsonObject>()
             var cursor = ""
@@ -216,68 +214,38 @@ internal object QishuiCarApi {
                 val page = data.carArray("mixed_collections").orEmpty()
                 rows += page.mapNotNull { entry ->
                     val item = entry as? JsonObject ?: return@mapNotNull null
-                    val playlist = item.carObj("playlist") ?: item.carObj("entity")?.carObj("playlist")
-                        ?: return@mapNotNull null
-                    rememberOwner(playlist)
-                    playlist
+                    item.carObj("playlist") ?: item.carObj("entity")?.carObj("playlist")
+                        ?: item.takeIf { it.carObj("base_info") != null }
                 }
                 val next = data.carText("next_cursor")
                 if (data.carText("has_more") != "true" || next.isBlank() || next == cursor) break
                 cursor = next
             }
-            QishuiPlaylistPage(rows.mapNotNull { QishuiAccountResponses.carPlaylist(it) })
+            val playlists = rows.mapNotNull { QishuiAccountResponses.carPlaylistMetadata(it) }
+                .distinctBy { it.item.id }
+            session.rememberCarPlaylists(playlists)
+            QishuiPlaylistPage(playlists.map { it.item })
         }
 
     suspend fun playlistTracks(
+        session: QishuiSession,
         credential: QishuiCredential.Car,
         playlistId: String,
         cursor: String?,
     ): Result<QishuiPlaylistTracks> = safe("加载汽水账号歌单歌曲失败，请稍后重试") {
-        val id = playlistId.takeIf { value -> value.isNotBlank() && value.all(Char::isDigit) }
-            ?: throw QishuiProtocolException("歌单参数无效")
-        val data = accountCall(
-            credential,
-            "/playlist/detail/",
-            buildJsonObject {
-                put("playlist_id", id)
-                put("owner_id", playlistOwners[id].orEmpty())
-                put("count", 100)
-                put("cursor", cursor.orEmpty())
-                put("type", JsonNull)
-            },
-        )
-        val rows = data.carArray("media_entities") ?: data.carArray("media_list")
-            ?: throw QishuiProtocolException("汽水歌单歌曲列表格式异常，请稍后重试")
-        val songs = rows.mapNotNull { entry ->
-            val item = entry as? JsonObject ?: return@mapNotNull null
-            val track = item.carObj("track_entity")
-                ?: item.carObj("entity")?.carObj("media")?.carObj("track_entity")
-                ?: item.carObj("entity")?.carObj("track_entity")
-                ?: item.carObj("entity")?.carObj("track")
-                ?: item.carObj("track")
-                ?: item.takeIf { it["base_info"] is JsonObject }
-                ?: return@mapNotNull null
-            runCatching { qishuiSearchTrack(track) }.getOrNull()
+        val id = qishuiPlaylistId(playlistId)
+        val playlist = session.carPlaylist(id) ?: run {
+            // 进程恢复时详情页可能先于歌单列表打开。只从同一账号重新取详情参数。
+            playlists(session, credential).getOrThrow()
+            if (session.carPlaylist(id) == null) collectedPlaylists(session, credential).getOrThrow()
+            session.carPlaylist(id) ?: throw QishuiProtocolException("当前账号的歌单列表中没有这份歌单，请返回刷新")
         }
-        val playlist = data.carObj("playlist")?.carObj("base_info")
-        val nextCursor = data.carText("next_cursor").takeIf { it.isNotBlank() }
-        val hasMore = data.carText("has_more") == "true" && nextCursor != null
-        QishuiPlaylistTracks(
-            title = playlist?.carText("title").orEmpty().ifBlank { playlist?.carText("name").orEmpty() },
-            songs = LxPage(songs, hasMore),
-            nextCursor = nextCursor.takeIf { hasMore },
-        )
+        readQishuiCarPlaylistPage(playlist, cursor, QishuiSearchClient::publicPlaylistDirectory) { payload ->
+            accountCall(credential, QISHUI_CAR_PLAYLIST_PATH, payload)
+        }
     }
 
     // ---------- 请求封装 ----------
-
-    private fun rememberOwner(playlist: JsonObject) {
-        val base = playlist.carObj("base_info") ?: playlist
-        val id = base.carText("id")
-        val owner = playlist.carObj("relation_info")?.carObj("owner")?.carText("id")
-            ?: base.carText("owner_id")
-        if (id.isNotBlank() && owner.isNotBlank()) playlistOwners[id] = owner
-    }
 
     private suspend fun accountCall(
         credential: QishuiCredential.Car,
@@ -323,7 +291,10 @@ internal object QishuiCarApi {
         }
         if (root == null) throw QishuiProtocolException("汽水账号服务返回了无法识别的数据，请稍后重试")
         val nested = root.carObj("data")?.carText("error_code")?.toIntOrNull() ?: 0
-        if (nested != 0) throw QishuiProtocolException("汽水账号服务暂不可用（错误码 $nested），请稍后重试")
+        if (nested != 0) {
+            if (nested in setOf(28001003, 28001007, 28001008, 10007)) throw QishuiLoginExpired()
+            throw QishuiProtocolException("汽水账号服务暂不可用（错误码 $nested），请稍后重试")
+        }
         return root
     }
 
@@ -384,6 +355,9 @@ internal object QishuiCarApi {
                 Result.failure(error)
             } catch (error: QishuiProtocolException) {
                 Result.failure(error)
+            } catch (error: QishuiResponseException) {
+                // 目录客户端令牌失效不是用户会话失效，不能触发退出账号。
+                Result.failure(QishuiProtocolException(error.message ?: message))
             } catch (_: Exception) {
                 Result.failure(IOException(message))
             }

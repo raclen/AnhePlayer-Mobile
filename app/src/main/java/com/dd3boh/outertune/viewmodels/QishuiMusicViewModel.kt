@@ -114,9 +114,9 @@ internal class QishuiMusicViewModel @Inject constructor(application: Application
         loadJob = viewModelScope.launch {
             try {
                 val page = if (tab == QishuiMusicTab.CREATED) {
-                    QishuiAccountApi.playlists(session.credential).getOrThrow()
+                    QishuiAccountApi.playlists(session).getOrThrow()
                 } else {
-                    QishuiAccountApi.collectedPlaylists(session.credential).getOrThrow()
+                    QishuiAccountApi.collectedPlaylists(session).getOrThrow()
                 }
                 currentCoroutineContext().ensureActive()
                 if (account.session.value !== session) return@launch

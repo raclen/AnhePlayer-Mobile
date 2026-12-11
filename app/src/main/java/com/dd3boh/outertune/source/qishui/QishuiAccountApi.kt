@@ -1,13 +1,10 @@
 package com.dd3boh.outertune.source.qishui
 
-import com.dd3boh.outertune.source.lx.LxPage
 import com.dd3boh.outertune.source.lx.LxPlaylistInfo
 import com.dd3boh.outertune.source.lx.LxSearchSource
 import com.dd3boh.outertune.source.lx.QishuiSearchClient
 import com.dd3boh.outertune.source.lx.lxJson
 import com.dd3boh.outertune.source.lx.qishuiCleanText
-import com.dd3boh.outertune.source.lx.qishuiLunaTrack
-import com.dd3boh.outertune.source.lx.qishuiSearchTrack
 import com.dd3boh.outertune.source.lx.qishuiText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -17,10 +14,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Headers
@@ -58,7 +52,6 @@ internal data class QishuiHttpResult(val status: Int, val body: String, val head
 internal object QishuiAccountApi {
     private const val PASSPORT_HOST = "https://api.qishui.com"
     private const val PC_HOST = "https://api.qishui.com"
-    private const val LUNA_HOST = "https://beta-luna.douyin.com"
     private const val AID = "386088"
     private const val PC_IID = "27960026095955"
     private const val VERSION_CODE = "30020100"
@@ -72,8 +65,6 @@ internal object QishuiAccountApi {
     private const val MAX_BODY_BYTES = 2_000_000L
     private const val FORM_CONTENT_TYPE = "application/x-www-form-urlencoded; charset=utf-8"
     private val PC_UA = "LunaPC/3.0.0(290101097)"
-    private val APP_UA = "Luna/19.1.0 Android"
-    private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     private val FORM_MEDIA = "application/x-www-form-urlencoded; charset=utf-8".toMediaType()
 
     // 登录设备身份由账号偏好持久化注入；未注入时至少保证进程内稳定。
@@ -221,9 +212,9 @@ internal object QishuiAccountApi {
             parsePlaylists(root)
         }
 
-    suspend fun playlists(credential: QishuiCredential): Result<QishuiPlaylistPage> = when (credential) {
+    suspend fun playlists(session: QishuiSession): Result<QishuiPlaylistPage> = when (val credential = session.credential) {
         is QishuiCredential.Passport -> playlists(credential.cookie)
-        is QishuiCredential.Car -> QishuiCarApi.playlists(credential)
+        is QishuiCredential.Car -> QishuiCarApi.playlists(session, credential)
     }
 
     suspend fun collectedPlaylists(cookie: String): Result<QishuiPlaylistPage> =
@@ -235,9 +226,9 @@ internal object QishuiAccountApi {
             parseCollectedPlaylists(root)
         }
 
-    suspend fun collectedPlaylists(credential: QishuiCredential): Result<QishuiPlaylistPage> = when (credential) {
+    suspend fun collectedPlaylists(session: QishuiSession): Result<QishuiPlaylistPage> = when (val credential = session.credential) {
         is QishuiCredential.Passport -> collectedPlaylists(credential.cookie)
-        is QishuiCredential.Car -> QishuiCarApi.collectedPlaylists(credential)
+        is QishuiCredential.Car -> QishuiCarApi.collectedPlaylists(session, credential)
     }
 
     suspend fun playlistTracks(
@@ -246,7 +237,7 @@ internal object QishuiAccountApi {
         cursor: String?,
     ): Result<QishuiPlaylistTracks> = when (val credential = session.credential) {
         is QishuiCredential.Passport -> playlistTracksPassport(credential.cookie, playlistId, cursor)
-        is QishuiCredential.Car -> QishuiCarApi.playlistTracks(credential, playlistId, cursor)
+        is QishuiCredential.Car -> QishuiCarApi.playlistTracks(session, credential, playlistId, cursor)
     }
 
     private suspend fun playlistTracksPassport(
@@ -254,18 +245,25 @@ internal object QishuiAccountApi {
         playlistId: String,
         cursor: String?,
     ): Result<QishuiPlaylistTracks> = safe("加载汽水账号歌单歌曲失败，请稍后重试") {
-        val id = playlistId.takeIf { value -> value.isNotBlank() && value.all(Char::isDigit) }
-            ?: throw QishuiProtocolException("歌单参数无效")
-        val payload = buildJsonObject {
-            put("playlist_id", id)
-            put("count", 30)
-            cursor?.takeIf { it.isNotBlank() }?.let { put("cursor", it) }
-        }.toString().toRequestBody(JSON_MEDIA)
-        val response = execute("POST", "$LUNA_HOST/luna/playlist/detail", appHeaders(cookie), payload, null)
+        val response = execute("GET", passportPlaylistUrl(playlistId, cursor), pcHeaders(cookie), null, null)
+        if (response.status == 403) throw QishuiProtocolException("汽水未授权读取这份歌单，请确认歌单权限")
         val root = checkedJson(response)
         checkAccountStatus(root)
-        parsePlaylistTracks(root)
+        QishuiAccountResponses.playlistTracks(root, cursor)
     }
+
+    internal fun passportPlaylistUrl(playlistId: String, cursor: String?): String =
+        "$PC_HOST/luna/pc/playlist/detail".toHttpUrl().newBuilder()
+            .addQueryParameter("aid", AID)
+            .addQueryParameter("iid", PC_IID)
+            .addQueryParameter("version_code", VERSION_CODE)
+            .addQueryParameter("playlist_id", qishuiPlaylistId(playlistId))
+            .addQueryParameter("count", "50")
+            .addQueryParameter("cursor", cursor.orEmpty())
+            .addQueryParameter("session_id", "")
+            .addQueryParameter("reverse", "false")
+            .addQueryParameter("ab_param", "")
+            .build().toString()
 
     internal fun normalizeMobile(raw: String): String? {
         val digits = raw.filter(Char::isDigit)
@@ -305,9 +303,6 @@ internal object QishuiAccountApi {
     private fun parseCollectedPlaylists(root: JsonObject): QishuiPlaylistPage =
         QishuiAccountResponses.collectedPlaylists(root)
 
-    private fun parsePlaylistTracks(root: JsonObject): QishuiPlaylistTracks =
-        QishuiAccountResponses.playlistTracks(root)
-
     private fun parseUserInfo(element: JsonElement?): QishuiProfile? {
         val info = element as? JsonObject ?: return null
         val uid = listOf("id", "uid", "user_id", "user_id_str").firstNotNullOfOrNull { key ->
@@ -337,9 +332,12 @@ internal object QishuiAccountApi {
     }
 
     private fun checkAccountStatus(root: JsonObject) {
-        val code = root.qishuiText("status_code").toIntOrNull()
-            ?: root.qishuiText("err_no").toIntOrNull()
-            ?: 0
+        val data = root.obj("data")
+        val code = sequenceOf(
+            root.qishuiText("status_code"), root.qishuiText("err_no"),
+            root.obj("status_info")?.qishuiText("status_code"), data?.qishuiText("status_code"),
+            data?.obj("status_info")?.qishuiText("status_code"),
+        ).mapNotNull { it?.toIntOrNull() }.firstOrNull { it != 0 } ?: 0
         if (code == 1000016) throw QishuiLoginExpired()
         if (code != 0) {
             throw QishuiProtocolException("汽水账号服务暂不可用（状态码 $code），请稍后重试")
@@ -455,12 +453,6 @@ internal object QishuiAccountApi {
         put("Cookie", cookie)
     }
 
-    private fun appHeaders(cookie: String): Map<String, String> = buildMap {
-        put("User-Agent", APP_UA)
-        put("Content-Type", "application/json; charset=utf-8")
-        put("Cookie", cookie)
-    }
-
     private suspend fun execute(
         method: String,
         url: String,
@@ -566,6 +558,20 @@ internal object QishuiAccountResponses {
         )
     }
 
+    fun carPlaylistMetadata(playlist: JsonObject, defaultOwner: String? = null): QishuiCarPlaylist? {
+        val item = carPlaylist(playlist) ?: return null
+        val base = playlist.carObj("base_info") ?: playlist
+        val privacy = qishuiBoolean(base.carText("is_private"))
+        val type = base.carText("type").toIntOrNull()
+        val owner = sequenceOf(
+            base.carText("owner_id"), playlist.carObj("relation_info")?.carObj("owner")?.carText("id"),
+            defaultOwner.takeUnless { privacy == false && type != 1 },
+        ).filterNotNull().firstOrNull { value ->
+            value.length in 1..512 && value != "0" && value.none { it.isWhitespace() || it.isISOControl() }
+        }
+        return QishuiCarPlaylist(item, owner, privacy, type)
+    }
+
     /** 车机封面对象的模板与 PC/搜索不同（`~tplv-xxx-image.image`）。 */
     private fun carCover(cover: JsonElement?): String? {
         if (cover is JsonPrimitive) return cover.contentOrNull?.takeIf { it.startsWith("http") }
@@ -625,44 +631,8 @@ internal object QishuiAccountResponses {
         return QishuiPlaylistPage(items, data.qishuiText("total_num").toIntOrNull())
     }
 
-    fun playlistTracks(root: JsonObject): QishuiPlaylistTracks {
-        val data = root.obj("data") ?: root
-        val rows = data["media_resources"] as? JsonArray
-            ?: throw QishuiProtocolException("汽水歌单歌曲列表格式异常，请稍后重试")
-        val songs = rows.mapNotNull { entry ->
-            val resource = entry as? JsonObject ?: return@mapNotNull null
-            val entity = resource.obj("entity")
-            val track = entity?.obj("track_wrapper")?.obj("track")
-                ?: entity?.obj("track")
-                ?: return@mapNotNull null
-            if (track["base_info"] is JsonObject) {
-                try {
-                    qishuiSearchTrack(track)
-                } catch (_: IllegalStateException) {
-                    null
-                }
-            } else {
-                qishuiLunaTrack(track)
-            }
-        }
-        val nextCursor = data.qishuiText("next_cursor").takeIf { it.isNotBlank() }
-        val reportedMore = when (val value = data["has_more"]) {
-            is JsonPrimitive -> value.booleanOrNull
-                ?: (value.content == "1" || value.content.equals("true", ignoreCase = true))
-            else -> nextCursor != null
-        }
-        val hasMore = reportedMore && nextCursor != null
-        if (songs.isEmpty() && hasMore) {
-            throw QishuiProtocolException("汽水歌单歌曲列表格式异常，请稍后重试")
-        }
-        val playlist = data.obj("playlist")
-        return QishuiPlaylistTracks(
-            title = playlist?.qishuiText("title")?.takeIf(String::isNotBlank)
-                ?: playlist?.qishuiText("name").orEmpty(),
-            songs = LxPage(songs, hasMore),
-            nextCursor = nextCursor.takeIf { hasMore },
-        )
-    }
+    fun playlistTracks(root: JsonObject, cursor: String? = null): QishuiPlaylistTracks =
+        parseQishuiPlaylistPage(root.obj("data") ?: root, cursor, car = false)
 
     private fun mapPlaylist(entry: JsonObject?): LxPlaylistInfo? {
         val playlist = entry?.obj("playlist") ?: entry ?: return null

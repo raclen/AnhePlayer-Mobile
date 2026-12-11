@@ -192,6 +192,38 @@ class QishuiSearchClientTest {
     }
 
     @Test
+    fun playlistDirectoryReusesPublicTokenAndNeverAttachesAccountData() = runBlocking {
+        val calls = mutableListOf<String>()
+        val api = QishuiSearchApi { method, url, headers, body ->
+            val path = URI(url).path
+            calls += path
+            if (method == "GET") {
+                token()
+            } else {
+                assertEquals("test-token", headers["access-token"])
+                assertTrue(headers.keys.none { it.startsWith("bd-ticket-guard") || it.equals("Cookie", true) })
+                if (path.endsWith("/search/")) {
+                    successfulSearch()
+                } else {
+                    val payload = lxJson.parseToJsonElement(body!!).jsonObject
+                    assertEquals("0", payload["cursor"]!!.jsonPrimitive.content)
+                    assertTrue(payload["common_params"]!!.jsonObject.isEmpty())
+                    QishuiHttpResponse(200, """{"err_no":0,"data":{"media_entities":[]}}""")
+                }
+            }
+        }
+        assertTrue(api.search("歌曲").isSuccess)
+        val payload = lxJson.parseToJsonElement(
+            """{"playlist_id":"9007199254740993011","cursor":"0","common_params":{"user_id":"must-not-be-sent"}}""",
+        ).jsonObject
+        assertTrue(api.publicPlaylistDirectory(payload).containsKey("media_entities"))
+        assertEquals(
+            listOf("/api/luna/v1/platform/client/token/get/", "/api/luna/v1/platform/search/", "/api/luna/v1/platform/playlist/detail/"),
+            calls,
+        )
+    }
+
+    @Test
     fun sharesTokenAcrossConcurrentSearches() = runBlocking {
         var tokenCount = 0
         val tokenStarted = CompletableDeferred<Unit>()

@@ -15,6 +15,7 @@ import com.dd3boh.outertune.source.qq.QqProfile
 import com.dd3boh.outertune.source.qq.QqQrKind
 import com.dd3boh.outertune.source.qq.QqQrLoginApi
 import com.dd3boh.outertune.source.qq.QqQrStatus
+import com.dd3boh.outertune.source.qq.QqQrWebContinuation
 import com.dd3boh.outertune.source.qq.qqWebLogin
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -54,6 +55,7 @@ internal data class QqQrUiState(
     val isExpired: Boolean = false,
     val isSuccess: Boolean = false,
     val error: String? = null,
+    val webContinuation: QqQrWebContinuation? = null,
 )
 
 @HiltViewModel
@@ -188,6 +190,13 @@ internal class QqMusicViewModel @Inject constructor(application: Application) : 
                     }
                     is QqQrStatus.Failed -> {
                         failQrLogin("登录失败", status.message)
+                        return@launch
+                    }
+                    is QqQrStatus.ContinueInWeb -> {
+                        mutableQrState.update {
+                            it.copy(qrBitmap = null, webContinuation = status.continuation,
+                                statusText = "QQ 扫码已确认，请继续完成下方官方授权")
+                        }
                         return@launch
                     }
                     is QqQrStatus.Success -> {
