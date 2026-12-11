@@ -11,28 +11,45 @@ package com.dd3boh.outertune.ui.screens.settings.fragments
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.DEFAULT_PLAYER_BACKGROUND
 import com.dd3boh.outertune.constants.DarkMode
 import com.dd3boh.outertune.constants.DarkModeKey
 import com.dd3boh.outertune.constants.DynamicThemeKey
 import com.dd3boh.outertune.constants.HighContrastKey
+import com.dd3boh.outertune.constants.LyricFontSizeKey
 import com.dd3boh.outertune.constants.PlayerBackgroundStyle
 import com.dd3boh.outertune.constants.PlayerBackgroundStyleKey
 import com.dd3boh.outertune.constants.PureBlackKey
+import com.dd3boh.outertune.ui.component.PreferenceEntry
 import com.dd3boh.outertune.ui.component.SwitchPreference
 import com.dd3boh.outertune.ui.screens.settings.SettingsListPreference
+import com.dd3boh.outertune.ui.utils.DEFAULT_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.MAX_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.MIN_LYRIC_FONT_SIZE
 import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.utils.rememberPreference
+import kotlin.math.roundToInt
 
 @Composable
 fun ColumnScope.ThemeAppFrag() {
@@ -103,6 +120,43 @@ fun ColumnScope.ThemePlayerFrag() {
                 PlayerBackgroundStyle.BLUR -> stringResource(R.string.player_background_blur)
             }
         },
+    )
+
+    var lyricFontSize by rememberPreference(LyricFontSizeKey, DEFAULT_LYRIC_FONT_SIZE)
+    val clampedFontSize = lyricFontSize.coerceIn(MIN_LYRIC_FONT_SIZE, MAX_LYRIC_FONT_SIZE)
+    PreferenceEntry(
+        title = { Text("歌词字体大小") },
+        description = "${clampedFontSize}sp（播放页歌词界面也可随时调节）",
+        icon = { Icon(Icons.Rounded.FormatSize, null) },
+        content = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+            ) {
+                Text(
+                    text = "${MIN_LYRIC_FONT_SIZE}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                )
+                Slider(
+                    value = clampedFontSize.toFloat(),
+                    onValueChange = { lyricFontSize = it.roundToInt() },
+                    valueRange = MIN_LYRIC_FONT_SIZE.toFloat()..MAX_LYRIC_FONT_SIZE.toFloat(),
+                    steps = (MAX_LYRIC_FONT_SIZE - MIN_LYRIC_FONT_SIZE) / 2 - 1,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 8.dp)
+                )
+                Text(
+                    text = "${MAX_LYRIC_FONT_SIZE}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                )
+            }
+        },
+        onClick = {},
     )
 }
 

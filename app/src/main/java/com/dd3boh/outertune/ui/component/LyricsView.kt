@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -27,8 +28,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -73,6 +82,10 @@ import com.dd3boh.outertune.lyrics.PlayerLyrics
 import com.dd3boh.outertune.playback.PlayerConnection
 import com.dd3boh.outertune.ui.component.shimmer.ShimmerHost
 import com.dd3boh.outertune.ui.component.shimmer.TextPlaceholder
+import com.dd3boh.outertune.ui.utils.LYRIC_FONT_SIZE_STEP
+import com.dd3boh.outertune.ui.utils.MAX_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.MIN_LYRIC_FONT_SIZE
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -293,7 +306,7 @@ data class LyricsStyle(
     val textAlign: TextAlign = TextAlign.Start,
     val startPadding: Dp = 32.dp,
     val endPadding: Dp = 48.dp,
-    val lineSpacing: Dp = 11.dp,
+    val lineSpacing: Dp = 6.dp,
 )
 
 /**
@@ -483,7 +496,10 @@ private fun SyncedLyricsList(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(top = maxHeight / 2, bottom = maxHeight / 2),
+            contentPadding = PaddingValues(
+                top = minOf(16.dp, maxHeight * 0.06f),
+                bottom = maxHeight * 0.45f,
+            ),
             modifier = Modifier.fillMaxSize()
         ) {
             itemsIndexed(groups) { index, group ->
@@ -589,7 +605,7 @@ private fun LyricGroupItem(
 @Composable
 private fun UnsyncedLyricsList(lines: List<String>, style: LyricsStyle) {
     LazyColumn(
-        contentPadding = PaddingValues(vertical = 48.dp),
+        contentPadding = PaddingValues(vertical = 16.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         itemsIndexed(lines) { _, line ->
@@ -721,6 +737,83 @@ fun LyricsSourceBadge(
                 color = color,
                 fontSize = 13.sp,
                 modifier = Modifier.padding(start = 8.dp)
+            )
+        }
+    }
+}
+
+/** 播放页与菜单共用的歌词字号实时调节条。 */
+@Composable
+fun LyricsFontSizeControlBar(
+    fontSize: Int,
+    onFontSizeChange: (Int) -> Unit,
+    accentColor: Color,
+    contentColor: Color,
+    containerColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val clamped = fontSize.coerceIn(MIN_LYRIC_FONT_SIZE, MAX_LYRIC_FONT_SIZE)
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = containerColor,
+        modifier = modifier
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 4.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .clickable(enabled = clamped > MIN_LYRIC_FONT_SIZE) {
+                        onFontSizeChange((clamped - LYRIC_FONT_SIZE_STEP).coerceAtLeast(MIN_LYRIC_FONT_SIZE))
+                    }
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Remove,
+                    contentDescription = "减小歌词字号",
+                    tint = if (clamped > MIN_LYRIC_FONT_SIZE) contentColor else contentColor.copy(alpha = 0.35f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Slider(
+                value = clamped.toFloat(),
+                onValueChange = { onFontSizeChange(it.roundToInt().coerceIn(MIN_LYRIC_FONT_SIZE, MAX_LYRIC_FONT_SIZE)) },
+                valueRange = MIN_LYRIC_FONT_SIZE.toFloat()..MAX_LYRIC_FONT_SIZE.toFloat(),
+                colors = SliderDefaults.colors(
+                    thumbColor = accentColor,
+                    activeTrackColor = accentColor,
+                    inactiveTrackColor = contentColor.copy(alpha = 0.25f),
+                ),
+                modifier = Modifier.weight(1f)
+            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .clickable(enabled = clamped < MAX_LYRIC_FONT_SIZE) {
+                        onFontSizeChange((clamped + LYRIC_FONT_SIZE_STEP).coerceAtMost(MAX_LYRIC_FONT_SIZE))
+                    }
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "增大歌词字号",
+                    tint = if (clamped < MAX_LYRIC_FONT_SIZE) contentColor else contentColor.copy(alpha = 0.35f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Text(
+                text = "${clamped}sp",
+                color = contentColor,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(end = 4.dp)
             )
         }
     }

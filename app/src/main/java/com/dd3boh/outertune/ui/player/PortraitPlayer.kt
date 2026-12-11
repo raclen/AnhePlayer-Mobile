@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
@@ -37,6 +38,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Pause
@@ -51,6 +53,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -66,6 +69,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -85,6 +89,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -102,6 +107,10 @@ import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.DEFAULT_PLAYER_BACKGROUND
 import com.dd3boh.outertune.constants.DarkMode
 import com.dd3boh.outertune.constants.DarkModeKey
+import com.dd3boh.outertune.constants.LyricClickable
+import com.dd3boh.outertune.constants.LyricFontSizeKey
+import com.dd3boh.outertune.constants.LyricsPosition
+import com.dd3boh.outertune.constants.LyricsTextPositionKey
 import com.dd3boh.outertune.constants.PlayerBackgroundStyle
 import com.dd3boh.outertune.constants.PlayerBackgroundStyleKey
 import com.dd3boh.outertune.constants.PlayerHorizontalPadding
@@ -116,6 +125,7 @@ import com.dd3boh.outertune.utils.QueueOpenEntry
 import com.dd3boh.outertune.ui.component.BottomSheetState
 import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.component.LyricsDisplay
+import com.dd3boh.outertune.ui.component.LyricsFontSizeControlBar
 import com.dd3boh.outertune.ui.component.LyricsPreview
 import com.dd3boh.outertune.ui.component.LyricsSourceBadge
 import com.dd3boh.outertune.ui.component.LyricsStyle
@@ -128,6 +138,9 @@ import com.dd3boh.outertune.ui.component.showLyricsMenu
 import com.dd3boh.outertune.ui.component.toLyricsDisplay
 import com.dd3boh.outertune.ui.menu.PlayerMenu
 import com.dd3boh.outertune.ui.menu.SleepTimerDialog
+import com.dd3boh.outertune.ui.utils.DEFAULT_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.MAX_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.MIN_LYRIC_FONT_SIZE
 import com.dd3boh.outertune.ui.utils.albumBrowseRoute
 import com.dd3boh.outertune.ui.utils.artistBrowseRoute
 import com.dd3boh.outertune.ui.utils.fadingEdge
@@ -447,35 +460,96 @@ private fun LyricsPage(
     val contentColor = LocalContentColor.current
     val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
 
-    val style = remember(contentColor) {
+    val lyricsTextPosition by rememberEnumPreference(LyricsTextPositionKey, LyricsPosition.CENTER)
+    var lyricsFontSize by rememberPreference(LyricFontSizeKey, DEFAULT_LYRIC_FONT_SIZE)
+    val clampedFontSize = lyricsFontSize.coerceIn(MIN_LYRIC_FONT_SIZE, MAX_LYRIC_FONT_SIZE)
+    val lyricsClickable by rememberPreference(LyricClickable, true)
+    var showFontSizeBar by rememberSaveable { mutableStateOf(false) }
+
+    val style = remember(contentColor, clampedFontSize, lyricsTextPosition) {
         LyricsStyle(
             activeColor = contentColor,
             inactiveColor = contentColor.copy(alpha = 0.4f),
+            fontSize = clampedFontSize.sp,
+            lineHeight = (clampedFontSize * 1.25f).sp,
+            textAlign = when (lyricsTextPosition) {
+                LyricsPosition.LEFT -> TextAlign.Left
+                LyricsPosition.CENTER -> TextAlign.Center
+                LyricsPosition.RIGHT -> TextAlign.Right
+            },
         )
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        LyricsView(
-            display = display,
-            positionProvider = positionProvider,
-            onSeek = {
-                onSeek(it)
-                haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
-            },
-            style = style,
+        BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .fadingEdge(vertical = 56.dp)
-        )
+        ) {
+            val fadeHeight = (maxHeight * 0.07f).coerceIn(14.dp, 28.dp)
+            LyricsView(
+                display = display,
+                positionProvider = positionProvider,
+                onSeek = {
+                    onSeek(it)
+                    haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                },
+                style = style,
+                clickable = lyricsClickable,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .fadingEdge(vertical = fadeHeight)
+            )
+        }
+        AnimatedVisibility(visible = showFontSizeBar) {
+            LyricsFontSizeControlBar(
+                fontSize = clampedFontSize,
+                onFontSizeChange = { lyricsFontSize = it },
+                accentColor = MaterialTheme.colorScheme.primary,
+                contentColor = contentColor,
+                containerColor = contentColor.copy(alpha = 0.12f),
+                modifier = Modifier.padding(horizontal = PlayerHorizontalPadding - 4.dp, vertical = 4.dp),
+            )
+        }
         val metadata = mediaMetadata
         if (metadata != null && display != LyricsDisplay.Loading) {
-            LyricsSourceBadge(
-                source = source,
-                color = contentColor.copy(alpha = 0.6f),
-                onClick = { menuState.showLyricsMenu(playerConnection, metadata) },
-                modifier = Modifier.padding(start = PlayerHorizontalPadding - 4.dp, bottom = 2.dp)
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = PlayerHorizontalPadding - 4.dp, vertical = 2.dp)
+            ) {
+                LyricsSourceBadge(
+                    source = source,
+                    color = contentColor.copy(alpha = 0.6f),
+                    onClick = { menuState.showLyricsMenu(playerConnection, metadata) },
+                )
+                Surface(
+                    onClick = { showFontSizeBar = !showFontSizeBar },
+                    shape = CircleShape,
+                    color = if (showFontSizeBar) contentColor.copy(alpha = 0.22f) else contentColor.copy(alpha = 0.10f),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FormatSize,
+                            contentDescription = "调节歌词字号",
+                            tint = contentColor.copy(alpha = 0.85f),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "${clampedFontSize}",
+                            color = contentColor.copy(alpha = 0.85f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+            }
         }
     }
 }

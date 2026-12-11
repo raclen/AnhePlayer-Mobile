@@ -14,6 +14,7 @@ import android.content.res.Configuration
 import android.os.Build
 import android.util.Log
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
@@ -68,6 +69,7 @@ import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreHoriz
@@ -174,6 +176,7 @@ import com.dd3boh.outertune.ui.component.BottomSheetState
 import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import com.dd3boh.outertune.ui.component.LyricsDisplay
+import com.dd3boh.outertune.ui.component.LyricsFontSizeControlBar
 import com.dd3boh.outertune.ui.component.LyricsSourceBadge
 import com.dd3boh.outertune.ui.component.LyricsStyle
 import com.dd3boh.outertune.ui.component.LyricsView
@@ -189,6 +192,9 @@ import com.dd3boh.outertune.ui.component.toLyricsDisplay
 import com.dd3boh.outertune.ui.menu.PlayerMenu
 import com.dd3boh.outertune.ui.menu.SleepTimerDialog
 import com.dd3boh.outertune.ui.theme.extractGradientColors
+import com.dd3boh.outertune.ui.utils.DEFAULT_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.MAX_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.MIN_LYRIC_FONT_SIZE
 import com.dd3boh.outertune.ui.utils.SnapLayoutInfoProvider
 import com.dd3boh.outertune.ui.utils.albumBrowseRoute
 import com.dd3boh.outertune.ui.utils.artistBrowseRoute
@@ -397,12 +403,12 @@ fun LandscapePlayer(
     val verticalInsets = WindowInsets(left = 0.dp, top = vPaddingDp, right = 0.dp, bottom = vPaddingDp)
 
     Row(
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
         modifier = Modifier
             .windowInsetsPadding(
                 WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal).add(verticalInsets)
             )
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = 16.dp, vertical = 6.dp)
             .fillMaxSize()
     ) {
         // 左栏：自适应封面 + 歌曲信息 + 进度条 + 播控 + 快捷工具栏
@@ -530,7 +536,11 @@ fun LandscapePlayer(
                 Column(modifier = colModifier) {
                     Text(
                         text = mediaMetadata?.title.orEmpty(),
-                        style = if (isCompactHeight) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                        style = if (isCompactHeight) {
+                            MaterialTheme.typography.titleMedium
+                        } else {
+                            MaterialTheme.typography.titleLarge.copy(fontSize = 23.sp, lineHeight = 29.sp)
+                        },
                         color = onBackgroundColor,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
@@ -542,12 +552,12 @@ fun LandscapePlayer(
                                 playerSheetState.collapseSoft()
                             }
                     )
-                    Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.height(3.dp))
                     Row(modifier = Modifier.basicMarquee(iterations = 1, initialDelayMillis = 5000)) {
                         mediaMetadata?.artists?.fastForEachIndexed { index, artist ->
                             Text(
                                 text = artist.name,
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 20.sp),
                                 color = onBackgroundColor.copy(alpha = 0.72f),
                                 maxLines = 1,
                                 modifier = Modifier.clickable(enabled = mediaMetadata?.artistBrowseRoute(artist) != null) {
@@ -558,7 +568,7 @@ fun LandscapePlayer(
                             if (index != mediaMetadata?.artists?.lastIndex) {
                                 Text(
                                     text = ", ",
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 20.sp),
                                     color = onBackgroundColor.copy(alpha = 0.72f),
                                 )
                             }
@@ -932,15 +942,17 @@ private fun LandscapeRightPane(
     val coroutineScope = rememberCoroutineScope()
 
     val lyricsTextPosition by rememberEnumPreference(LyricsTextPositionKey, LyricsPosition.CENTER)
-    val lyricsFontSize by rememberPreference(LyricFontSizeKey, 20)
+    var lyricsFontSize by rememberPreference(LyricFontSizeKey, DEFAULT_LYRIC_FONT_SIZE)
+    val clampedFontSize = lyricsFontSize.coerceIn(MIN_LYRIC_FONT_SIZE, MAX_LYRIC_FONT_SIZE)
     val lyricsClickable by rememberPreference(LyricClickable, true)
+    var showFontSizeBar by rememberSaveable { mutableStateOf(false) }
 
-    val lyricsStyle = remember(onBackgroundColor, lyricsFontSize, lyricsTextPosition) {
+    val lyricsStyle = remember(onBackgroundColor, clampedFontSize, lyricsTextPosition) {
         LyricsStyle(
             activeColor = onBackgroundColor,
             inactiveColor = onBackgroundColor.copy(alpha = 0.62f),
-            fontSize = lyricsFontSize.sp,
-            lineHeight = (lyricsFontSize * 1.25f).sp,
+            fontSize = clampedFontSize.sp,
+            lineHeight = (clampedFontSize * 1.25f).sp,
             fontWeight = FontWeight.Bold,
             translationScale = 0.75f,
             textAlign = when (lyricsTextPosition) {
@@ -950,7 +962,7 @@ private fun LandscapeRightPane(
             },
             startPadding = 16.dp,
             endPadding = 16.dp,
-            lineSpacing = 8.dp,
+            lineSpacing = 6.dp,
         )
     }
 
@@ -979,7 +991,7 @@ private fun LandscapeRightPane(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 4.dp)
             ) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1012,6 +1024,15 @@ private fun LandscapeRightPane(
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (rightTab == LANDSCAPE_TAB_LYRICS) {
+                        IconButton(
+                            onClick = { showFontSizeBar = !showFontSizeBar }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.FormatSize,
+                                contentDescription = "调节歌词字号",
+                                tint = if (showFontSizeBar) MaterialTheme.colorScheme.primary else onBackgroundColor,
+                            )
+                        }
                         mediaMetadata?.let { metadata ->
                             IconButton(
                                 onClick = { menuState.showLyricsMenu(playerConnection, metadata) }
@@ -1055,6 +1076,17 @@ private fun LandscapeRightPane(
                 }
             }
 
+            AnimatedVisibility(visible = rightTab == LANDSCAPE_TAB_LYRICS && showFontSizeBar) {
+                LyricsFontSizeControlBar(
+                    fontSize = clampedFontSize,
+                    onFontSizeChange = { lyricsFontSize = it },
+                    accentColor = MaterialTheme.colorScheme.primary,
+                    contentColor = onBackgroundColor,
+                    containerColor = onBackgroundColor.copy(alpha = 0.08f),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                )
+            }
+
             // 内容区：歌词 / 队列
             Box(
                 modifier = Modifier
@@ -1062,7 +1094,8 @@ private fun LandscapeRightPane(
                     .fillMaxWidth()
             ) {
                 if (rightTab == LANDSCAPE_TAB_LYRICS) {
-                    Column(modifier = Modifier.fillMaxSize()) {
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val fadeHeight = (maxHeight * 0.07f).coerceIn(12.dp, 22.dp)
                         LyricsView(
                             display = lyricsDisplay,
                             positionProvider = positionProvider,
@@ -1073,18 +1106,25 @@ private fun LandscapeRightPane(
                             style = lyricsStyle,
                             clickable = lyricsClickable,
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .fadingEdge(vertical = 40.dp)
+                                .fillMaxSize()
+                                .fadingEdge(vertical = fadeHeight)
                         )
                         val metadata = mediaMetadata
                         if (metadata != null && lyricsDisplay != LyricsDisplay.Loading) {
-                            LyricsSourceBadge(
-                                source = lyricsSource,
-                                color = onBackgroundColor.copy(alpha = 0.6f),
-                                onClick = { menuState.showLyricsMenu(playerConnection, metadata) },
-                                modifier = Modifier.padding(start = 16.dp, bottom = 8.dp)
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = if (useDarkTheme) 0.55f else 0.72f),
+                                modifier = Modifier
+                                    .align(Alignment.BottomStart)
+                                    .padding(start = 10.dp, bottom = 6.dp)
+                            ) {
+                                LyricsSourceBadge(
+                                    source = lyricsSource,
+                                    color = onBackgroundColor.copy(alpha = 0.75f),
+                                    onClick = { menuState.showLyricsMenu(playerConnection, metadata) },
+                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                )
+                            }
                         }
                     }
                 } else {

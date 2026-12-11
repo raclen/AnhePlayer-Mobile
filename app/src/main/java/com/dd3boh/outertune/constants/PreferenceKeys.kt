@@ -18,6 +18,7 @@ val ShowLikedAndDownloadedPlaylist = booleanPreferencesKey("showLikedAndDownload
 val SwipeToQueueKey = booleanPreferencesKey("swipeToQueue")
 val FlatSubfoldersKey = booleanPreferencesKey("flatSubfolders")
 val TabletUiKey = booleanPreferencesKey("tabletUi")
+val UiScaleModeKey = stringPreferencesKey("uiScaleMode")
 
 val EnabledTabsKey = stringPreferencesKey("enabledTabs")
 val EnabledFiltersKey = stringPreferencesKey("enabledFilters")

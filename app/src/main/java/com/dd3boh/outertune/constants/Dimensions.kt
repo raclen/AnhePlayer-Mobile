@@ -28,9 +28,9 @@ val MinMiniPlayerHeight = 16.dp
 val QueuePeekHeight = 48.dp
 val AppBarHeight = 64.dp
 
-val ListItemHeight = 64.dp
-val SuggestionItemHeight = 56.dp
-val ListThumbnailSize = 48.dp
+val ListItemHeight = 72.dp
+val SuggestionItemHeight = 60.dp
+val ListThumbnailSize = 52.dp
 val GridThumbnailHeight = 96.dp
 val AlbumThumbnailSize = 144.dp
 

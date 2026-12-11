@@ -51,6 +51,9 @@ import com.dd3boh.outertune.playback.PlayerConnection
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.menu.LyricsMenu
 import com.dd3boh.outertune.ui.menu.MenuState
+import com.dd3boh.outertune.ui.utils.DEFAULT_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.MAX_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.MIN_LYRIC_FONT_SIZE
 import com.dd3boh.outertune.ui.utils.fadingEdge
 import com.dd3boh.outertune.utils.OfflineMediaAssetStore
 import com.dd3boh.outertune.utils.rememberEnumPreference
@@ -75,7 +78,8 @@ fun Lyrics(
     var showLyrics by rememberPreference(ShowLyricsKey, false)
 
     val lyricsTextPosition by rememberEnumPreference(LyricsTextPositionKey, LyricsPosition.CENTER)
-    val lyricsFontSize by rememberPreference(LyricFontSizeKey, 20)
+    val lyricsFontSize by rememberPreference(LyricFontSizeKey, DEFAULT_LYRIC_FONT_SIZE)
+    val clampedFontSize = lyricsFontSize.coerceIn(MIN_LYRIC_FONT_SIZE, MAX_LYRIC_FONT_SIZE)
     val lyricsClickable by rememberPreference(LyricClickable, true)
 
     val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
@@ -86,12 +90,12 @@ fun Lyrics(
     val latestSliderPosition by rememberUpdatedState(sliderPositionProvider)
 
     val textColor = MaterialTheme.colorScheme.secondary
-    val style = remember(textColor, lyricsFontSize, lyricsTextPosition) {
+    val style = remember(textColor, clampedFontSize, lyricsTextPosition) {
         LyricsStyle(
             activeColor = textColor,
             inactiveColor = textColor.copy(alpha = 0.5f),
-            fontSize = lyricsFontSize.sp,
-            lineHeight = (lyricsFontSize * 1.25f).sp,
+            fontSize = clampedFontSize.sp,
+            lineHeight = (clampedFontSize * 1.25f).sp,
             fontWeight = FontWeight.Bold,
             translationScale = 0.75f,
             textAlign = when (lyricsTextPosition) {
@@ -101,7 +105,7 @@ fun Lyrics(
             },
             startPadding = 24.dp,
             endPadding = 24.dp,
-            lineSpacing = 8.dp,
+            lineSpacing = 6.dp,
         )
     }
 
@@ -123,7 +127,7 @@ fun Lyrics(
             modifier = Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top))
-                .fadingEdge(vertical = 64.dp)
+                .fadingEdge(vertical = 22.dp)
         )
 
         mediaMetadata?.let { metadata ->

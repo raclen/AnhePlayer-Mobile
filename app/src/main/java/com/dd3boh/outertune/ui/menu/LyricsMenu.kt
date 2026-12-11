@@ -57,17 +57,22 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.dd3boh.outertune.LocalDatabase
 import com.dd3boh.outertune.R
+import com.dd3boh.outertune.constants.LyricFontSizeKey
 import com.dd3boh.outertune.constants.LyricTrimKey
 import com.dd3boh.outertune.constants.MultilineLrcKey
 import com.dd3boh.outertune.db.entities.LyricsEntity
 import com.dd3boh.outertune.extensions.isInternetConnected
 import com.dd3boh.outertune.lyrics.LocalLyricsProvider
 import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.ui.component.LyricsFontSizeControlBar
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.dialog.DefaultDialog
 import com.dd3boh.outertune.ui.dialog.ListDialog
 import com.dd3boh.outertune.ui.dialog.TextFieldDialog
+import com.dd3boh.outertune.ui.utils.DEFAULT_LYRIC_FONT_SIZE
 import com.dd3boh.outertune.ui.utils.LocalMediaSaveRequest
+import com.dd3boh.outertune.ui.utils.MAX_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.MIN_LYRIC_FONT_SIZE
 import com.dd3boh.outertune.ui.utils.rememberLocalMediaSaver
 import com.dd3boh.outertune.utils.LocalMediaFileWriter
 import com.dd3boh.outertune.utils.LocalSaveOutcome
@@ -462,48 +467,71 @@ fun LyricsMenu(
         }
     }
 
-    GridMenu(
-        contentPadding = PaddingValues(
-            start = 8.dp,
-            top = 8.dp,
-            end = 8.dp,
-            bottom = 8.dp + WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
-        )
+    var lyricsFontSize by rememberPreference(LyricFontSizeKey, DEFAULT_LYRIC_FONT_SIZE)
+    val clampedFontSize = lyricsFontSize.coerceIn(MIN_LYRIC_FONT_SIZE, MAX_LYRIC_FONT_SIZE)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                start = 8.dp,
+                top = 8.dp,
+                end = 8.dp,
+                bottom = 8.dp + WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
+            )
     ) {
-        GridMenuItem(
-            icon = Icons.Rounded.Edit,
-            title = R.string.edit
+        Text(
+            text = "歌词字体大小",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.secondary,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+        )
+        LyricsFontSizeControlBar(
+            fontSize = clampedFontSize,
+            onFontSizeChange = { lyricsFontSize = it },
+            accentColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        )
+        GridMenu(
+            contentPadding = PaddingValues(top = 4.dp)
         ) {
-            showEditDialog = true
-        }
-        GridMenuItem(
-            icon = Icons.Rounded.SyncAlt,
-            title = R.string.refetch
-        ) {
-            onDismiss()
-            viewModel.refetchLyrics(mediaMetadataProvider()) { onRefreshRequest(it) }
-        }
-        GridMenuItem(
-            icon = Icons.Rounded.Search,
-            title = R.string.search,
-        ) {
-            showSearchDialog = true
-        }
-        if (mediaMetadataProvider().localPath != null) {
             GridMenuItem(
-                icon = Icons.Rounded.Download,
-                title = R.string.save_to_local,
+                icon = Icons.Rounded.Edit,
+                title = R.string.edit
             ) {
-                showSaveLocalDialog = true
+                showEditDialog = true
             }
-        }
-        if (lyricsProvider() != null) {
-            // TODO: hide this for when lrc exists and lyrics is not in the database
             GridMenuItem(
-                icon = Icons.Rounded.Delete,
-                title = R.string.delete,
+                icon = Icons.Rounded.SyncAlt,
+                title = R.string.refetch
             ) {
-                showDeleteLyric = true
+                onDismiss()
+                viewModel.refetchLyrics(mediaMetadataProvider()) { onRefreshRequest(it) }
+            }
+            GridMenuItem(
+                icon = Icons.Rounded.Search,
+                title = R.string.search,
+            ) {
+                showSearchDialog = true
+            }
+            if (mediaMetadataProvider().localPath != null) {
+                GridMenuItem(
+                    icon = Icons.Rounded.Download,
+                    title = R.string.save_to_local,
+                ) {
+                    showSaveLocalDialog = true
+                }
+            }
+            if (lyricsProvider() != null) {
+                // TODO: hide this for when lrc exists and lyrics is not in the database
+                GridMenuItem(
+                    icon = Icons.Rounded.Delete,
+                    title = R.string.delete,
+                ) {
+                    showDeleteLyric = true
+                }
             }
         }
     }

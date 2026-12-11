@@ -334,7 +334,7 @@ fun LibrarySongsScreen(
                     columns = columns,
                     key = { _, item -> item.id },
                     contentType = { _, _ -> CONTENT_TYPE_SONG },
-                    horizontalSpacing = 4.dp,
+                    horizontalSpacing = 10.dp,
                 ) { index, song ->
                     SongListItem(
                         song = song,

@@ -94,12 +94,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
@@ -136,6 +138,8 @@ import com.dd3boh.outertune.constants.NavigationBarAnimationSpec
 import com.dd3boh.outertune.constants.NavigationBarHeight
 import com.dd3boh.outertune.constants.PureBlackKey
 import com.dd3boh.outertune.constants.SlimNavBarKey
+import com.dd3boh.outertune.constants.UiScaleMode
+import com.dd3boh.outertune.constants.UiScaleModeKey
 import com.dd3boh.outertune.db.MusicDatabase
 import com.dd3boh.outertune.extensions.tabMode
 import com.dd3boh.outertune.playback.DownloadMetadataWarning
@@ -202,6 +206,7 @@ import com.dd3boh.outertune.ui.screens.settings.StorageSettings
 import com.dd3boh.outertune.ui.theme.OuterTuneTheme
 import com.dd3boh.outertune.ui.utils.MEDIA_PERMISSION_LEVEL
 import com.dd3boh.outertune.ui.utils.appBarScrollBehavior
+import com.dd3boh.outertune.ui.utils.calculateUiScaleFactor
 import com.dd3boh.outertune.utils.NetworkConnectivityObserver
 import com.dd3boh.outertune.utils.AppLogManager
 import com.dd3boh.outertune.utils.dataStore
@@ -482,8 +487,30 @@ class MainActivity : ComponentActivity() {
             }
             connectivityObserver = NetworkConnectivityObserver(this@MainActivity)
             val isNetworkConnected by connectivityObserver.networkStatus.collectAsState(true)
+            val uiScaleMode by rememberEnumPreference(UiScaleModeKey, defaultValue = UiScaleMode.AUTO)
+            val configuration = LocalConfiguration.current
+            val baseDensity = LocalDensity.current
+            val uiScaleFactor = remember(
+                uiScaleMode,
+                configuration.screenWidthDp,
+                configuration.screenHeightDp,
+                baseDensity.fontScale,
+            ) {
+                calculateUiScaleFactor(
+                    mode = uiScaleMode,
+                    screenWidthDp = configuration.screenWidthDp,
+                    screenHeightDp = configuration.screenHeightDp,
+                    systemFontScale = baseDensity.fontScale,
+                )
+            }
+            val scaledDensity = remember(baseDensity, uiScaleFactor) {
+                Density(
+                    density = baseDensity.density * uiScaleFactor,
+                    fontScale = baseDensity.fontScale,
+                )
+            }
 
-
+            CompositionLocalProvider(LocalDensity provides scaledDensity) {
             OuterTuneTheme(
                 context = this@MainActivity,
                 playerConnection = playerConnection,
@@ -1270,6 +1297,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+            }
             }
         }
     }

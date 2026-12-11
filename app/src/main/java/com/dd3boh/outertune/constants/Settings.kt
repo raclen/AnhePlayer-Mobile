@@ -29,6 +29,14 @@ enum class LyricsPosition {
     LEFT, CENTER, RIGHT
 }
 
+enum class UiScaleMode {
+    AUTO,
+    STANDARD,
+    COMFORTABLE,
+    LARGE,
+    CAR,
+}
+
 const val DEFAULT_ENABLED_TABS = "HSFM"
 const val DEFAULT_ENABLED_FILTERS = "ARP"
 

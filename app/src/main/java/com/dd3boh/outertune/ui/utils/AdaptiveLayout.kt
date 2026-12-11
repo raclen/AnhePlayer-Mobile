@@ -41,7 +41,7 @@ fun BoxWithConstraintsScope.isLandscapeTwoPane(minWidth: Dp = 600.dp): Boolean =
  * 根据可用宽度计算列表展示列数；窄屏保持单列，横屏宽屏自动展开为多列。
  */
 fun BoxWithConstraintsScope.adaptiveListColumns(
-    minColumnWidth: Dp = 320.dp,
+    minColumnWidth: Dp = 380.dp,
     maxColumns: Int = 2,
 ): Int = (maxWidth / minColumnWidth).toInt().coerceIn(1, maxColumns)
 
@@ -53,7 +53,7 @@ inline fun <T> LazyListScope.itemsInGridRows(
     columns: Int,
     crossinline key: (index: Int, item: T) -> Any,
     crossinline contentType: (index: Int, item: T) -> Any? = { _, _ -> null },
-    horizontalSpacing: Dp = 8.dp,
+    horizontalSpacing: Dp = 12.dp,
     crossinline itemContent: @Composable BoxScope.(index: Int, item: T) -> Unit,
 ) {
     if (columns <= 1) {
@@ -82,7 +82,7 @@ inline fun <T> LazyListScope.itemsInGridRows(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp)
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
             ) {
                 row.forEachIndexed { colIndex, item ->
                     val globalIndex = rowIndex * columns + colIndex
