@@ -1,6 +1,8 @@
 package com.dd3boh.outertune.source.qq
 
+import kotlinx.coroutines.runBlocking
 import okhttp3.Cookie
+import okhttp3.Headers.Companion.headersOf
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -10,6 +12,31 @@ import org.junit.Test
 
 /** 验证 QQ/微信扫码登录的纯协议逻辑；二维码生成与完整授权仍由真机验收。 */
 class QqQrLoginProtocolTest {
+    @Test
+    fun refusedRequestsStopPollingAndOfferOtherLoginMethods() = runBlocking {
+        val response = QqHttpResult(403, byteArrayOf(), headersOf())
+        val status = QqQrLoginApi.handleQqPollResult(response) { error("被拒绝的请求不能继续授权") }
+        assertTrue(status is QqQrStatus.Failed)
+        val message = (status as QqQrStatus.Failed).message
+        assertTrue(message.contains("拒绝"))
+        assertTrue(message.contains("微信扫码") && message.contains("网页登录"))
+    }
+
+    @Test
+    fun onlyKnownWaitingAndScannedCodesKeepPolling() = runBlocking {
+        suspend fun poll(code: Int): QqQrStatus {
+            val callback = "ptuiCB('$code','0','','0','','')".toByteArray()
+            return QqQrLoginApi.handleQqPollResult(QqHttpResult(200, callback, headersOf())) {
+                error("未授权的请求不能继续登录")
+            }
+        }
+        assertEquals(QqQrStatus.Expired, poll(65))
+        assertEquals(QqQrStatus.Waiting, poll(66))
+        assertEquals(QqQrStatus.Scanned, poll(67))
+        assertTrue(poll(68) is QqQrStatus.Failed)
+        assertTrue(poll(123) is QqQrStatus.Failed)
+    }
+
     @Test
     fun finalCookiesAreAcceptedByExistingAccountParser() {
         val qq = QqQrLoginApi.buildQqCookie(QqQrKind.QQ, "123456789", "QQ_KEY")

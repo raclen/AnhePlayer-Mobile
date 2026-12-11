@@ -248,6 +248,12 @@ private fun QqMusicLogin(
     var method by rememberSaveable { mutableStateOf(QqLoginMethod.QQ_QR) }
     var verify by remember { mutableIntStateOf(0) }
     var reload by remember { mutableIntStateOf(0) }
+    fun selectMethod(tab: QqLoginMethod) {
+        if (method == tab) return
+        method = tab
+        verify = 0
+        reload = 0
+    }
     val qrKind = when (method) {
         QqLoginMethod.QQ_QR -> QqQrKind.QQ
         QqLoginMethod.WECHAT_QR -> QqQrKind.WECHAT
@@ -261,20 +267,14 @@ private fun QqMusicLogin(
     MusicLoginPage(
         title = "QQ 音乐登录",
         onBack = onClose,
-        // 原生二维码允许截图识别；切回网页登录后恢复保护，避免截到账号信息。
+        // 原生扫码页保留系统截图；网页登录开启保护，避免截到账号信息。
         securePolicy = if (qrKind != null) SecureFlagPolicy.SecureOff else SecureFlagPolicy.SecureOn,
         tabs = {
             SingleChoiceSegmentedButtonRow {
                 QqLoginMethod.entries.forEachIndexed { index, tab ->
                     SegmentedButton(
                         shape = SegmentedButtonDefaults.itemShape(index, count = QqLoginMethod.entries.size),
-                        onClick = {
-                            if (method != tab) {
-                                method = tab
-                                verify = 0
-                                reload = 0
-                            }
-                        },
+                        onClick = { selectMethod(tab) },
                         selected = method == tab,
                         icon = {},
                     ) { Text(tab.label, maxLines = 1) }
@@ -316,7 +316,13 @@ private fun QqMusicLogin(
                         )
                     }
                 } else {
-                    QqNativeQrTab(qrState, viewModel::refreshQr)
+                    QqNativeQrTab(
+                        state = qrState,
+                        onRefresh = viewModel::refreshQr,
+                        onWebLogin = if (method == QqLoginMethod.QQ_QR) {
+                            { selectMethod(QqLoginMethod.WEB) }
+                        } else null,
+                    )
                 }
             }
         }
@@ -324,12 +330,7 @@ private fun QqMusicLogin(
 }
 
 @Composable
-private fun QqNativeQrTab(state: QqQrUiState, onRefresh: () -> Unit) {
-    val target = when (state.kind) {
-        QqQrKind.QQ -> "手机 QQ"
-        QqQrKind.WECHAT -> "微信"
-        null -> "手机 QQ / 微信"
-    }
+private fun QqNativeQrTab(state: QqQrUiState, onRefresh: () -> Unit, onWebLogin: (() -> Unit)?) {
     val qrBitmap = state.qrBitmap
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
@@ -397,25 +398,14 @@ private fun QqNativeQrTab(state: QqQrUiState, onRefresh: () -> Unit) {
             color = if (state.isSuccess) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "二维码可直接截图，再到${target}的「扫一扫 → 相册」中识别。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        if (state.error != null) {
-            Spacer(Modifier.height(8.dp))
-            Text(
-                state.error.orEmpty(),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                textAlign = TextAlign.Center,
-            )
-        }
         Spacer(Modifier.height(12.dp))
         OutlinedButton(onClick = onRefresh) {
             Text("刷新二维码")
+        }
+        if (onWebLogin != null) {
+            TextButton(onClick = onWebLogin) {
+                Text("改用网页登录")
+            }
         }
     }
 }

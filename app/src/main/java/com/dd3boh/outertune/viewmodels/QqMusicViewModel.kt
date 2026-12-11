@@ -172,12 +172,7 @@ internal class QqMusicViewModel @Inject constructor(application: Application) : 
                 if (result.isFailure) {
                     failures++
                     if (failures >= 5) {
-                        mutableQrState.update {
-                            it.copy(
-                                statusText = "状态查询失败",
-                                error = result.exceptionOrNull()?.message ?: "查询扫码状态失败，请刷新重试",
-                            )
-                        }
+                        failQrLogin("状态查询失败", result.exceptionOrNull()?.message ?: "查询扫码状态失败，请刷新重试")
                         return@launch
                     }
                     mutableQrState.update { it.copy(statusText = "状态查询失败，正在重试（$failures/5）") }
@@ -192,14 +187,14 @@ internal class QqMusicViewModel @Inject constructor(application: Application) : 
                         return@launch
                     }
                     is QqQrStatus.Failed -> {
-                        mutableQrState.update { it.copy(statusText = "登录失败", error = status.message) }
+                        failQrLogin("登录失败", status.message)
                         return@launch
                     }
                     is QqQrStatus.Success -> {
                         mutableQrState.update { it.copy(statusText = "授权成功，正在同步账号…") }
                         val error = account.signIn(status.cookie)
                         if (error != null) {
-                            mutableQrState.update { it.copy(error = error) }
+                            failQrLogin("账号验证失败", error)
                         } else {
                             mutableQrState.update { it.copy(isSuccess = true, statusText = "登录成功") }
                         }
@@ -209,6 +204,10 @@ internal class QqMusicViewModel @Inject constructor(application: Application) : 
             }
             mutableQrState.update { it.copy(isExpired = true, statusText = "扫码超时，请刷新二维码") }
         }
+    }
+
+    private fun failQrLogin(statusText: String, error: String) {
+        mutableQrState.update { it.copy(qrBitmap = null, statusText = statusText, error = error) }
     }
 
     fun stopQrLogin() {

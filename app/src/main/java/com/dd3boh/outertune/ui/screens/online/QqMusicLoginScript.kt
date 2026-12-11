@@ -10,7 +10,7 @@ internal enum class QqLoginMethod(
 ) {
     QQ_QR(
         label = "QQ 扫码",
-        hint = "用手机 QQ 扫一扫；也可以截图后到 QQ「扫一扫 → 相册」中识别。",
+        hint = "请用另一台手机打开 QQ「扫一扫」，用摄像头对准此屏幕。不要使用相册或长按识别；只有一台设备时可尝试「网页登录」。",
     ),
     WECHAT_QR(
         label = "微信扫码",

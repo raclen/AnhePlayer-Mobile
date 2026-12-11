@@ -196,24 +196,33 @@ internal object QqQrLoginApi {
             null,
             ticket.jar,
         )
-        if (result.status == 403) return QqQrStatus.Expired
-        if (result.status != 200) return QqQrStatus.Failed("查询 QQ 扫码状态失败，请稍后重试")
+        return handleQqPollResult(result) { url -> completeQqLogin(url, ticket.jar) }
+    }
+
+    internal suspend fun handleQqPollResult(
+        result: QqHttpResult,
+        onAuthorized: suspend (String) -> QqQrStatus,
+    ): QqQrStatus {
+        if (result.status != 200) {
+            val reason = if (result.status == 403) "QQ 拒绝了本次扫码请求" else "无法查询 QQ 扫码状态"
+            return QqQrStatus.Failed("$reason。请改用「微信扫码」或「网页登录」。")
+        }
         val text = String(result.bytes, Charsets.ISO_8859_1)
         val match = QQ_CALLBACK.find(text)
             ?: return QqQrStatus.Failed("QQ 登录状态格式异常，请重新生成二维码")
         return when (match.groupValues[1]) {
             "66" -> QqQrStatus.Waiting
-            "67", "68" -> QqQrStatus.Scanned
+            "67" -> QqQrStatus.Scanned
             "65" -> QqQrStatus.Expired
             "0" -> {
                 val checkSigUrl = match.groupValues[2].replace("&amp;", "&")
                 if (!checkSigUrl.startsWith("https://")) {
                     QqQrStatus.Failed("QQ 授权地址无效，请改用网页登录")
                 } else {
-                    completeQqLogin(checkSigUrl, ticket.jar)
+                    onAuthorized(checkSigUrl)
                 }
             }
-            else -> QqQrStatus.Waiting
+            else -> QqQrStatus.Failed("QQ 未完成本次扫码授权，请重新扫码或改用网页登录")
         }
     }
 
