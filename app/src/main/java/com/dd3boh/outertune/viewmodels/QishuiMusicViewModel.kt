@@ -157,16 +157,22 @@ internal class QishuiMusicViewModel @Inject constructor(application: Application
                 val lifespan = (ticket.expiresAt - System.currentTimeMillis()).coerceIn(0, 180_000)
                 val deadline = SystemClock.elapsedRealtime() + lifespan
                 var failures = 0
+                var pollDelay = 2_500L
                 while (request == loginGeneration && SystemClock.elapsedRealtime() < deadline) {
-                    delay(2_000)
+                    delay(pollDelay)
                     try {
                         val check = withTimeoutOrNull(12_000) { QishuiAccountApi.checkQr(ticket) }?.getOrThrow()
                             ?: throw IllegalStateException("扫码状态查询超时")
                         if (request != loginGeneration) return@launch
                         failures = 0
+                        pollDelay = 2_500L
                         when (check.status) {
-                            QishuiQrStatus.WAITING -> mutableLogin.update {
-                                it.copy(message = check.message.ifBlank { "等待扫码" })
+                            QishuiQrStatus.WAITING -> {
+                                // 服务端 error_code=7 是临时限流，冷却后继续轮询，不判失败。
+                                if (check.throttled) pollDelay = 5_000L
+                                mutableLogin.update {
+                                    it.copy(message = check.message.ifBlank { "等待扫码" })
+                                }
                             }
                             QishuiQrStatus.SCANNED, QishuiQrStatus.CONFIRMED -> mutableLogin.update {
                                 it.copy(message = check.message)
@@ -244,8 +250,8 @@ internal class QishuiMusicViewModel @Inject constructor(application: Application
     }
 
     fun loginSms(mobile: String, code: String) {
-        if (!mobile.matches(Regex("1[0-9]{10}")) || !code.matches(Regex("[0-9]{4,8}"))) {
-            mutableLogin.update { it.copy(error = "请输入 11 位手机号和 4–8 位短信验证码") }
+        if (!mobile.matches(Regex("1[0-9]{10}")) || !code.matches(Regex("[0-9]{6}"))) {
+            mutableLogin.update { it.copy(error = "请输入 11 位手机号和 6 位短信验证码") }
             return
         }
         if (mutableLogin.value.busy) return

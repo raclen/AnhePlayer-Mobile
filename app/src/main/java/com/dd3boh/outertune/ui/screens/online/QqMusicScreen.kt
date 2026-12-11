@@ -71,6 +71,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
 import coil3.compose.AsyncImage
@@ -260,6 +261,8 @@ private fun QqMusicLogin(
     MusicLoginPage(
         title = "QQ 音乐登录",
         onBack = onClose,
+        // 原生二维码允许截图识别；切回网页登录后恢复保护，避免截到账号信息。
+        securePolicy = if (qrKind != null) SecureFlagPolicy.SecureOff else SecureFlagPolicy.SecureOn,
         tabs = {
             SingleChoiceSegmentedButtonRow {
                 QqLoginMethod.entries.forEachIndexed { index, tab ->

@@ -111,3 +111,4 @@ lint/tmp/
 # 本地临时文件
 /temp/
 /gittemp/
+.claude/

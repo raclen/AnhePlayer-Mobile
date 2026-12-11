@@ -22,7 +22,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.Call
 import okhttp3.Callback
-import okhttp3.FormBody
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -33,6 +32,10 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import java.io.IOException
 import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -49,7 +52,7 @@ internal data class QishuiHttpResult(val status: Int, val body: String, val head
  * 汽水账号登录与只读账号资料。
  *
  * 扫码和短信均走汽水官方 PC passport 入口，用户必须在自己手机上确认；
- * 二维码本地绘制官方扫码落地页，不使用上游已失效的 sdk-next 图片。
+ * 二维码内容原样使用服务端下发的 qrcode_index_url，本地只负责渲染。
  * 账号资料与歌单只读取当前登录账号，登录不会解锁会员音频。
  */
 internal object QishuiAccountApi {
@@ -60,17 +63,27 @@ internal object QishuiAccountApi {
     private const val AID = "386088"
     private const val PC_IID = "27960026095955"
     private const val VERSION_CODE = "30020100"
+    // passport 与 luna 接口的版本口径不同：扫码/短信登录对齐官方 PC 客户端 3.5.2。
+    private const val PASSPORT_VERSION_CODE = "3.5.2"
     private const val PASSPORT_JSSDK_VERSION = "2.4.13"
+    private const val PASSPORT_P_ZT = "3.3.5"
+    private const val PASSPORT_P_VER = "1.0.29"
+    private const val PASSPORT_P_BD = "1.0.0.41"
+    private const val SMS_LOGIN_TYPE = "24"
     private const val MAX_BODY_BYTES = 2_000_000L
-    private val WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36"
+    private const val FORM_CONTENT_TYPE = "application/x-www-form-urlencoded; charset=utf-8"
     private val PC_UA = "LunaPC/3.0.0(290101097)"
     private val APP_UA = "Luna/19.1.0 Android"
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+    private val FORM_MEDIA = "application/x-www-form-urlencoded; charset=utf-8".toMediaType()
 
-    // passport 登录与官方 PC 客户端一致，使用同一套毫秒级设备身份。
-    private val deviceSeed = System.currentTimeMillis()
-    private val deviceId = deviceSeed.toString()
-    private val installId = (deviceSeed + 1).toString()
+    // 登录设备身份由账号偏好持久化注入；未注入时至少保证进程内稳定。
+    @Volatile
+    private var deviceIdentity = QishuiDeviceIdentity.random()
+
+    internal fun useDeviceIdentity(identity: QishuiDeviceIdentity) {
+        deviceIdentity = identity
+    }
     private val baseClient = OkHttpClient.Builder()
         .callTimeout(20, TimeUnit.SECONDS)
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -82,42 +95,62 @@ internal object QishuiAccountApi {
 
     suspend fun createQr(): Result<QishuiQrTicket> = safe("获取汽水登录二维码失败，请稍后重试") {
         val jar = QishuiCookieJar()
+        val msToken = randomMsToken()
+        val portraitId = randomPortraitId()
+        val traceId = randomTraceId()
         val url = passportUrl(
             "/passport/web/get_qrcode/",
-            commonParams() + mapOf(
+            commonParams(msToken, traceId) + mapOf(
                 "next" to PASSPORT_HOST,
                 "need_logo" to "false",
                 "need_short_url" to "false",
             ),
         )
-        val response = execute("GET", url, webHeaders(), null, jar)
+        val response = execute("GET", url, passportHeaders(portraitId, traceId), null, jar)
         val root = checkedJson(response)
         val data = root.obj("data")
             ?: throw QishuiProtocolException("汽水登录服务返回了无法识别的数据，请稍后重试")
         val errorCode = data.qishuiText("error_code").toIntOrNull() ?: 0
-        if (errorCode != 0) throw QishuiProtocolException("获取汽水登录二维码失败（错误码 $errorCode），请稍后重试")
+        if (errorCode != 0) throw QishuiProtocolException(qrErrorMessage(errorCode))
         val token = data.qishuiText("token")
         if (token.isBlank()) throw QishuiProtocolException("汽水登录服务未返回二维码，请稍后重试")
-        // 官方 PC 客户端用扫码页 URL 里的 token 绘制二维码，轮询仍用 data.token。
-        val scanToken = data.qishuiText("qrcode_index_url").let(::queryToken) ?: token
+        // 官方 PC 客户端原样展示服务端的 qrcode_index_url；改写成 light/invoke/scan_login
+        // 会被服务端当成汽水手机客户端专用链接，抖音扫码只能看到「请使用汽水音乐手机客户端扫码」。
+        val indexUrl = data.qishuiText("qrcode_index_url")
+        val scanUrl = officialScanUrl(indexUrl) ?: buildScanUrl(queryToken(indexUrl) ?: token)
+        // check_qrconnect 必须原样回传服务端下发的 is_frontier。
+        val isFrontier = when (val value = data["is_frontier"]) {
+            is JsonPrimitive -> value.booleanOrNull ?: (value.content == "true")
+            else -> false
+        }
         val expiresAt = data.qishuiText("expire_time").toLongOrNull()?.times(1000)
             ?.takeIf { it > System.currentTimeMillis() }
             ?: (System.currentTimeMillis() + 180_000)
-        QishuiQrTicket(token, buildScanUrl(scanToken), expiresAt, jar)
+        QishuiQrTicket(token, scanUrl, expiresAt, jar, isFrontier, msToken, portraitId)
     }
 
     suspend fun checkQr(ticket: QishuiQrTicket): Result<QishuiQrCheck> =
         safe("查询汽水扫码状态失败，请稍后重试") {
-            val url = passportUrl("/passport/web/check_qrconnect/", commonParams())
-            val form = FormBody.Builder()
-                .add("need_logo", "false")
-                .add("need_short_url", "false")
-                .add("is_frontier", "true")
-                .add("token", ticket.token)
-                .add("is_new_login", "1")
-                .add("next", PASSPORT_HOST)
-                .build()
-            val response = execute("POST", url, webHeaders(), form, ticket.jar)
+            val traceId = randomTraceId()
+            val (form, encoded) = formData(
+                "need_logo" to "false",
+                "need_short_url" to "false",
+                "is_frontier" to ticket.isFrontier.toString(),
+                "token" to ticket.token,
+                "is_new_login" to "1",
+                "next" to PASSPORT_HOST,
+            )
+            val url = passportUrl("/passport/web/check_qrconnect/", commonParams(ticket.msToken, traceId))
+            val response = execute(
+                "POST",
+                url,
+                passportHeaders(ticket.portraitId, traceId) + mapOf(
+                    "Content-Type" to FORM_CONTENT_TYPE,
+                    "x-ss-stub" to md5Upper(encoded),
+                ),
+                form,
+                ticket.jar,
+            )
             val root = checkedJson(response)
             val data = root.obj("data")
                 ?: throw QishuiProtocolException("汽水扫码服务返回了无法识别的数据，请稍后重试")
@@ -149,37 +182,70 @@ internal object QishuiAccountApi {
             val normalized = normalizeMobile(mobile)
                 ?: throw QishuiProtocolException("请输入有效的 11 位手机号")
             val jar = QishuiCookieJar()
-            val url = passportUrl("/passport/web/send_code/", commonParams())
-            val form = FormBody.Builder()
-                .add("mobile", normalized)
-                .add("type", "24")
-                .build()
-            val response = execute("POST", url, webHeaders(), form, jar)
+            val msToken = randomMsToken()
+            val portraitId = randomPortraitId()
+            val traceId = randomTraceId()
+            val url = passportUrl("/passport/web/send_code/", commonParams(msToken, traceId))
+            // 官方 PC 登录 SDK 的 mix_mode 表单：mobile/type 按 UTF-8 字节 XOR5 后以十六进制传输。
+            // 字段顺序对齐官方 passport-web 实录：is6Digits、mix_mode、mobile、type、fixed_mix_mode。
+            val (form, encoded) = formData(
+                "is6Digits" to "1",
+                "mix_mode" to "1",
+                "mobile" to xor5Hex(normalized),
+                "type" to xor5Hex(SMS_LOGIN_TYPE),
+                "fixed_mix_mode" to "1",
+            )
+            val response = execute(
+                "POST",
+                url,
+                passportHeaders(portraitId, traceId) + mapOf(
+                    "Content-Type" to FORM_CONTENT_TYPE,
+                    "x-ss-stub" to md5Upper(encoded),
+                ),
+                form,
+                jar,
+            )
             val root = checkedJson(response)
             val data = root.obj("data") ?: JsonObject(emptyMap())
             val errorCode = data.qishuiText("error_code").toIntOrNull() ?: 0
-            if (root.qishuiText("message") != "success" || errorCode != 0) {
+            val message = root.qishuiText("message")
+            if (errorCode != 0 || (message.isNotBlank() && message != "success")) {
                 throw QishuiProtocolException(smsErrorMessage(errorCode))
             }
-            QishuiSmsTicket(normalized, jar)
+            QishuiSmsTicket(normalized, jar, msToken, portraitId)
         }
 
     suspend fun loginSms(ticket: QishuiSmsTicket, code: String): Result<QishuiLoginCredentials> =
         safe("汽水手机号登录失败，请稍后重试") {
             val trimmed = code.trim()
-            if (!trimmed.matches(Regex("[0-9]{4,8}"))) {
-                throw QishuiProtocolException("请输入 4–8 位短信验证码")
+            if (!trimmed.matches(Regex("[0-9]{6}"))) {
+                throw QishuiProtocolException("请输入 6 位短信验证码")
             }
-            val url = passportUrl("/passport/web/sms_login/", commonParams())
-            val form = FormBody.Builder()
-                .add("mobile", ticket.mobile)
-                .add("code", trimmed)
-                .build()
-            val response = execute("POST", url, webHeaders(), form, ticket.jar)
+            val traceId = randomTraceId()
+            val url = passportUrl("/passport/web/sms_login/", commonParams(ticket.msToken, traceId))
+            val (form, encoded) = formData(
+                "service" to PASSPORT_HOST,
+                "mix_mode" to "1",
+                "mobile" to xor5Hex(ticket.mobile),
+                "code" to xor5Hex(trimmed),
+                "fixed_mix_mode" to "1",
+                "login_only" to "true",
+            )
+            val response = execute(
+                "POST",
+                url,
+                passportHeaders(ticket.portraitId, traceId) + mapOf(
+                    "Content-Type" to FORM_CONTENT_TYPE,
+                    "x-ss-stub" to md5Upper(encoded),
+                ),
+                form,
+                ticket.jar,
+            )
             val root = checkedJson(response)
             val data = root.obj("data") ?: JsonObject(emptyMap())
             val errorCode = data.qishuiText("error_code").toIntOrNull() ?: 0
-            if (root.qishuiText("message") != "success" || errorCode != 0) {
+            val message = root.qishuiText("message")
+            if (errorCode != 0 || (message.isNotBlank() && message != "success")) {
                 throw QishuiProtocolException(smsErrorMessage(errorCode))
             }
             if (ticket.jar.sessionId() == null || !ticket.jar.hasSessionCookie()) {
@@ -256,7 +322,9 @@ internal object QishuiAccountApi {
         if (errorCode == 2046 || accountFlow == "verify") {
             return QishuiQrCheck(QishuiQrStatus.SCANNED, "需要二次验证，请打开汽水音乐 App 完成安全验证")
         }
-        if (errorCode == 7) return QishuiQrCheck(QishuiQrStatus.WAITING, "操作过于频繁，正在重试")
+        if (errorCode == 7) {
+            return QishuiQrCheck(QishuiQrStatus.WAITING, "操作过于频繁，正在冷却重试", throttled = true)
+        }
         if (status == "3" || status == "confirmed") {
             return QishuiQrCheck(QishuiQrStatus.CONFIRMED, "已确认，正在获取登录状态")
         }
@@ -288,6 +356,24 @@ internal object QishuiAccountApi {
         return "$SCAN_LOGIN_URL?${query.replace("+", "%20")}"
     }
 
+    /**
+     * 官方 PC 客户端原样使用服务端下发的二维码地址；这里只做形式校验。
+     * 改写这条链接会让扫码端进入手机客户端专用页面，无法完成 PC 登录确认。
+     */
+    internal fun officialScanUrl(raw: String): String? {
+        val url = raw.trim()
+        if (url.isEmpty()) return null
+        val parsed = try {
+            url.toHttpUrl()
+        } catch (_: IllegalArgumentException) {
+            return null
+        }
+        if (parsed.scheme != "https") return null
+        if (parsed.host != "qishui.com" && !parsed.host.endsWith(".qishui.com")) return null
+        if (parsed.queryParameter("token").isNullOrBlank()) return null
+        return url
+    }
+
     internal fun normalizeMobile(raw: String): String? {
         val digits = raw.filter(Char::isDigit)
         val local = when {
@@ -296,8 +382,13 @@ internal object QishuiAccountApi {
             else -> return null
         }
         if (!local.matches(Regex("1[0-9]{10}"))) return null
-        return "86 $local"
+        // 官方 passport 表单使用「+86 空格 手机号」的浏览器表示，缺少 + 会被风控拒绝。
+        return "+86 $local"
     }
+
+    /** 官方 PC 登录 SDK 的表单编码：UTF-8 字节逐字节 XOR 5，转小写十六进制。 */
+    internal fun xor5Hex(value: String): String = value.toByteArray(Charsets.UTF_8)
+        .joinToString("") { byte -> ((byte.toInt() and 0xFF) xor 5).toString(16).padStart(2, '0') }
 
     private fun successDecision(ticket: QishuiQrTicket, data: JsonObject): QishuiQrCheck {
         val sessionId = ticket.jar.sessionId()
@@ -316,7 +407,7 @@ internal object QishuiAccountApi {
     private suspend fun followRedirects(url: String, jar: QishuiCookieJar) {
         var current = url
         repeat(3) {
-            val response = execute("GET", current, webHeaders(), null, jar)
+            val response = execute("GET", current, redirectHeaders(), null, jar)
             if (response.status !in 300..399) return
             val location = response.headers["Location"] ?: return
             val resolved = current.toHttpUrl().resolve(location) ?: return
@@ -377,12 +468,22 @@ internal object QishuiAccountApi {
     }
 
     private fun smsErrorMessage(errorCode: Int): String = when (errorCode) {
-        1075 -> "账号注销中，请前往抖音完成注销处理"
-        2046 -> "需要二次验证，请在汽水音乐 App 完成安全验证后重试"
-        7 -> "操作过于频繁，请稍后重试"
-        in 1200..1300 -> "验证码或手机号错误，请检查后重试"
         0 -> "汽水登录服务暂不可用，请稍后重试"
+        7 -> "汽水限制了验证码请求，请稍后重试或改用扫码登录"
+        16 -> "当前客户端暂未开放手机号登录，请改用扫码登录"
+        1002 -> "请输入手机号"
+        1003 -> "手机号格式不正确，请检查后重试"
+        1075 -> "账号注销中，请前往抖音完成注销处理"
+        1105, 2032, 2046 -> "需要安全验证，请改用扫码登录并在手机上确认"
+        1454 -> "该手机号关联多个汽水账号，请改用扫码登录"
+        in 1200..1300 -> "验证码或手机号错误，请检查后重试"
         else -> "汽水登录失败（错误码 $errorCode），请稍后重试"
+    }
+
+    private fun qrErrorMessage(errorCode: Int): String = when (errorCode) {
+        7 -> "汽水限制了登录请求频率，请稍后再试"
+        2046 -> "需要二次验证，请在汽水音乐 App 完成安全验证后重试"
+        else -> "获取汽水登录二维码失败（错误码 $errorCode），请稍后重试"
     }
 
     private fun checkedJson(response: QishuiHttpResult): JsonObject {
@@ -397,19 +498,31 @@ internal object QishuiAccountApi {
         } ?: throw QishuiProtocolException("汽水账号服务返回了无法识别的数据，请稍后重试")
     }
 
-    private fun commonParams(): Map<String, String> = linkedMapOf(
+    private fun commonParams(msToken: String, traceId: String): Map<String, String> = linkedMapOf(
         "passport_jssdk_version" to PASSPORT_JSSDK_VERSION,
         "passport_jssdk_type" to "normal",
         "is_from_ttaccountsdk" to "1",
         "aid" to AID,
         "language" to "zh",
+        "account_sdk_source" to "web",
+        "p_js_v" to PASSPORT_JSSDK_VERSION,
+        "p_js_t" to "pro",
+        "p_zt" to PASSPORT_P_ZT,
+        "p_ver" to PASSPORT_P_VER,
+        "p_bd" to PASSPORT_P_BD,
+        "request_host" to "app://resources",
         "is_new_login" to "1",
-        "device_id" to deviceId,
-        "install_id" to installId,
-        "did" to deviceId,
-        "iid" to installId,
+        "is_from_iesaccountsaas" to "1",
         "device_platform" to "PC",
-        "version_code" to VERSION_CODE,
+        "version_code" to PASSPORT_VERSION_CODE,
+        // 官方 SDK 的浏览器指纹；passport 基础校验只要求字段存在。
+        "account_sdk_source_info" to "00",
+        "biz_trace_id" to traceId,
+        "device_id" to deviceIdentity.deviceId,
+        "install_id" to deviceIdentity.installId,
+        "did" to deviceIdentity.deviceId,
+        "iid" to deviceIdentity.installId,
+        "msToken" to msToken,
     )
 
     private fun passportUrl(path: String, params: Map<String, String>): String {
@@ -424,10 +537,44 @@ internal object QishuiAccountApi {
         null
     }
 
-    private fun webHeaders(cookie: String? = null): Map<String, String> = buildMap {
-        put("User-Agent", WEB_UA)
-        cookie?.takeIf { it.isNotBlank() }?.let { put("Cookie", it) }
+    private fun passportHeaders(portraitId: String, traceId: String): Map<String, String> = mapOf(
+        "Accept" to "application/json, text/javascript",
+        "User-Agent" to PC_UA,
+        "x-tt-passport-verify-portrait" to portraitId,
+        "x-tt-passport-trace-id" to traceId,
+    )
+
+    private fun redirectHeaders(): Map<String, String> = mapOf(
+        "Accept" to "application/json, text/javascript",
+        "User-Agent" to PC_UA,
+    )
+
+    /** 生成与官方 SDK 同形的表单体，并返回用于 x-ss-stub 的原始编码串。 */
+    private fun formData(vararg values: Pair<String, String>): Pair<RequestBody, String> {
+        val encoded = values.joinToString("&") { (name, value) ->
+            "${formEncode(name)}=${formEncode(value)}"
+        }
+        return encoded.toRequestBody(FORM_MEDIA) to encoded
     }
+
+    private fun formEncode(value: String): String =
+        URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+    private fun md5Upper(value: String): String =
+        MessageDigest.getInstance("MD5").digest(value.toByteArray(Charsets.UTF_8))
+            .joinToString("") { byte -> "%02X".format(byte) }
+
+    /** 官方参考实现的 msToken 形态：88 字节随机数的 base64url 无填充值再加 "=="。 */
+    private fun randomMsToken(): String {
+        val bytes = ByteArray(88).also { SecureRandom().nextBytes(it) }
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes) + "=="
+    }
+
+    private fun randomPortraitId(): String = UUID.randomUUID().toString() + ".login"
+
+    private fun randomTraceId(): String =
+        ByteArray(4).also { SecureRandom().nextBytes(it) }
+            .joinToString("") { byte -> "%02x".format(byte) }
 
     private fun pcHeaders(cookie: String): Map<String, String> = buildMap {
         put("User-Agent", PC_UA)

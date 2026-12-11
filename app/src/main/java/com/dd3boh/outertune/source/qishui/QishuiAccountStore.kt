@@ -29,7 +29,13 @@ internal fun qishuiCookieHasSession(cookie: String, expectedSessionId: String? =
 
 internal class QishuiAccountStore private constructor(context: Context) {
     private val prefs = context.getSharedPreferences("qishui_account", Context.MODE_PRIVATE)
+    // 登录设备身份独立于账号会话持久化；退出登录或会话损坏时不能清除。
     private val cipher = AccountCookieCipher("anhe.qishui.account.v1")
+
+    init {
+        QishuiDeviceIdentity.load(prefs).also(QishuiAccountApi::useDeviceIdentity)
+    }
+
     private val changes = Mutex()
     private val _session = MutableStateFlow<QishuiSession?>(null)
     val session = _session.asStateFlow()
@@ -51,7 +57,7 @@ internal class QishuiAccountStore private constructor(context: Context) {
                 )
                 _session.value = QishuiSession(cookie, profile, scopeId)
             } catch (_: Exception) {
-                prefs.edit().clear().apply()
+                clearAccountPrefs()
             }
         }
     }
@@ -99,10 +105,23 @@ internal class QishuiAccountStore private constructor(context: Context) {
         initialized.join()
         changes.withLock {
             if (expected == null || _session.value === expected) {
-                prefs.edit().clear().apply()
+                clearAccountPrefs()
                 _session.value = null
             }
         }
+    }
+
+    private fun clearAccountPrefs() {
+        prefs.edit()
+            .remove("session")
+            .remove("sessionid")
+            .remove("uid")
+            .remove("nick")
+            .remove("avatar")
+            .remove("douyin")
+            .remove("vip")
+            .remove("scope")
+            .apply()
     }
 
     companion object {

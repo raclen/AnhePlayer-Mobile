@@ -26,6 +26,10 @@ internal class QishuiQrTicket internal constructor(
     val scanUrl: String,
     val expiresAt: Long,
     internal val jar: QishuiCookieJar,
+    // check_qrconnect 必须原样回传 get_qrcode 下发的 is_frontier，写死会被判成异常会话。
+    internal val isFrontier: Boolean,
+    internal val msToken: String,
+    internal val portraitId: String,
 ) {
     override fun toString(): String = "QishuiQrTicket(expiresAt=$expiresAt)"
 }
@@ -33,6 +37,8 @@ internal class QishuiQrTicket internal constructor(
 internal class QishuiSmsTicket internal constructor(
     val mobile: String,
     internal val jar: QishuiCookieJar,
+    internal val msToken: String,
+    internal val portraitId: String,
 ) {
     override fun toString(): String = "QishuiSmsTicket"
 }
@@ -58,6 +64,8 @@ internal data class QishuiQrCheck(
     val status: QishuiQrStatus,
     val message: String,
     val credentials: QishuiLoginCredentials? = null,
+    // 服务端 error_code=7 只是临时限流，调用方需延长下一次轮询间隔而不是判失败。
+    val throttled: Boolean = false,
 ) {
     override fun toString(): String = "QishuiQrCheck(status=$status, message=$message)"
 }

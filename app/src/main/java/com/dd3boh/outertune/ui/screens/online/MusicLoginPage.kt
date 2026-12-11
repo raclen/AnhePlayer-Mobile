@@ -36,6 +36,7 @@ internal fun MusicLoginPage(
     onBack: () -> Unit,
     tabs: (@Composable () -> Unit)? = null,
     tabCount: Int = 2,
+    securePolicy: SecureFlagPolicy = SecureFlagPolicy.SecureOn,
     actions: @Composable () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
@@ -45,7 +46,7 @@ internal fun MusicLoginPage(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false,
             dismissOnClickOutside = false,
-            securePolicy = SecureFlagPolicy.SecureOn,
+            securePolicy = securePolicy,
         ),
     ) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {

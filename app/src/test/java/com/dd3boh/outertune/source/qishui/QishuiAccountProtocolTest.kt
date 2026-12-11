@@ -27,10 +27,21 @@ class QishuiAccountProtocolTest {
         assertTrue(scan.contains("token=a%20b%2Bc"))
         assertTrue(scan.contains("os=Windows"))
         assertTrue(scan.contains("computer_name=AnhePlayer"))
-        assertEquals("86 13800138000", QishuiAccountApi.normalizeMobile("138 0013 8000"))
-        assertEquals("86 13800138000", QishuiAccountApi.normalizeMobile("86 13800138000"))
+        assertEquals("+86 13800138000", QishuiAccountApi.normalizeMobile("138 0013 8000"))
+        assertEquals("+86 13800138000", QishuiAccountApi.normalizeMobile("86 13800138000"))
         assertNull(QishuiAccountApi.normalizeMobile("12345"))
         assertNull(QishuiAccountApi.normalizeMobile("861380013800"))
+    }
+
+    @Test
+    fun keepsOfficialQrPayloadAndEncodesSmsFields() {
+        val official = "https://bff-pc.qishui.com/ucenter_web/app/sdk-next?device_platform=PC&qr_source_aid=386088&token=abc"
+        assertEquals(official, QishuiAccountApi.officialScanUrl(official))
+        assertNull(QishuiAccountApi.officialScanUrl("https://evil.example/scan?token=abc"))
+        assertNull(QishuiAccountApi.officialScanUrl("http://bff-pc.qishui.com/scan?token=abc"))
+        assertNull(QishuiAccountApi.officialScanUrl("https://bff-pc.qishui.com/scan"))
+        assertEquals("3731", QishuiAccountApi.xor5Hex("24"))
+        assertEquals("3d332534363d", QishuiAccountApi.xor5Hex("86 138"))
     }
 
     @Test
@@ -45,7 +56,9 @@ class QishuiAccountProtocolTest {
         val mfa = state("""{"status":"new","error_code":2046}""")
         assertEquals(QishuiQrStatus.SCANNED, mfa.status)
         assertTrue(mfa.message.contains("二次验证"))
-        assertEquals(QishuiQrStatus.WAITING, state("""{"status":"new","error_code":7}""").status)
+        val throttled = state("""{"status":"new","error_code":7}""")
+        assertEquals(QishuiQrStatus.WAITING, throttled.status)
+        assertTrue(throttled.throttled)
         val failed = state("""{"status":"failed","description":"private-token"}""")
         assertFalse(failed.message.contains("private-token"))
     }

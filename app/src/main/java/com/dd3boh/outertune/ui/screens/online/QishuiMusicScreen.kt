@@ -296,11 +296,11 @@ private fun QishuiLoginCard(
                 )
                 OutlinedTextField(
                     value = code,
-                    onValueChange = { onCodeChange(it.filter { char -> char in '0'..'9' }.take(8)) },
+                    onValueChange = { onCodeChange(it.filter { char -> char in '0'..'9' }.take(6)) },
                     label = { Text("短信验证码") },
                     singleLine = true,
                     leadingIcon = { Icon(Icons.Rounded.Key, null) },
-                    supportingText = { Text("输入收到的 4–8 位验证码") },
+                    supportingText = { Text("输入收到的 6 位验证码") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     visualTransformation = PasswordVisualTransformation(),
                     enabled = !login.busy,
@@ -319,7 +319,7 @@ private fun QishuiLoginCard(
                 ) { Text(if (login.cooldown > 0) "${login.cooldown} 秒后重发" else "发送验证码") }
                 Button(
                     onClick = onLoginSms,
-                    enabled = mobile.matches(Regex("1[0-9]{10}")) && code.matches(Regex("[0-9]{4,8}")) && !login.busy,
+                    enabled = mobile.matches(Regex("1[0-9]{10}")) && code.matches(Regex("[0-9]{6}")) && !login.busy,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) { Text("验证并登录") }
             }
