@@ -25,14 +25,217 @@ import com.dd3boh.outertune.ui.utils.EXTRACTOR_TAG
 import com.kyant.taglib.TagLib
 import java.io.File
 import java.io.IOException
-import java.lang.Integer.parseInt
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneOffset
+import java.util.Locale
 
 
 class TagLibScanner : MetadataScanner {
+
+    /** 从本地音频文件内嵌标签直接解析出的完整元数据。 */
+    internal data class EmbeddedLocalMetadata(
+        val title: String? = null,
+        val artists: List<String> = emptyList(),
+        val album: String? = null,
+        val genres: List<String> = emptyList(),
+        val year: Int? = null,
+        val date: LocalDateTime? = null,
+        val trackNumber: Int? = null,
+        val discNumber: Int? = null,
+    ) {
+        val hasAnyValue: Boolean
+            get() = !title.isNullOrBlank() ||
+                artists.isNotEmpty() ||
+                !album.isNullOrBlank() ||
+                genres.isNotEmpty() ||
+                year != null ||
+                date != null ||
+                trackNumber != null ||
+                discNumber != null
+    }
+
+    companion object {
+        private const val UNKNOWN_TAG = "<unknown>"
+        private val PRIMARY_ARTIST_KEYS = setOf("ARTIST")
+        private val SECONDARY_ARTIST_KEYS = setOf("ARTISTS")
+        private val FALLBACK_ARTIST_KEYS = setOf("ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST", "PERFORMER", "AUTHOR")
+        private val ALL_ARTIST_KEYS = PRIMARY_ARTIST_KEYS + SECONDARY_ARTIST_KEYS + FALLBACK_ARTIST_KEYS
+        private val DATE_KEYS = setOf("DATE", "YEAR", "ORIGINALDATE", "ORIGINALYEAR")
+        private val TRACK_KEYS = setOf("TRACKNUMBER", "TRACK")
+        private val DISC_KEYS = setOf("DISCNUMBER", "DISC")
+        private val HANDLED_STANDARD_KEYS = ALL_ARTIST_KEYS + setOf("TITLE", "ALBUM", "GENRE") + DATE_KEYS + TRACK_KEYS + DISC_KEYS
+        private val FULL_ISO_DATE_REGEX = Regex("^(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2}).*$")
+        private val YEAR_PREFIX_REGEX = Regex("^(\\d{4})(?:\\D.*)?$")
+
+        internal fun isUnknownTagValue(value: String?): Boolean =
+            value.isNullOrBlank() || value.trim().equals(UNKNOWN_TAG, ignoreCase = true)
+
+        /** 解析 "3" 或 "3/12" 这类轨道/碟片编号，返回正整数。 */
+        internal fun parseLeadingPositiveInt(raw: String?): Int? {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return null
+            val numberPart = trimmed.substringBefore('/').trim()
+            return numberPart.toIntOrNull()?.takeIf { it > 0 }
+        }
+
+        /** 解析标签中的日期与年份（支持 YYYY-MM-DD、YYYY/M/D、YYYY-MM、YYYY）。 */
+        internal fun parseDateAndYear(raw: String?): Pair<LocalDateTime?, Int?> {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return null to null
+            FULL_ISO_DATE_REGEX.matchEntire(trimmed)?.let { match ->
+                val y = match.groupValues[1].toIntOrNull()
+                val m = match.groupValues[2].toIntOrNull()
+                val d = match.groupValues[3].toIntOrNull()
+                if (y != null && m != null && d != null) {
+                    val parsed = runCatching { LocalDate.of(y, m, d).atStartOfDay() }.getOrNull()
+                    if (parsed != null) return parsed to y
+                }
+            }
+            val parsedYear = YEAR_PREFIX_REGEX.matchEntire(trimmed)
+                ?.groupValues?.getOrNull(1)
+                ?.toIntOrNull()
+                ?.takeIf { it in 1000..9999 }
+            return null to parsedYear
+        }
+
+        /**
+         * 从音频内嵌标签中提取音乐人：优先 ARTIST，其次 ARTISTS，最后回退到 ALBUMARTIST/PERFORMER/AUTHOR。
+         */
+        internal fun extractEmbeddedArtists(propertyMap: Map<String, Array<String>>): List<String> {
+            fun collect(keys: Set<String>): List<String> {
+                val result = ArrayList<String>()
+                val seen = HashSet<String>()
+                propertyMap.forEach { (key, values) ->
+                    if (key.uppercase(Locale.ROOT) !in keys) return@forEach
+                    values.forEach { raw ->
+                        LocalTagEncodingRepair.repair(raw).split(ARTIST_SEPARATORS).forEach { part ->
+                            val trimmed = part.trim()
+                            if (!isUnknownTagValue(trimmed)) {
+                                val normalized = trimmed.lowercase(Locale.ROOT)
+                                if (seen.add(normalized)) {
+                                    result.add(trimmed)
+                                }
+                            }
+                        }
+                    }
+                }
+                return result
+            }
+
+            return collect(PRIMARY_ARTIST_KEYS).ifEmpty {
+                collect(SECONDARY_ARTIST_KEYS).ifEmpty {
+                    collect(FALLBACK_ARTIST_KEYS)
+                }
+            }
+        }
+
+        /** 从 TagLib 属性表一次性提取标题、音乐人、专辑、流派、日期/年份、轨道号与碟片号。 */
+        internal fun extractEmbeddedMetadata(propertyMap: Map<String, Array<String>>): EmbeddedLocalMetadata {
+            var title: String? = null
+            var album: String? = null
+            val genres = ArrayList<String>()
+            val seenGenres = HashSet<String>()
+            var date: LocalDateTime? = null
+            var year: Int? = null
+            var trackNumber: Int? = null
+            var discNumber: Int? = null
+
+            val artists = extractEmbeddedArtists(propertyMap)
+
+            propertyMap.forEach { (key, values) ->
+                val upperKey = key.uppercase(Locale.ROOT)
+                values.forEach { raw ->
+                    when (upperKey) {
+                        "TITLE" -> {
+                            if (title == null) {
+                                val repaired = LocalTagEncodingRepair.repair(raw).trim()
+                                if (!isUnknownTagValue(repaired)) {
+                                    title = repaired
+                                }
+                            }
+                        }
+
+                        "ALBUM" -> {
+                            if (album == null) {
+                                val repaired = LocalTagEncodingRepair.repair(raw).trim()
+                                if (!isUnknownTagValue(repaired)) {
+                                    album = repaired
+                                }
+                            }
+                        }
+
+                        "GENRE" -> {
+                            LocalTagEncodingRepair.repair(raw).split(ARTIST_SEPARATORS).forEach { genreVal ->
+                                val trimmed = genreVal.trim()
+                                if (!isUnknownTagValue(trimmed)) {
+                                    val normalized = trimmed.lowercase(Locale.ROOT)
+                                    if (seenGenres.add(normalized)) {
+                                        genres.add(trimmed)
+                                    }
+                                }
+                            }
+                        }
+
+                        in DATE_KEYS -> {
+                            val (parsedDate, parsedYear) = parseDateAndYear(raw)
+                            if (date == null && parsedDate != null) {
+                                date = parsedDate
+                            }
+                            if (year == null && parsedYear != null) {
+                                year = parsedYear
+                            }
+                        }
+
+                        in TRACK_KEYS -> {
+                            if (trackNumber == null) {
+                                trackNumber = parseLeadingPositiveInt(raw)
+                            }
+                        }
+
+                        in DISC_KEYS -> {
+                            if (discNumber == null) {
+                                discNumber = parseLeadingPositiveInt(raw)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (year == null && date != null) {
+                year = date.year
+            }
+
+            return EmbeddedLocalMetadata(
+                title = title,
+                artists = artists,
+                album = album,
+                genres = genres,
+                year = year,
+                date = date,
+                trackNumber = trackNumber,
+                discNumber = discNumber,
+            )
+        }
+
+        /** 快速读取本地音频文件内嵌标签中的全部元数据（不解析封面与音频流）。 */
+        internal fun readEmbeddedMetadataFromFile(file: File): EmbeddedLocalMetadata {
+            if (!file.isFile || !file.canRead()) return EmbeddedLocalMetadata()
+            return runCatching {
+                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+                    TagLib.getMetadata(fd = fd.dup().detachFd(), readPictures = false)
+                        ?.propertyMap
+                        ?.let(::extractEmbeddedMetadata)
+                        ?: EmbeddedLocalMetadata()
+                }
+            }.getOrDefault(EmbeddedLocalMetadata())
+        }
+
+        /** 快速读取本地音频文件内嵌标签中的音乐人列表（不解析封面与音频流）。 */
+        internal fun readEmbeddedArtistsFromFile(file: File): List<String> =
+            readEmbeddedMetadataFromFile(file).artists
+    }
 
     /**
      * Given a path to a file, extract necessary metadata.
@@ -89,71 +292,27 @@ class TagLibScanner : MetadataScanner {
              * Why the everylovingfuck does this not work when you try to for each key????  but for
              * some assbackwards reason this mess works????? So much for trying to write optimized code
              */
-            metadata?.propertyMap?.forEach { key, value ->
-                value.forEach {
-                    if (EXTRACTOR_DEBUG && DEBUG_SAVE_OUTPUT) {
-                        allData += "\n$key: $it"
-                    }
-
-                    when (key) {
-                        // why the fsck does an error here get swallowed silently????
-                        "ARTISTS", "ARTIST", "artist" -> {
-                            val splitArtists = LocalTagEncodingRepair.repair(it).split(ARTIST_SEPARATORS)
-                            splitArtists.forEach { artistVal ->
-                                artistList.add(ArtistEntity(ArtistEntity.generateArtistId(), artistVal, isLocal = true))
-                            }
+            metadata?.propertyMap?.let { propertyMap ->
+                val embedded = extractEmbeddedMetadata(propertyMap)
+                rawTitle = embedded.title
+                albumName = embedded.album
+                year = embedded.year
+                date = embedded.date
+                trackNumber = embedded.trackNumber
+                discNumber = embedded.discNumber
+                embedded.artists.forEach { artistVal ->
+                    artistList.add(ArtistEntity(ArtistEntity.generateArtistId(), artistVal, isLocal = true))
+                }
+                embedded.genres.forEach { genreVal ->
+                    genresList.add(GenreEntity(GenreEntity.generateGenreId(), genreVal, isLocal = true))
+                }
+                propertyMap.forEach { key, value ->
+                    val upperKey = key.uppercase(Locale.ROOT)
+                    value.forEach {
+                        if (EXTRACTOR_DEBUG && DEBUG_SAVE_OUTPUT) {
+                            allData += "\n$key: $it"
                         }
-
-                        "ALBUM", "album" -> albumName = LocalTagEncodingRepair.repair(it)
-                        "TITLE", "title" -> rawTitle = LocalTagEncodingRepair.repair(it)
-                        "GENRE", "genre" -> {
-                            val splitGenres = LocalTagEncodingRepair.repair(it).split(ARTIST_SEPARATORS)
-                            splitGenres.forEach { genreVal ->
-                                genresList.add(GenreEntity(GenreEntity.generateGenreId(), genreVal, isLocal = true))
-
-                            }
-                        }
-                        // date can have multiple list elements, though let it parse via string regardless
-                        "DATE", "date" -> {
-                            try {
-                                if (date == null) {
-                                    date = LocalDate.parse(it.trim()).atStartOfDay()
-                                }
-                            } catch (e: Exception) {
-                                if (SCANNER_DEBUG) {
-                                    e.printStackTrace()
-                                }
-                                try {
-                                    if (year == null) {
-                                        year = date?.year ?: parseInt(it.trim())
-                                    }
-                                } catch (e: Exception) {
-                                    if (SCANNER_DEBUG) {
-                                        e.printStackTrace()
-                                    }
-                                }
-                            }
-                        }
-
-                        "TRACKNUMBER" -> {
-                            try {
-                            trackNumber = parseInt(it)
-                            } catch (e: Exception) {
-                                if (SCANNER_DEBUG) {
-                                    e.printStackTrace()
-                                }
-                            }
-                        }
-                        "DISCNUMBER" -> {
-                            try {
-                                discNumber = parseInt(it)
-                            } catch (e: Exception) {
-                                if (SCANNER_DEBUG) {
-                                    e.printStackTrace()
-                                }
-                            }
-                        }
-                        else -> {
+                        if (upperKey !in HANDLED_STANDARD_KEYS) {
                             extraData += "$key: $it\n"
                         }
                     }

@@ -2,11 +2,13 @@ package com.dd3boh.outertune.lyrics
 
 import android.content.Context
 import android.os.ParcelFileDescriptor
+import com.dd3boh.outertune.utils.scanners.LocalTagEncodingRepair
 import com.kyant.taglib.TagLib
 import org.akanework.gramophone.logic.utils.LrcUtils
 import org.akanework.gramophone.logic.utils.LrcUtils.loadAndParseLyricsFile
 import org.akanework.gramophone.logic.utils.SemanticLyrics
 import java.io.File
+import java.util.Locale
 
 
 object LocalLyricsProvider : LyricsProvider {
@@ -51,8 +53,17 @@ object LocalLyricsProvider : LyricsProvider {
             TagLib.getMetadata(fd.dup().detachFd(), readPictures = false)
                 ?.propertyMap
                 ?.asSequence()
-                ?.filter { (key, _) -> key == "LYRICS" || key == "UNSYNCEDLYRICS" || key.startsWith("LYRICS:") }
+                ?.filter { (key, _) ->
+                    val upper = key.uppercase(Locale.ROOT)
+                    upper == "LYRICS" ||
+                        upper == "UNSYNCEDLYRICS" ||
+                        upper == "SYNCEDLYRICS" ||
+                        upper == "USLT" ||
+                        upper.startsWith("LYRICS:") ||
+                        upper.startsWith("UNSYNCEDLYRICS:")
+                }
                 ?.flatMap { (_, values) -> values.asSequence() }
+                ?.map { LocalTagEncodingRepair.repair(it) }
                 ?.firstOrNull { it.isNotBlank() }
         }
     }.getOrNull()

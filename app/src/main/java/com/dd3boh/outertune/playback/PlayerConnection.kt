@@ -30,13 +30,15 @@ import com.dd3boh.outertune.extensions.metadata
 import com.dd3boh.outertune.lyrics.PlayerLyrics
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.playback.queues.Queue
-import com.dd3boh.outertune.playback.wma.isWmaName
 import com.dd3boh.outertune.source.lx.LxTrackMatcher
 import com.dd3boh.outertune.utils.LocalArtworkHelper
 import com.dd3boh.outertune.utils.OfflineMediaAssetStore
 import com.dd3boh.outertune.utils.dataStore
 import com.dd3boh.outertune.utils.get
 import com.dd3boh.outertune.utils.reportException
+import com.dd3boh.outertune.utils.scanners.LocalMediaScanner
+import com.dd3boh.outertune.utils.scanners.TagLibScanner
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -178,20 +180,112 @@ class PlayerConnection(
         }
 
         scope.launch {
-            mediaMetadata.collectLatest { metadata ->
-                if (metadata == null || !metadata.isLocal || metadata.artists.isNotEmpty()) return@collectLatest
-                val path = metadata.localPath?.takeIf(::isWmaName) ?: return@collectLatest
-                // 旧队列可能还在使用重扫前的快照，只更新当前曲目的显示，不重建播放队列。
-                val song = database.song(metadata.id).first {
-                    it != null && it.song.isLocal && it.song.localPath == path && it.artists.isNotEmpty()
-                } ?: return@collectLatest
-                val artists = song.artists.map { MediaMetadata.Artist(it.id, it.name, it.isLocal) }
-                mediaMetadata.update { current ->
-                    if (current != null && current.id == metadata.id && current.localPath == path &&
-                        current.isLocal && current.artists.isEmpty()
-                    ) current.copy(artists = artists) else current
+            mediaMetadata
+                .distinctUntilChangedBy { it?.id to it?.localPath }
+                .collectLatest { metadata ->
+                    if (metadata == null || !metadata.isLocal) return@collectLatest
+                    val path = metadata.localPath?.takeIf { it.isNotBlank() } ?: return@collectLatest
+
+                    // 本地音乐优先使用音频文件内嵌标签中的全部元数据（标题/音乐人/专辑/流派/年份/轨道等），及时纠正旧队列快照或 MediaStore 缓存。
+                    val embedded = withContext(Dispatchers.IO) {
+                        TagLibScanner.readEmbeddedMetadataFromFile(File(path))
+                    }
+                    if (embedded.hasAnyValue) {
+                        val dbSong = withContext(Dispatchers.IO) {
+                            runCatching { database.song(metadata.id).first() }.getOrNull()
+                        }
+                        val applied = if (dbSong != null && LocalMediaScanner.metadataNeedsSync(dbSong, embedded)) {
+                            withContext(Dispatchers.IO) {
+                                runCatching {
+                                    LocalMediaScanner.applyEmbeddedLocalMetadata(database, metadata.id, path, embedded)
+                                }.getOrNull()
+                            }
+                        } else {
+                            null
+                        }
+
+                        val resolvedTitle = applied?.title ?: embedded.title ?: metadata.title
+                        val resolvedArtists = applied?.artists?.map { MediaMetadata.Artist(it.id, it.name, it.isLocal) }
+                            ?: if (embedded.artists.isNotEmpty()) {
+                                if (dbSong != null && !LocalMediaScanner.artistsNeedSync(dbSong.artists.map { it.name }, embedded.artists)) {
+                                    dbSong.artists.map { MediaMetadata.Artist(it.id, it.name, it.isLocal) }
+                                } else {
+                                    embedded.artists.map { MediaMetadata.Artist(null, it, isLocal = true) }
+                                }
+                            } else {
+                                metadata.artists
+                            }
+                        val resolvedAlbum = applied?.album?.let { MediaMetadata.Album(it.id, it.title, it.isLocal) }
+                            ?: if (embedded.album != null) {
+                                dbSong?.album?.takeIf { it.title.equals(embedded.album, ignoreCase = true) }
+                                    ?.let { MediaMetadata.Album(it.id, it.title, it.isLocal) }
+                                    ?: metadata.album?.copy(title = embedded.album)
+                                    ?: MediaMetadata.Album(
+                                        id = dbSong?.song?.albumId ?: metadata.album?.id.orEmpty(),
+                                        title = embedded.album,
+                                        isLocal = true,
+                                    )
+                            } else {
+                                metadata.album
+                            }
+                        val resolvedGenres = applied?.genres?.map { MediaMetadata.Genre(it.id, it.title, it.isLocal) }
+                            ?: if (embedded.genres.isNotEmpty()) {
+                                if (dbSong != null && !LocalMediaScanner.artistsNeedSync(dbSong.genre?.map { it.title }.orEmpty(), embedded.genres)) {
+                                    dbSong.genre?.map { MediaMetadata.Genre(it.id, it.title, it.isLocal) }
+                                } else {
+                                    embedded.genres.map { MediaMetadata.Genre(null, it, isLocal = true) }
+                                }
+                            } else {
+                                metadata.genre
+                            }
+                        val resolvedYear = applied?.year ?: embedded.year ?: embedded.date?.year ?: metadata.year
+                        val resolvedDate = applied?.date ?: embedded.date
+                        val resolvedTrack = applied?.trackNumber ?: embedded.trackNumber ?: metadata.trackNumber
+                        val resolvedDisc = applied?.discNumber ?: embedded.discNumber ?: metadata.discNumber
+
+                        val needsLiveUpdate =
+                            resolvedTitle != metadata.title ||
+                                LocalMediaScanner.artistsNeedSync(metadata.artists.map { it.name }, resolvedArtists.map { it.name }) ||
+                                (metadata.artists.any { it.id == null } && resolvedArtists.all { it.id != null }) ||
+                                resolvedAlbum?.title != metadata.album?.title ||
+                                LocalMediaScanner.artistsNeedSync(metadata.genre?.map { it.title }.orEmpty(), resolvedGenres?.map { it.title }.orEmpty()) ||
+                                resolvedYear != metadata.year ||
+                                resolvedTrack != metadata.trackNumber ||
+                                resolvedDisc != metadata.discNumber
+
+                        if (needsLiveUpdate) {
+                            mediaMetadata.update { current ->
+                                if (current != null && current.id == metadata.id && current.localPath == path && current.isLocal) {
+                                    val updated = current.copy(
+                                        title = resolvedTitle,
+                                        artists = resolvedArtists,
+                                        album = resolvedAlbum,
+                                        genre = resolvedGenres,
+                                        year = resolvedYear,
+                                        trackNumber = resolvedTrack,
+                                        discNumber = resolvedDisc,
+                                    )
+                                    if (resolvedDate != null) updated.copy(date = resolvedDate) else updated
+                                } else {
+                                    current
+                                }
+                            }
+                        }
+                        if (resolvedArtists.isNotEmpty()) return@collectLatest
+                    }
+
+                    if (metadata.artists.isNotEmpty()) return@collectLatest
+                    // 文件无内嵌音乐人且旧队列快照为空时，等待扫描回填数据库后刷新当前曲目显示。
+                    val song = database.song(metadata.id).first {
+                        it != null && it.song.isLocal && it.song.localPath == path && it.artists.isNotEmpty()
+                    } ?: return@collectLatest
+                    val artists = song.artists.map { MediaMetadata.Artist(it.id, it.name, it.isLocal) }
+                    mediaMetadata.update { current ->
+                        if (current != null && current.id == metadata.id && current.localPath == path &&
+                            current.isLocal && current.artists.isEmpty()
+                        ) current.copy(artists = artists) else current
+                    }
                 }
-            }
         }
 
         scope.launch {
@@ -202,7 +296,20 @@ class PlayerConnection(
                     val localPath = metadata.localPath ?: return@collectLatest
 
                     withContext(Dispatchers.IO) {
-                        if (LocalArtworkHelper.hasLocalArtwork(localPath)) return@withContext
+                        if (LocalArtworkHelper.hasLocalArtwork(localPath)) {
+                            // 本地文件存在内嵌封面或同目录封面图时，优先切回本地路径，避免旧在线封面覆盖本地封面
+                            if (metadata.thumbnailUrl != localPath) {
+                                runCatching { database.query { updateThumbnailUrl(metadata.id, localPath) } }
+                                mediaMetadata.update { current ->
+                                    if (current?.id == metadata.id && current.localPath == localPath) {
+                                        current.copy(thumbnailUrl = localPath)
+                                    } else {
+                                        current
+                                    }
+                                }
+                            }
+                            return@withContext
+                        }
 
                         // 优先复用或补全应用私有离线目录中持久化的封面文件
                         val existingOffline = OfflineMediaAssetStore.findCoverFile(service, metadata.id, localPath)

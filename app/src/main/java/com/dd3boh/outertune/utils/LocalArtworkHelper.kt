@@ -1,11 +1,13 @@
 package com.dd3boh.outertune.utils
 
 import android.media.MediaMetadataRetriever
+import android.os.ParcelFileDescriptor
+import com.kyant.taglib.TagLib
 import java.io.File
 
 /**
  * 本地音频封面辅助工具：
- * - 优先检测音频文件自身的内嵌封面（`embeddedPicture`）；
+ * - 优先检测音频文件自身的内嵌封面（TagLib + `MediaMetadataRetriever` 双通道兼容）；
  * - 其次查找同目录同名图片（`歌名.jpg/.png/...`）或专辑通用封面（`cover.jpg/.png/...`）。
  */
 object LocalArtworkHelper {
@@ -39,19 +41,33 @@ object LocalArtworkHelper {
         return null
     }
 
-    /** 判断音频文件自身是否包含可读取的内嵌封面。 */
-    fun hasEmbeddedPicture(audioPath: String): Boolean {
-        if (audioPath.isBlank()) return false
+    /** 读取音频文件内嵌封面字节数据（优先 TagLib，回退 MediaMetadataRetriever）。 */
+    fun readEmbeddedPictureBytes(audioPath: String): ByteArray? {
+        if (audioPath.isBlank()) return null
+        val file = File(audioPath)
+        if (file.isFile && file.canRead()) {
+            val tagLibBytes = runCatching {
+                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                    TagLib.getFrontCover(pfd.dup().detachFd())?.data?.takeIf { it.isNotEmpty() }
+                }
+            }.getOrNull()
+            if (tagLibBytes != null) return tagLibBytes
+        }
+
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(audioPath)
-            retriever.embeddedPicture?.isNotEmpty() == true
+            retriever.embeddedPicture?.takeIf { it.isNotEmpty() }
         } catch (_: Exception) {
-            false
+            null
         } finally {
             runCatching { retriever.release() }
         }
     }
+
+    /** 判断音频文件自身是否包含可读取的内嵌封面。 */
+    fun hasEmbeddedPicture(audioPath: String): Boolean =
+        readEmbeddedPictureBytes(audioPath) != null
 
     /** 判断路径是否为常见本地图片文件。 */
     fun isImagePath(path: String?): Boolean {

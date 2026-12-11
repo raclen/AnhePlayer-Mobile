@@ -13,7 +13,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.BitmapDrawable
-import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.scale
@@ -105,16 +104,8 @@ class CoilBitmapLoader @Inject constructor(
                 var image = if (LocalArtworkHelper.isImagePath(path)) {
                     runCatching { BitmapFactory.decodeFile(path) }.getOrNull()
                 } else {
-                    val mData = MediaMetadataRetriever()
-                    val embedded = try {
-                        mData.setDataSource(path)
-                        val art = mData.embeddedPicture
-                        if (art != null) BitmapFactory.decodeByteArray(art, 0, art.size) else null
-                    } catch (e: Exception) {
-                        null
-                    } finally {
-                        runCatching { mData.release() }
-                    }
+                    val embedded = LocalArtworkHelper.readEmbeddedPictureBytes(path)
+                        ?.let { art -> runCatching { BitmapFactory.decodeByteArray(art, 0, art.size) }.getOrNull() }
                     embedded
                         ?: LocalArtworkHelper.findSidecarCoverFile(path)
                             ?.let { runCatching { BitmapFactory.decodeFile(it.absolutePath) }.getOrNull() }

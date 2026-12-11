@@ -5,6 +5,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LocalMediaScannerHelperTest {
@@ -72,5 +73,186 @@ class LocalMediaScannerHelperTest {
         assertEquals(listOf("周杰伦", "袁咏琳"), meta.artists)
         assertEquals("叶惠美", meta.album)
         assertEquals("audio/mpeg", meta.mimeType)
+    }
+
+    @Test
+    fun `extractEmbeddedArtists prioritizes ARTIST then ARTISTS then ALBUMARTIST and cleans tags`() {
+        val primaryWins = TagLibScanner.extractEmbeddedArtists(
+            mapOf(
+                "Artist" to arrayOf(" 周杰伦 , 费玉清 "),
+                "ARTISTS" to arrayOf("旧标签歌手"),
+                "ALBUMARTIST" to arrayOf("Various Artists"),
+            )
+        )
+        assertEquals(listOf("周杰伦", "费玉清"), primaryWins)
+
+        val secondaryFallback = TagLibScanner.extractEmbeddedArtists(
+            mapOf(
+                "ARTIST" to arrayOf("<unknown>"),
+                "artists" to arrayOf("林俊杰", "林俊杰", "蔡卓妍"),
+                "ALBUMARTIST" to arrayOf("合辑"),
+            )
+        )
+        assertEquals(listOf("林俊杰", "蔡卓妍"), secondaryFallback)
+
+        val albumArtistFallback = TagLibScanner.extractEmbeddedArtists(
+            mapOf(
+                "ARTIST" to arrayOf("  "),
+                "ALBUMARTIST" to arrayOf("陈奕迅"),
+            )
+        )
+        assertEquals(listOf("陈奕迅"), albumArtistFallback)
+    }
+
+    @Test
+    fun `resolvePreferredLocalArtists prioritizes embedded metadata over MediaStore fallback`() {
+        assertEquals(
+            listOf("达明一派"),
+            LocalMediaScanner.resolvePreferredLocalArtists(
+                embeddedArtists = listOf("达明一派"),
+                fallbackArtists = listOf("MediaStore 缓存歌手"),
+            )
+        )
+        assertEquals(
+            listOf("王菲"),
+            LocalMediaScanner.resolvePreferredLocalArtists(
+                embeddedArtists = listOf("<unknown>", " "),
+                fallbackArtists = listOf("王菲"),
+            )
+        )
+    }
+
+    @Test
+    fun `artistsNeedSync detects missing unknown or stale artists and preserves when target empty`() {
+        assertTrue(LocalMediaScanner.artistsNeedSync(emptyList(), listOf("周杰伦")))
+        assertTrue(LocalMediaScanner.artistsNeedSync(listOf("<unknown>"), listOf("周杰伦")))
+        assertTrue(LocalMediaScanner.artistsNeedSync(listOf("旧缓存歌手"), listOf("周杰伦")))
+        assertTrue(LocalMediaScanner.artistsNeedSync(listOf(" 周杰伦 "), listOf("周杰伦")))
+        assertFalse(LocalMediaScanner.artistsNeedSync(listOf("Jay Chou"), listOf("jay chou")))
+        assertFalse(LocalMediaScanner.artistsNeedSync(listOf("周杰伦"), emptyList()))
+    }
+
+    @Test
+    fun `extractEmbeddedMetadata parses title album genres date year track and disc formats`() {
+        val embedded = TagLibScanner.extractEmbeddedMetadata(
+            mapOf(
+                "title" to arrayOf("  七里香  "),
+                "ARTIST" to arrayOf("周杰伦"),
+                "album" to arrayOf("七里香"),
+                "GENRE" to arrayOf("Pop, 华语流行, pop"),
+                "DATE" to arrayOf("2004-08-03"),
+                "TRACKNUMBER" to arrayOf("2/10"),
+                "DISCNUMBER" to arrayOf("1/2"),
+            )
+        )
+
+        assertEquals("七里香", embedded.title)
+        assertEquals(listOf("周杰伦"), embedded.artists)
+        assertEquals("七里香", embedded.album)
+        assertEquals(listOf("Pop", "华语流行"), embedded.genres)
+        assertEquals(2004, embedded.year)
+        assertEquals(2004, embedded.date?.year)
+        assertEquals(8, embedded.date?.monthValue)
+        assertEquals(3, embedded.date?.dayOfMonth)
+        assertEquals(2, embedded.trackNumber)
+        assertEquals(1, embedded.discNumber)
+    }
+
+    @Test
+    fun `resolvePreferredLocalMetadata prioritizes all embedded tags and falls back per missing field`() {
+        val embedded = TagLibScanner.EmbeddedLocalMetadata(
+            title = "晴天（内嵌标题）",
+            artists = listOf("周杰伦"),
+            album = "叶惠美",
+            genres = listOf("华语流行"),
+            year = 2003,
+            trackNumber = 3,
+            discNumber = null,
+        )
+
+        val preferred = LocalMediaScanner.resolvePreferredLocalMetadata(
+            embedded = embedded,
+            fallbackTitle = "03-qingtian",
+            fallbackArtists = listOf("MediaStore 缓存歌手"),
+            fallbackAlbum = "Music",
+            fallbackGenres = listOf("Unknown"),
+            fallbackYear = 1999,
+            fallbackTrackNumber = 99,
+            fallbackDiscNumber = 2,
+        )
+
+        assertEquals("晴天（内嵌标题）", preferred.title)
+        assertEquals(listOf("周杰伦"), preferred.artists)
+        assertEquals("叶惠美", preferred.album)
+        assertEquals(listOf("华语流行"), preferred.genres)
+        assertEquals(2003, preferred.year)
+        assertEquals(3, preferred.trackNumber)
+        assertEquals(2, preferred.discNumber)
+    }
+
+    @Test
+    fun `metadataNeedsSync detects drift across title album genre year track and disc`() {
+        val target = TagLibScanner.EmbeddedLocalMetadata(
+            title = "晴天",
+            artists = listOf("周杰伦"),
+            album = "叶惠美",
+            genres = listOf("华语流行"),
+            year = 2003,
+            trackNumber = 3,
+            discNumber = 1,
+        )
+
+        assertFalse(
+            LocalMediaScanner.metadataNeedsSync(
+                existingTitle = "晴天",
+                existingArtists = listOf("周杰伦"),
+                existingAlbum = "叶惠美",
+                existingGenres = listOf("华语流行"),
+                existingYear = 2003,
+                existingDate = null,
+                existingTrackNumber = 3,
+                existingDiscNumber = 1,
+                target = target,
+            )
+        )
+        assertTrue(
+            LocalMediaScanner.metadataNeedsSync(
+                existingTitle = "03.晴天",
+                existingArtists = listOf("周杰伦"),
+                existingAlbum = "叶惠美",
+                existingGenres = listOf("华语流行"),
+                existingYear = 2003,
+                existingDate = null,
+                existingTrackNumber = 3,
+                existingDiscNumber = 1,
+                target = target,
+            )
+        )
+        assertTrue(
+            LocalMediaScanner.metadataNeedsSync(
+                existingTitle = "晴天",
+                existingArtists = listOf("周杰伦"),
+                existingAlbum = "Download",
+                existingGenres = listOf("华语流行"),
+                existingYear = 2003,
+                existingDate = null,
+                existingTrackNumber = 3,
+                existingDiscNumber = 1,
+                target = target,
+            )
+        )
+        assertFalse(
+            LocalMediaScanner.metadataNeedsSync(
+                existingTitle = "晴天",
+                existingArtists = listOf("周杰伦"),
+                existingAlbum = "叶惠美",
+                existingGenres = listOf("华语流行"),
+                existingYear = 2003,
+                existingDate = null,
+                existingTrackNumber = 3,
+                existingDiscNumber = 1,
+                target = TagLibScanner.EmbeddedLocalMetadata(),
+            )
+        )
     }
 }

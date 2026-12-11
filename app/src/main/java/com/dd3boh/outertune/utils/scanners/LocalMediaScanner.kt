@@ -76,6 +76,7 @@ import java.io.IOException
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
+import java.util.Locale
 
 private const val MIN_LOCAL_AUDIO_DURATION_SECONDS = 30
 
@@ -357,20 +358,29 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
 
                 // update artists and genre
                 database.withTransaction {
-                    // get any existing matches
-                    song.song.artists.forEachIndexed { index, it ->
-                        val dbQuery = localArtistsByNameFuzzy(it.name).sortedBy { item -> item.name.length }
-                        val dbArtist = closestMatch(it.name, dbQuery)
-                        artistsToDo.add(Pair(dbArtist, it))
+                    // 按规范化后的精确名称匹配本地音乐人，避免子串误归并到其他合辑歌手
+                    song.song.artists.forEach { artist ->
+                        val trimmedName = artist.name.trim()
+                        if (TagLibScanner.isUnknownTagValue(trimmedName)) return@forEach
+                        val dbArtist = localArtistsByNameFuzzy(trimmedName)
+                            .firstOrNull { item -> item.name.equals(trimmedName, ignoreCase = true) }
+                        artistsToDo.add(Pair(dbArtist, artist.copy(name = trimmedName)))
                     }
-                    song.song.genre?.forEachIndexed { index, it ->
-                        val dbGenre = localGenreByNameFuzzy(it.title).firstOrNull()
-                        genreToDo.add(Pair(dbGenre, it))
+                    song.song.genre?.forEach { genre ->
+                        val trimmedTitle = genre.title.trim()
+                        if (TagLibScanner.isUnknownTagValue(trimmedTitle)) return@forEach
+                        val dbGenre = localGenreByNameFuzzy(trimmedTitle)
+                            .firstOrNull { item -> item.title.equals(trimmedTitle, ignoreCase = true) }
+                        genreToDo.add(Pair(dbGenre, GenreEntity(genre.id, trimmedTitle, isLocal = genre.isLocal)))
                     }
 
-                    song.song.album?.let {
-                        val dbQuery = localAlbumsByNameFuzzy(it.title).sortedBy { item -> item.title.length }
-                        albumToDo = Pair(closestAlbumMatch(it.title, dbQuery), it)
+                    song.song.album?.let { album ->
+                        val trimmedTitle = album.title.trim()
+                        if (!TagLibScanner.isUnknownTagValue(trimmedTitle)) {
+                            val dbAlbum = localAlbumsByNameFuzzy(trimmedTitle)
+                                .firstOrNull { item -> item.title.equals(trimmedTitle, ignoreCase = true) }
+                            albumToDo = Pair(dbAlbum, album.copy(title = trimmedTitle))
+                        }
                     }
 
                     val hasExternalCover = oldSong.thumbnailUrl?.let { url ->
@@ -502,7 +512,11 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
         val existingLocalSongs = database.allLocalSongs()
         val allSongs = existingLocalSongs.fastMapNotNull { it.song.localPath }.toSet()
         val repairPaths = existingLocalSongs
-            .filter(::needsMetadataEncodingRepair)
+            .filter { song ->
+                needsMetadataEncodingRepair(song) ||
+                    song.artists.isEmpty() ||
+                    song.artists.any { TagLibScanner.isUnknownTagValue(it.name) }
+            }
             .mapNotNull { it.song.localPath }
             .toSet()
         val converted = newSongs.map { it.absolutePath }.toSet()
@@ -620,6 +634,9 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
         } else {
             Log.i(TAG, "Not syncing, no valid songs found!")
         }
+
+        // 已有曲目若本地文件内嵌元数据与库内不一致（如旧 MediaStore 缓存），优先同步文件元数据
+        syncExistingLocalMetadataFromFiles(database, existingLocalSongs, converted - delta)
 
         scannerProgressCurrent.value = scannerProgressProbe.value
         // we handle disabling songs here instead
@@ -789,6 +806,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
         }
 
         val mediaStoreSongs = ArrayList<SongTempData>()
+        val embeddedMetadataByPath = HashMap<String, TagLibScanner.EmbeddedLocalMetadata>()
 
 
         val contentResolver: ContentResolver = context.contentResolver
@@ -863,6 +881,10 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                 ) {
                     val repairedByTagLib = runCatching { wmaTags.getAllMetadataFromFile(file) }.getOrNull()
                     if (repairedByTagLib != null) {
+                        val embeddedFromRepaired = embeddedMetadataFromSong(repairedByTagLib.song, file)
+                        if (embeddedFromRepaired.hasAnyValue) {
+                            embeddedMetadataByPath[path] = embeddedFromRepaired
+                        }
                         mediaStoreSongs.add(repairedByTagLib)
                         continue
                     }
@@ -876,10 +898,6 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                     album = rawAlbum,
                     mimeType = rawMime,
                 )
-                val name = meta.displayName
-                val title = meta.title
-                val album = meta.album
-                val mime = meta.mimeType
 
                 // extra stream info
                 var bitrate: Int? = null
@@ -893,14 +911,42 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                         bitsPerSample = cursor.getInt(bitsPerSampleColumn!!)
                     }
                     genre = cursor.getString(genreColumn!!)
-                    trackNumber = cursor.getInt(trackNumberColumn!!)
-                    discNumber = cursor.getInt(discNumberColumn!!)
+                    trackNumber = cursor.getInt(trackNumberColumn!!).takeIf { it > 0 }
+                    discNumber = cursor.getInt(discNumberColumn!!).takeIf { it > 0 }
                 }
+
+                val mediaStoreGenres = genre?.split(ARTIST_SEPARATORS)
+                    ?.mapNotNull { it.trim().takeIf { v -> !TagLibScanner.isUnknownTagValue(v) } }
+                    .orEmpty()
+                val mediaStoreYear = rawYear?.toIntOrNull()?.takeIf { it > 0 }
+
+                // 本地歌曲所有元数据均优先读取文件内嵌标签，仅当标签缺失时回退到 MediaStore
+                val embedded = TagLibScanner.readEmbeddedMetadataFromFile(file)
+                if (embedded.hasAnyValue) {
+                    embeddedMetadataByPath[path] = embedded
+                }
+                val preferred = resolvePreferredLocalMetadata(
+                    embedded = embedded,
+                    fallbackTitle = meta.title,
+                    fallbackArtists = meta.artists,
+                    fallbackAlbum = meta.album,
+                    fallbackGenres = mediaStoreGenres,
+                    fallbackYear = mediaStoreYear,
+                    fallbackTrackNumber = trackNumber,
+                    fallbackDiscNumber = discNumber,
+                )
+                val name = meta.displayName
+                val title = preferred.title
+                val album = preferred.album
+                val mime = meta.mimeType
+                val year = preferred.year
+                val date = preferred.date
+                trackNumber = preferred.trackNumber
+                discNumber = preferred.discNumber
 
                 if (SCANNER_DEBUG)
                     Log.d(TAG, "ID: $id, Name: $name, ARTIST: $rawArtist, PATH: $path")
 
-                val year = rawYear?.toIntOrNull()
                 var dateModified: LocalDateTime? = null
 
                 try {
@@ -914,18 +960,15 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                 val artistList = ArrayList<ArtistEntity>()
                 val genresList = ArrayList<GenreEntity>()
 
-                meta.artists.forEach { artistName ->
+                preferred.artists.forEach { artistName ->
                     artistList.add(ArtistEntity(ArtistEntity.generateArtistId(), artistName, isLocal = true))
                 }
 
-                genre?.split(ARTIST_SEPARATORS)?.forEach { genreVal ->
-                    val trimmed = genreVal.trim()
-                    if (trimmed.isNotEmpty()) {
-                        genresList.add(GenreEntity(GenreEntity.generateGenreId(), trimmed, isLocal = true))
-                    }
+                preferred.genres.forEach { genreName ->
+                    genresList.add(GenreEntity(GenreEntity.generateGenreId(), genreName, isLocal = true))
                 }
-                val albumID = AlbumEntity.generateAlbumId()
-                val albumEntity = if (album != null) AlbumEntity(
+                val albumID = if (album != null) AlbumEntity.generateAlbumId() else null
+                val albumEntity = if (album != null && albumID != null) AlbumEntity(
                     id = albumID,
                     title = album,
                     thumbnailUrl = path,
@@ -950,6 +993,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                                 albumId = albumID, // this is replaced later anwyays
                                 albumName = album,
                                 year = year,
+                                date = date,
                                 dateModified = dateModified,
                             ),
                             artists = artistList,
@@ -979,7 +1023,14 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
         for (file in indexedWma) {
             currentCoroutineContext().ensureActive()
             try {
-                mediaStoreSongs.add(advancedScan(file))
+                val scannedWma = advancedScan(file)
+                val embeddedWma = embeddedMetadataFromSong(scannedWma.song, file)
+                if (embeddedWma.hasAnyValue) {
+                    scannedWma.song.song.localPath?.let { wmaPath ->
+                        embeddedMetadataByPath[wmaPath] = embeddedWma
+                    }
+                }
+                mediaStoreSongs.add(scannedWma)
             } catch (_: InvalidAudioFileException) {
                 // 损坏或不可读的单个文件不影响同目录的其他歌曲。
             }
@@ -989,7 +1040,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
         var repairPaths: Set<String> = emptySet()
         val finalSongs = if (!refreshExisting) {
             val existingSongs = database.allLocalSongs()
-            fillMissingWmaArtists(database, existingSongs, mediaStoreSongs)
+            syncExistingLocalMetadata(database, existingSongs, mediaStoreSongs, embeddedMetadataByPath)
             repairPaths = existingSongs
                 .filter(::needsMetadataEncodingRepair)
                 .mapNotNull { it.song.localPath }
@@ -1042,34 +1093,74 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
         Log.i(TAG, "------------ SYNC: Finished MediaStore FULL Library Sync ------------")
     }
 
-    private suspend fun fillMissingWmaArtists(
+    private suspend fun syncExistingLocalMetadata(
         database: MusicDatabase,
         existingSongs: List<Song>,
         scannedSongs: List<SongTempData>,
+        embeddedMetadataByPath: Map<String, TagLibScanner.EmbeddedLocalMetadata>,
     ) {
-        // 复用本轮已读取的 WMA 标签，只修复缺音乐人的旧条目，按原路径回填，不改歌曲本身。
-        val paths = existingSongs.mapNotNull { song ->
-            song.song.localPath?.takeIf { song.artists.isEmpty() && isWmaName(it) }
-        }.toSet()
-        if (paths.isEmpty()) return
-
+        val existingByPath = existingSongs.groupBy { it.song.localPath }
         for ((scanned, _) in scannedSongs) {
             val path = scanned.song.localPath ?: continue
-            if (path !in paths || scanned.artists.isEmpty()) continue
-            currentCoroutineContext().ensureActive()
-            database.withTransaction {
-                val songIds = localSongIdsWithoutArtists(path)
-                if (songIds.isEmpty()) return@withTransaction
-                val artistIds = scanned.artists.mapNotNull { artist ->
-                    val name = artist.name.trim().takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-                    localArtistsByNameFuzzy(name).firstOrNull { it.name.equals(name, ignoreCase = true) }?.id
-                        ?: artist.id.also { insert(artist.copy(name = name)) }
-                }.distinct()
-                for (songId in songIds) {
-                    artistIds.forEachIndexed { position, artistId ->
-                        insert(SongArtistMap(songId, artistId, position))
-                    }
+            val matchedSongs = existingByPath[path] ?: continue
+            val embedded = embeddedMetadataByPath[path]
+            val scannedArtists = scanned.artists.map { it.name }
+            val scannedGenres = scanned.genre?.map { it.title }.orEmpty()
+            for (existing in matchedSongs) {
+                currentCoroutineContext().ensureActive()
+                val existingArtistNames = existing.artists.map { it.name }
+                val existingGenreNames = existing.genre?.map { it.title }.orEmpty()
+                val existingAlbum = existing.album?.title ?: existing.song.albumName
+                val target = TagLibScanner.EmbeddedLocalMetadata(
+                    // 文件内嵌标签有值时始终覆盖旧记录；无内嵌标签时仅补齐缺失或 <unknown> 字段
+                    title = embedded?.title ?: scanned.song.title.takeIf {
+                        TagLibScanner.isUnknownTagValue(existing.song.title) && !TagLibScanner.isUnknownTagValue(it)
+                    },
+                    artists = when {
+                        embedded != null && embedded.artists.isNotEmpty() -> embedded.artists
+                        existingArtistNames.isEmpty() || existingArtistNames.any { TagLibScanner.isUnknownTagValue(it) } -> scannedArtists
+                        else -> emptyList()
+                    },
+                    album = embedded?.album ?: scanned.song.albumName?.takeIf {
+                        TagLibScanner.isUnknownTagValue(existingAlbum) && !TagLibScanner.isUnknownTagValue(it)
+                    },
+                    genres = when {
+                        embedded != null && embedded.genres.isNotEmpty() -> embedded.genres
+                        existingGenreNames.isEmpty() || existingGenreNames.any { TagLibScanner.isUnknownTagValue(it) } -> scannedGenres
+                        else -> emptyList()
+                    },
+                    year = embedded?.year ?: scanned.song.year?.takeIf {
+                        existing.song.year == null && it > 0
+                    },
+                    date = embedded?.date ?: scanned.song.date?.takeIf { existing.song.date == null },
+                    trackNumber = embedded?.trackNumber ?: scanned.song.trackNumber?.takeIf {
+                        existing.song.trackNumber == null && it > 0
+                    },
+                    discNumber = embedded?.discNumber ?: scanned.song.discNumber?.takeIf {
+                        existing.song.discNumber == null && it > 0
+                    },
+                )
+                if (metadataNeedsSync(existing, target)) {
+                    applyEmbeddedLocalMetadata(database, existing.song.id, path, target)
                 }
+            }
+        }
+    }
+
+    private suspend fun syncExistingLocalMetadataFromFiles(
+        database: MusicDatabase,
+        existingSongs: List<Song>,
+        candidatePaths: Set<String>,
+    ) {
+        if (candidatePaths.isEmpty()) return
+        for (existing in existingSongs) {
+            val path = existing.song.localPath ?: continue
+            if (path !in candidatePaths) continue
+            currentCoroutineContext().ensureActive()
+            val embedded = TagLibScanner.readEmbeddedMetadataFromFile(File(path))
+            if (!embedded.hasAnyValue) continue
+            if (metadataNeedsSync(existing, embedded)) {
+                applyEmbeddedLocalMetadata(database, existing.song.id, path, embedded)
             }
         }
     }
@@ -1353,6 +1444,292 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
             LocalTagEncodingRepair.needsRepair(song.song.title) ||
                 LocalTagEncodingRepair.needsRepair(song.song.albumName) ||
                 song.artists.any { LocalTagEncodingRepair.needsRepair(it.name) }
+
+        internal data class PreferredLocalMetadata(
+            val title: String,
+            val artists: List<String>,
+            val album: String?,
+            val genres: List<String>,
+            val year: Int?,
+            val date: LocalDateTime?,
+            val trackNumber: Int?,
+            val discNumber: Int?,
+        )
+
+        internal data class AppliedLocalMetadata(
+            val title: String,
+            val artists: List<ArtistEntity>?,
+            val album: AlbumEntity?,
+            val genres: List<GenreEntity>?,
+            val year: Int?,
+            val date: LocalDateTime?,
+            val trackNumber: Int?,
+            val discNumber: Int?,
+            val thumbnailUrl: String?,
+        )
+
+        private fun sanitizeTagNames(names: List<String>): List<String> {
+            val result = ArrayList<String>()
+            val seen = HashSet<String>()
+            names.forEach { raw ->
+                val trimmed = raw.trim()
+                if (!TagLibScanner.isUnknownTagValue(trimmed)) {
+                    val key = trimmed.lowercase(Locale.ROOT)
+                    if (seen.add(key)) {
+                        result.add(trimmed)
+                    }
+                }
+            }
+            return result
+        }
+
+        private fun embeddedMetadataFromSong(song: Song, file: File): TagLibScanner.EmbeddedLocalMetadata {
+            val fileStem = file.nameWithoutExtension
+            val rawTitle = song.song.title.trim()
+            val validTitle = rawTitle.takeIf {
+                !TagLibScanner.isUnknownTagValue(it) && it != fileStem && it != file.name
+            }
+            val validAlbum = (song.album?.title ?: song.song.albumName)?.trim()
+                ?.takeIf { !TagLibScanner.isUnknownTagValue(it) }
+            return TagLibScanner.EmbeddedLocalMetadata(
+                title = validTitle,
+                artists = sanitizeTagNames(song.artists.map { it.name }),
+                album = validAlbum,
+                genres = sanitizeTagNames(song.genre?.map { it.title }.orEmpty()),
+                year = song.song.year?.takeIf { it > 0 },
+                date = song.song.date,
+                trackNumber = song.song.trackNumber?.takeIf { it > 0 },
+                discNumber = song.song.discNumber?.takeIf { it > 0 },
+            )
+        }
+
+        /** 本地音频内嵌标签音乐人优先，仅当文件无有效内嵌音乐人时才回退到 MediaStore。 */
+        internal fun resolvePreferredLocalArtists(
+            embeddedArtists: List<String>,
+            fallbackArtists: List<String>,
+        ): List<String> {
+            val cleanedEmbedded = sanitizeTagNames(embeddedArtists)
+            return cleanedEmbedded.ifEmpty { sanitizeTagNames(fallbackArtists) }
+        }
+
+        /** 本地音频所有元数据均优先使用文件内嵌标签，仅在对应标签缺失时回退到 MediaStore。 */
+        internal fun resolvePreferredLocalMetadata(
+            embedded: TagLibScanner.EmbeddedLocalMetadata,
+            fallbackTitle: String,
+            fallbackArtists: List<String>,
+            fallbackAlbum: String?,
+            fallbackGenres: List<String>,
+            fallbackYear: Int?,
+            fallbackTrackNumber: Int?,
+            fallbackDiscNumber: Int?,
+        ): PreferredLocalMetadata {
+            val preferredTitle = embedded.title?.trim()
+                ?.takeIf { !TagLibScanner.isUnknownTagValue(it) }
+                ?: fallbackTitle
+            val preferredArtists = resolvePreferredLocalArtists(embedded.artists, fallbackArtists)
+            val preferredAlbum = embedded.album?.trim()
+                ?.takeIf { !TagLibScanner.isUnknownTagValue(it) }
+                ?: fallbackAlbum?.trim()?.takeIf { !TagLibScanner.isUnknownTagValue(it) }
+            val preferredGenres = sanitizeTagNames(embedded.genres)
+                .ifEmpty { sanitizeTagNames(fallbackGenres) }
+            val preferredDate = embedded.date
+            val preferredYear = embedded.year?.takeIf { it > 0 }
+                ?: preferredDate?.year
+                ?: fallbackYear?.takeIf { it > 0 }
+            val preferredTrack = embedded.trackNumber?.takeIf { it > 0 }
+                ?: fallbackTrackNumber?.takeIf { it > 0 }
+            val preferredDisc = embedded.discNumber?.takeIf { it > 0 }
+                ?: fallbackDiscNumber?.takeIf { it > 0 }
+
+            return PreferredLocalMetadata(
+                title = preferredTitle,
+                artists = preferredArtists,
+                album = preferredAlbum,
+                genres = preferredGenres,
+                year = preferredYear,
+                date = preferredDate,
+                trackNumber = preferredTrack,
+                discNumber = preferredDisc,
+            )
+        }
+
+        /** 判断现有标签列表（音乐人/流派）是否需要同步为目标列表（目标为空时不覆盖现有数据）。 */
+        internal fun artistsNeedSync(
+            existingArtists: List<String>,
+            preferredArtists: List<String>,
+        ): Boolean {
+            val target = sanitizeTagNames(preferredArtists)
+            if (target.isEmpty()) return false
+            if (existingArtists.any { TagLibScanner.isUnknownTagValue(it) || it != it.trim() }) {
+                return true
+            }
+            val current = sanitizeTagNames(existingArtists)
+            if (current.size != existingArtists.size || current.size != target.size) return true
+            return !current.zip(target).all { (cur, next) -> cur.equals(next, ignoreCase = true) }
+        }
+
+        internal fun metadataNeedsSync(
+            existingTitle: String,
+            existingArtists: List<String>,
+            existingAlbum: String?,
+            existingGenres: List<String>,
+            existingYear: Int?,
+            existingDate: LocalDateTime?,
+            existingTrackNumber: Int?,
+            existingDiscNumber: Int?,
+            target: TagLibScanner.EmbeddedLocalMetadata,
+        ): Boolean {
+            val targetTitle = target.title?.trim()?.takeIf { !TagLibScanner.isUnknownTagValue(it) }
+            if (targetTitle != null && existingTitle != targetTitle) return true
+            if (artistsNeedSync(existingArtists, target.artists)) return true
+            val targetAlbum = target.album?.trim()?.takeIf { !TagLibScanner.isUnknownTagValue(it) }
+            if (targetAlbum != null && existingAlbum?.trim() != targetAlbum) return true
+            if (artistsNeedSync(existingGenres, target.genres)) return true
+            val targetYear = target.year?.takeIf { it > 0 } ?: target.date?.year
+            if (targetYear != null && existingYear != targetYear) return true
+            if (target.date != null && existingDate != target.date) return true
+            val targetTrack = target.trackNumber?.takeIf { it > 0 }
+            if (targetTrack != null && existingTrackNumber != targetTrack) return true
+            val targetDisc = target.discNumber?.takeIf { it > 0 }
+            if (targetDisc != null && existingDiscNumber != targetDisc) return true
+            return false
+        }
+
+        internal fun metadataNeedsSync(
+            existing: Song,
+            target: TagLibScanner.EmbeddedLocalMetadata,
+        ): Boolean = metadataNeedsSync(
+            existingTitle = existing.song.title,
+            existingArtists = existing.artists.map { it.name },
+            existingAlbum = existing.album?.title ?: existing.song.albumName,
+            existingGenres = existing.genre?.map { it.title }.orEmpty(),
+            existingYear = existing.song.year,
+            existingDate = existing.song.date,
+            existingTrackNumber = existing.song.trackNumber,
+            existingDiscNumber = existing.song.discNumber,
+            target = target,
+        )
+
+        /** 将本地歌曲的全部非空内嵌元数据同步写入数据库，并返回更新后的实体快照。 */
+        internal suspend fun applyEmbeddedLocalMetadata(
+            database: MusicDatabase,
+            songId: String,
+            localPath: String,
+            target: TagLibScanner.EmbeddedLocalMetadata,
+        ): AppliedLocalMetadata? {
+            if (!target.hasAnyValue) return null
+            val targetTitle = target.title?.trim()?.takeIf { !TagLibScanner.isUnknownTagValue(it) }
+            val targetArtists = sanitizeTagNames(target.artists)
+            val targetAlbum = target.album?.trim()?.takeIf { !TagLibScanner.isUnknownTagValue(it) }
+            val targetGenres = sanitizeTagNames(target.genres)
+            val targetDate = target.date
+            val targetYear = target.year?.takeIf { it > 0 } ?: targetDate?.year
+            val targetTrack = target.trackNumber?.takeIf { it > 0 }
+            val targetDisc = target.discNumber?.takeIf { it > 0 }
+            val preferLocalCover = LocalArtworkHelper.hasLocalArtwork(localPath)
+
+            var applied: AppliedLocalMetadata? = null
+            database.withTransaction {
+                val entity = songEntityById(songId) ?: return@withTransaction
+                if (!entity.isLocal || entity.localPath != localPath) return@withTransaction
+
+                var resolvedArtists: List<ArtistEntity>? = null
+                if (targetArtists.isNotEmpty()) {
+                    val artists = targetArtists.map { name ->
+                        localArtistsByNameFuzzy(name).firstOrNull { it.name.equals(name, ignoreCase = true) }
+                            ?: ArtistEntity(ArtistEntity.generateArtistId(), name, isLocal = true).also { insert(it) }
+                    }.distinctBy { it.id }
+                    unlinkSongArtists(songId)
+                    artists.forEachIndexed { position, artist ->
+                        insert(SongArtistMap(songId, artist.id, position))
+                    }
+                    resolvedArtists = artists
+                }
+
+                var resolvedAlbum: AlbumEntity? = null
+                if (targetAlbum != null) {
+                    val existingAlbum = localAlbumsByNameFuzzy(targetAlbum)
+                        .firstOrNull { it.title.equals(targetAlbum, ignoreCase = true) }
+                    val album = if (existingAlbum != null) {
+                        if (entity.albumId != existingAlbum.id) {
+                            val updatedAlbum = existingAlbum.copy(
+                                thumbnailUrl = existingAlbum.thumbnailUrl ?: localPath,
+                                songCount = existingAlbum.songCount + 1,
+                            )
+                            update(updatedAlbum)
+                            updatedAlbum
+                        } else {
+                            existingAlbum
+                        }
+                    } else {
+                        AlbumEntity(
+                            id = AlbumEntity.generateAlbumId(),
+                            title = targetAlbum,
+                            thumbnailUrl = localPath,
+                            songCount = 1,
+                            duration = entity.duration.coerceAtLeast(0),
+                            isLocal = true,
+                        ).also { insert(it) }
+                    }
+                    unlinkSongAlbums(songId)
+                    insert(SongAlbumMap(songId, album.id, targetTrack ?: 0))
+                    resolvedAlbum = album
+                }
+
+                var resolvedGenres: List<GenreEntity>? = null
+                if (targetGenres.isNotEmpty()) {
+                    val genres = targetGenres.map { title ->
+                        localGenreByNameFuzzy(title).firstOrNull { it.title.equals(title, ignoreCase = true) }
+                            ?: GenreEntity(GenreEntity.generateGenreId(), title, isLocal = true).also { insert(it) }
+                    }.distinctBy { it.id }
+                    unlinkSongGenres(songId)
+                    genres.forEachIndexed { position, genre ->
+                        insert(SongGenreMap(songId, genre.id, position))
+                    }
+                    resolvedGenres = genres
+                }
+
+                val updatedEntity = entity.copy(
+                    title = targetTitle ?: entity.title,
+                    albumId = resolvedAlbum?.id ?: entity.albumId,
+                    albumName = resolvedAlbum?.title ?: entity.albumName,
+                    year = targetYear ?: entity.year,
+                    date = targetDate ?: entity.date,
+                    trackNumber = targetTrack ?: entity.trackNumber,
+                    discNumber = targetDisc ?: entity.discNumber,
+                    thumbnailUrl = if (preferLocalCover) localPath else entity.thumbnailUrl,
+                )
+                if (updatedEntity != entity) {
+                    update(updatedEntity)
+                }
+
+                applied = AppliedLocalMetadata(
+                    title = updatedEntity.title,
+                    artists = resolvedArtists,
+                    album = resolvedAlbum,
+                    genres = resolvedGenres,
+                    year = updatedEntity.year,
+                    date = updatedEntity.date,
+                    trackNumber = updatedEntity.trackNumber,
+                    discNumber = updatedEntity.discNumber,
+                    thumbnailUrl = updatedEntity.thumbnailUrl,
+                )
+            }
+            return applied
+        }
+
+        /** 将本地歌曲的音乐人关联更新为本地元数据解析出的音乐人，返回更新后的实体列表。 */
+        internal suspend fun replaceLocalSongArtists(
+            database: MusicDatabase,
+            songId: String,
+            localPath: String,
+            preferredArtistNames: List<String>,
+        ): List<ArtistEntity>? = applyEmbeddedLocalMetadata(
+            database = database,
+            songId = songId,
+            localPath = localPath,
+            target = TagLibScanner.EmbeddedLocalMetadata(artists = preferredArtistNames),
+        )?.artists
 
         /** 部分车机 MediaStore 未写入音频时长时，尝试用 TagLib 补读秒数。 */
         private fun readDurationSecondsFallback(file: File): Int? = runCatching {

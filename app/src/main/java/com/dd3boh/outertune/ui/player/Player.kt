@@ -978,241 +978,290 @@ private fun LandscapeRightPane(
         }
     }
 
+    val dockContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (useDarkTheme) 0.72f else 0.88f)
+    val dockBorder = BorderStroke(0.5.dp, onBackgroundColor.copy(alpha = if (useDarkTheme) 0.16f else 0.12f))
+
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = if (useDarkTheme) 0.36f else 0.58f),
         border = BorderStroke(0.5.dp, onBackgroundColor.copy(alpha = 0.12f)),
         modifier = modifier
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // 顶部胶囊分页栏 + contextual 快捷按钮
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 4.dp)
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val showInlineSourceBadge = maxWidth >= 420.dp
+
+            // 主内容区占满卡片高度，避免顶部控制栏把歌词整体向下顶
+            if (rightTab == LANDSCAPE_TAB_LYRICS) {
+                val topFade = (maxHeight * 0.06f).coerceIn(12.dp, 22.dp)
+                val bottomFade = (maxHeight * 0.14f).coerceIn(48.dp, 68.dp)
+                LyricsView(
+                    display = lyricsDisplay,
+                    positionProvider = positionProvider,
+                    onSeek = {
+                        onSeek(it)
+                        haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                    },
+                    style = lyricsStyle,
+                    clickable = lyricsClickable,
                     modifier = Modifier
-                        .clip(CircleShape)
-                        .background(onBackgroundColor.copy(alpha = 0.08f))
-                        .padding(4.dp)
-                ) {
-                    LandscapePaneChip(
-                        selected = rightTab == LANDSCAPE_TAB_LYRICS,
-                        icon = Icons.Rounded.Lyrics,
-                        label = stringResource(R.string.lyrics_settings_title),
-                        onBackgroundColor = onBackgroundColor,
-                        onClick = { onSelectTab(LANDSCAPE_TAB_LYRICS) },
-                    )
-                    val queueLabel = if (queueCount > 0 && activeIndex >= 0) {
-                        "${stringResource(R.string.queue)} ${activeIndex + 1}/$queueCount"
-                    } else {
-                        stringResource(R.string.queue)
-                    }
-                    LandscapePaneChip(
-                        selected = rightTab == LANDSCAPE_TAB_QUEUE,
-                        icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
-                        label = queueLabel,
-                        onBackgroundColor = onBackgroundColor,
-                        onClick = { onSelectTab(LANDSCAPE_TAB_QUEUE) },
-                    )
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (rightTab == LANDSCAPE_TAB_LYRICS) {
-                        IconButton(
-                            onClick = { showFontSizeBar = !showFontSizeBar }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.FormatSize,
-                                contentDescription = "调节歌词字号",
-                                tint = if (showFontSizeBar) MaterialTheme.colorScheme.primary else onBackgroundColor,
-                            )
-                        }
-                        mediaMetadata?.let { metadata ->
-                            IconButton(
-                                onClick = { menuState.showLyricsMenu(playerConnection, metadata) }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MoreHoriz,
-                                    contentDescription = null,
-                                    tint = onBackgroundColor
-                                )
-                            }
-                        }
-                    } else {
-                        if (activeIndex in 0 until queueCount) {
-                            IconButton(
-                                onClick = {
-                                    coroutineScope.launch {
-                                        queueListState.animateScrollToItem(activeIndex)
-                                    }
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MyLocation,
-                                    contentDescription = stringResource(R.string.player_locate_current_track),
-                                    tint = onBackgroundColor
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = {
-                                queueSheetState.openPlaybackQueue(QueueOpenEntry.LANDSCAPE, playerConnection)
-                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.OpenInFull,
-                                contentDescription = stringResource(R.string.player_expand_queue),
-                                tint = onBackgroundColor
-                            )
-                        }
-                    }
-                }
-            }
-
-            AnimatedVisibility(visible = rightTab == LANDSCAPE_TAB_LYRICS && showFontSizeBar) {
-                LyricsFontSizeControlBar(
-                    fontSize = clampedFontSize,
-                    onFontSizeChange = { lyricsFontSize = it },
-                    accentColor = MaterialTheme.colorScheme.primary,
-                    contentColor = onBackgroundColor,
-                    containerColor = onBackgroundColor.copy(alpha = 0.08f),
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        .fillMaxSize()
+                        .fadingEdge(top = topFade, bottom = bottomFade)
                 )
-            }
+                val metadata = mediaMetadata
+                if (!showInlineSourceBadge && metadata != null && lyricsDisplay != LyricsDisplay.Loading) {
+                    Surface(
+                        shape = CircleShape,
+                        color = dockContainerColor,
+                        border = dockBorder,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(start = 10.dp, top = 8.dp)
+                    ) {
+                        LyricsSourceBadge(
+                            source = lyricsSource,
+                            color = onBackgroundColor.copy(alpha = 0.78f),
+                            onClick = { menuState.showLyricsMenu(playerConnection, metadata) },
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
+                }
+            } else {
+                val thumbnailSize = (ListThumbnailSize.value * density.density).roundToInt()
+                val queueItems = remember(queueWindows, fallbackQueue) {
+                    if (queueWindows.isNotEmpty()) {
+                        queueWindows.mapIndexedNotNull { idx, w ->
+                            w.mediaItem.metadata?.let { meta -> Triple(w.uid, idx, meta) }
+                        }
+                    } else {
+                        fallbackQueue?.getCurrentQueueShuffled().orEmpty().mapIndexed { idx, meta ->
+                            Triple("snapshot_$idx", idx, meta)
+                        }
+                    }
+                }
 
-            // 内容区：歌词 / 队列
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
-                if (rightTab == LANDSCAPE_TAB_LYRICS) {
-                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                        val fadeHeight = (maxHeight * 0.07f).coerceIn(12.dp, 22.dp)
-                        LyricsView(
-                            display = lyricsDisplay,
-                            positionProvider = positionProvider,
-                            onSeek = {
-                                onSeek(it)
-                                haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
-                            },
-                            style = lyricsStyle,
-                            clickable = lyricsClickable,
+                if (queueItems.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = stringResource(R.string.queues_empty),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = onBackgroundColor.copy(alpha = 0.65f)
+                        )
+                    }
+                } else {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = queueListState,
+                            contentPadding = PaddingValues(top = 8.dp, bottom = 68.dp),
                             modifier = Modifier
                                 .fillMaxSize()
-                                .fadingEdge(vertical = fadeHeight)
-                        )
+                                .fadingEdge(bottom = 28.dp)
+                        ) {
+                            itemsIndexed(
+                                items = queueItems,
+                                key = { index, (uid, _, _) -> "${uid}_$index" }
+                            ) { _, (_, queueIndex, itemMeta) ->
+                                val isCurrent = queueIndex == activeIndex
+                                Box(modifier = Modifier.fillMaxWidth()) {
+                                    MediaMetadataListItem(
+                                        mediaMetadata = itemMeta,
+                                        isActive = isCurrent,
+                                        isPlaying = isCurrent && isPlaying,
+                                        preferredSize = thumbnailSize,
+                                        trailingContent = {
+                                            if (isCurrent) {
+                                                Text(
+                                                    text = stringResource(
+                                                        if (isPlaying) R.string.tablet_player_now_playing
+                                                        else R.string.tablet_player_current_track
+                                                    ),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.padding(end = 12.dp)
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                if (queueWindows.isNotEmpty()) {
+                                                    if (isCurrent) {
+                                                        playerConnection.player.togglePlayPause()
+                                                    } else {
+                                                        playerConnection.player.seekToDefaultPosition(queueIndex)
+                                                        playerConnection.player.play()
+                                                    }
+                                                } else if (fallbackQueue != null) {
+                                                    queueBoard.setCurrQueue(fallbackQueue, true)
+                                                    playerConnection.player.seekToDefaultPosition(queueIndex)
+                                                    playerConnection.player.prepare()
+                                                    playerConnection.player.playWhenReady = true
+                                                }
+                                            }
+                                    )
+                                    if (isCurrent) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.CenterStart)
+                                                .padding(start = 10.dp)
+                                                .width(3.dp)
+                                                .height(40.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(MaterialTheme.colorScheme.primary)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        LazyColumnScrollbar(state = queueListState)
+                    }
+                }
+            }
+
+            // 底部悬浮玻璃控制栏：与左侧底部工具栏齐平，不占用顶部歌词空间
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                AnimatedVisibility(visible = rightTab == LANDSCAPE_TAB_LYRICS && showFontSizeBar) {
+                    LyricsFontSizeControlBar(
+                        fontSize = clampedFontSize,
+                        onFontSizeChange = { lyricsFontSize = it },
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        contentColor = onBackgroundColor,
+                        containerColor = dockContainerColor,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = if (showInlineSourceBadge) Arrangement.spacedBy(8.dp) else Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (showInlineSourceBadge) {
                         val metadata = mediaMetadata
-                        if (metadata != null && lyricsDisplay != LyricsDisplay.Loading) {
+                        if (rightTab == LANDSCAPE_TAB_LYRICS && metadata != null && lyricsDisplay != LyricsDisplay.Loading) {
                             Surface(
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = if (useDarkTheme) 0.55f else 0.72f),
-                                modifier = Modifier
-                                    .align(Alignment.BottomStart)
-                                    .padding(start = 10.dp, bottom = 6.dp)
+                                color = dockContainerColor,
+                                border = dockBorder,
                             ) {
                                 LyricsSourceBadge(
                                     source = lyricsSource,
-                                    color = onBackgroundColor.copy(alpha = 0.75f),
+                                    color = onBackgroundColor.copy(alpha = 0.78f),
                                     onClick = { menuState.showLyricsMenu(playerConnection, metadata) },
-                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
                         }
+                        Spacer(Modifier.weight(1f))
                     }
-                } else {
-                    val thumbnailSize = (ListThumbnailSize.value * density.density).roundToInt()
-                    val queueItems = remember(queueWindows, fallbackQueue) {
-                        if (queueWindows.isNotEmpty()) {
-                            queueWindows.mapIndexedNotNull { idx, w ->
-                                w.mediaItem.metadata?.let { meta -> Triple(w.uid, idx, meta) }
+
+                    // 歌词 / 播放列表胶囊切换器
+                    Surface(
+                        shape = CircleShape,
+                        color = dockContainerColor,
+                        border = dockBorder,
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(3.dp)
+                        ) {
+                            LandscapePaneChip(
+                                selected = rightTab == LANDSCAPE_TAB_LYRICS,
+                                icon = Icons.Rounded.Lyrics,
+                                label = stringResource(R.string.lyrics_settings_title),
+                                onBackgroundColor = onBackgroundColor,
+                                onClick = { onSelectTab(LANDSCAPE_TAB_LYRICS) },
+                            )
+                            val queueLabel = if (queueCount > 0 && activeIndex >= 0) {
+                                "${stringResource(R.string.queue)} ${activeIndex + 1}/$queueCount"
+                            } else {
+                                stringResource(R.string.queue)
                             }
-                        } else {
-                            fallbackQueue?.getCurrentQueueShuffled().orEmpty().mapIndexed { idx, meta ->
-                                Triple("snapshot_$idx", idx, meta)
-                            }
+                            LandscapePaneChip(
+                                selected = rightTab == LANDSCAPE_TAB_QUEUE,
+                                icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                                label = queueLabel,
+                                onBackgroundColor = onBackgroundColor,
+                                onClick = { onSelectTab(LANDSCAPE_TAB_QUEUE) },
+                            )
                         }
                     }
 
-                    if (queueItems.isEmpty()) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(
-                                text = stringResource(R.string.queues_empty),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = onBackgroundColor.copy(alpha = 0.65f)
-                            )
-                        }
-                    } else {
-                        Box(modifier = Modifier.fillMaxSize()) {
-                            LazyColumn(
-                                state = queueListState,
-                                contentPadding = PaddingValues(bottom = 12.dp),
-                                modifier = Modifier.fillMaxSize()
-                            ) {
-                                itemsIndexed(
-                                    items = queueItems,
-                                    key = { index, (uid, _, _) -> "${uid}_$index" }
-                                ) { _, (_, queueIndex, itemMeta) ->
-                                    val isCurrent = queueIndex == activeIndex
-                                    Box(modifier = Modifier.fillMaxWidth()) {
-                                        MediaMetadataListItem(
-                                            mediaMetadata = itemMeta,
-                                            isActive = isCurrent,
-                                            isPlaying = isCurrent && isPlaying,
-                                            preferredSize = thumbnailSize,
-                                            trailingContent = {
-                                                if (isCurrent) {
-                                                    Text(
-                                                        text = stringResource(
-                                                            if (isPlaying) R.string.tablet_player_now_playing
-                                                            else R.string.tablet_player_current_track
-                                                        ),
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        color = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.padding(end = 12.dp)
-                                                    )
-                                                }
-                                            },
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable {
-                                                    if (queueWindows.isNotEmpty()) {
-                                                        if (isCurrent) {
-                                                            playerConnection.player.togglePlayPause()
-                                                        } else {
-                                                            playerConnection.player.seekToDefaultPosition(queueIndex)
-                                                            playerConnection.player.play()
-                                                        }
-                                                    } else if (fallbackQueue != null) {
-                                                        queueBoard.setCurrQueue(fallbackQueue, true)
-                                                        playerConnection.player.seekToDefaultPosition(queueIndex)
-                                                        playerConnection.player.prepare()
-                                                        playerConnection.player.playWhenReady = true
-                                                    }
-                                                }
+                    // 快捷操作胶囊（歌词：字号/菜单；队列：定位/展开）
+                    Surface(
+                        shape = CircleShape,
+                        color = dockContainerColor,
+                        border = dockBorder,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp)
+                        ) {
+                            if (rightTab == LANDSCAPE_TAB_LYRICS) {
+                                IconButton(
+                                    onClick = { showFontSizeBar = !showFontSizeBar },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.FormatSize,
+                                        contentDescription = "调节歌词字号",
+                                        tint = if (showFontSizeBar) MaterialTheme.colorScheme.primary else onBackgroundColor.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                mediaMetadata?.let { metadata ->
+                                    IconButton(
+                                        onClick = { menuState.showLyricsMenu(playerConnection, metadata) },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MoreHoriz,
+                                            contentDescription = null,
+                                            tint = onBackgroundColor.copy(alpha = 0.85f),
+                                            modifier = Modifier.size(18.dp)
                                         )
-                                        if (isCurrent) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .align(Alignment.CenterStart)
-                                                    .padding(start = 10.dp)
-                                                    .width(3.dp)
-                                                    .height(40.dp)
-                                                    .clip(RoundedCornerShape(2.dp))
-                                                    .background(MaterialTheme.colorScheme.primary)
-                                            )
-                                        }
                                     }
                                 }
+                            } else {
+                                if (activeIndex in 0 until queueCount) {
+                                    IconButton(
+                                        onClick = {
+                                            coroutineScope.launch {
+                                                queueListState.animateScrollToItem(activeIndex)
+                                            }
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.MyLocation,
+                                            contentDescription = stringResource(R.string.player_locate_current_track),
+                                            tint = onBackgroundColor.copy(alpha = 0.85f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        queueSheetState.openPlaybackQueue(QueueOpenEntry.LANDSCAPE, playerConnection)
+                                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.OpenInFull,
+                                        contentDescription = stringResource(R.string.player_expand_queue),
+                                        tint = onBackgroundColor.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
-                            LazyColumnScrollbar(state = queueListState)
                         }
                     }
                 }
@@ -1232,20 +1281,22 @@ private fun LandscapePaneChip(
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else onBackgroundColor.copy(alpha = 0.8f),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else onBackgroundColor.copy(alpha = 0.78f),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
-            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(16.dp))
+            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(15.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
