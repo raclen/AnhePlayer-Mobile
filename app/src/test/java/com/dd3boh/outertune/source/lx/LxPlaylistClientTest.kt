@@ -1,6 +1,8 @@
 package com.dd3boh.outertune.source.lx
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -48,6 +50,84 @@ class LxPlaylistClientTest {
     }
     private fun neteasePlaylist(count: Int = 31, tracks: List<String> = (1..minOf(count, 10)).map { neteaseSong(it) }): String =
         """{"code":200,"playlist":{"id":"123","trackCount":$count,"trackIds":[${(1..count).joinToString(",") { """{"id":$it}""" }}],"tracks":[${tracks.joinToString(",") }]}}"""
+
+    @Test
+    fun refreshBypassesCacheAndInvalidatesOnlyMatchingSongPagesAfterSuccess() = runBlocking {
+        var version = 1
+        var failRefresh = false
+        val calls = mutableListOf<Pair<String, String>>()
+        val api = LxPlaylistApi { _, parameters, _ ->
+            val id = parameters.getValue("pid")
+            val page = parameters.getValue("pn")
+            calls += id to page
+            if (failRefresh) throw IOException("offline")
+            ok(kuwoSongs(listOf(kuwoSong(version))))
+        }
+        val source = LxSearchSource.KUWO
+        val original = api.songs("123", source).getOrThrow()
+        api.songs("123", source, 2).getOrThrow()
+        val other = api.songs("124", source, 2).getOrThrow()
+        failRefresh = true
+        assertTrue(api.songs("123", source, forceRefresh = true).isFailure)
+        failRefresh = false
+        assertEquals(original, api.songs("123", source).getOrThrow())
+        api.songs("123", source, 2).getOrThrow()
+        assertEquals(4, calls.size)
+
+        version = 2
+        val refreshed = api.songs("123", source, forceRefresh = true).getOrThrow()
+        assertEquals("歌曲 2", refreshed.items.single().name)
+        assertEquals(refreshed, api.songs("123", source).getOrThrow())
+        assertEquals("歌曲 2", api.songs("123", source, 2).getOrThrow().items.single().name)
+        assertEquals(other, api.songs("124", source, 2).getOrThrow())
+        assertEquals(6, calls.size)
+    }
+
+    @Test
+    fun latePaginationCannotRepopulateCacheAfterRefresh() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var version = 1
+        var pageTwoCalls = 0
+        val api = LxPlaylistApi { _, parameters, _ ->
+            val capturedVersion = version
+            if (parameters["pn"] == "1" && ++pageTwoCalls == 1) {
+                entered.complete(Unit)
+                release.await()
+            }
+            ok(kuwoSongs(listOf(kuwoSong(capturedVersion))))
+        }
+        val source = LxSearchSource.KUWO
+        api.songs("123", source).getOrThrow()
+        val oldPage = async { api.songs("123", source, 2).getOrThrow() }
+        entered.await()
+        version = 2
+        api.songs("123", source, forceRefresh = true).getOrThrow()
+        release.complete(Unit)
+        assertEquals("歌曲 1", oldPage.await().items.single().name)
+        assertEquals("歌曲 2", api.songs("123", source, 2).getOrThrow().items.single().name)
+        assertEquals(2, pageTwoCalls)
+    }
+
+    @Test
+    fun cancelledRefreshPreservesCachedPages() = runBlocking {
+        var cancel = false
+        var calls = 0
+        val api = LxPlaylistApi { _, _, _ ->
+            calls++
+            if (cancel) throw CancellationException("cancelled")
+            ok(kuwoSongs())
+        }
+        val original = api.songs("123", LxSearchSource.KUWO).getOrThrow()
+        cancel = true
+        try {
+            api.songs("123", LxSearchSource.KUWO, forceRefresh = true)
+            fail("刷新取消必须继续传播")
+        } catch (_: CancellationException) {
+        }
+        assertEquals(original, api.songs("123", LxSearchSource.KUWO).getOrThrow())
+        assertEquals(2, calls)
+    }
 
     @Test
     fun onlyAdvertisesVerifiedPublicPlatforms() {

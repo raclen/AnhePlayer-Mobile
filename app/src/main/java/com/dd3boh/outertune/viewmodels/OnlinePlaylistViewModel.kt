@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.source.lx.LxDiscoverClient
+import com.dd3boh.outertune.source.lx.LxPage
 import com.dd3boh.outertune.source.lx.LxPlaylistClient
 import com.dd3boh.outertune.source.lx.LxSearchSource
 import com.dd3boh.outertune.source.lx.toMediaMetadata
@@ -53,6 +54,22 @@ class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHa
     val description = savedStateHandle.get<String>("description").orEmpty()
     private val mutableState = MutableStateFlow(OnlinePlaylistState(loading = isAccountPlaylist))
     val state = mutableState.asStateFlow()
+    private val publicPager = if (!isAccountPlaylist) PublicPlaylistPager(
+        scope = viewModelScope,
+        state = mutableState,
+        failureMessage = if (isToplist) "排行榜加载失败" else "歌单加载失败",
+    ) { page, forceRefresh ->
+        val selectedSource = source
+        require(selectedSource != null && playlistId.isNotBlank()) {
+            if (isToplist) "排行榜参数无效" else "歌单参数无效"
+        }
+        val result = if (isToplist) {
+            LxDiscoverClient.topListSongs(playlistId, selectedSource, page, forceRefresh = forceRefresh)
+        } else {
+            LxPlaylistClient.songs(playlistId, selectedSource, page, forceRefresh = forceRefresh)
+        }.getOrThrow()
+        LxPage(result.items.map { it.toMediaMetadata() }, result.hasMore)
+    } else null
 
     init {
         if (!isAccountPlaylist) loadMore() else viewModelScope.launch {
@@ -87,6 +104,10 @@ class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHa
     }
 
     fun loadMore() {
+        if (!isAccountPlaylist) {
+            publicPager?.loadMore()
+            return
+        }
         val previous = mutableState.value
         if (!accountReady || previous.loading || (previous.page > 0 && !previous.hasMore)) return
         val selectedSource = source
@@ -162,6 +183,14 @@ class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHa
             }
         }
     }
+
+    fun refresh() {
+        publicPager?.refresh()
+    }
+
+    suspend fun expandedToplistDescription(): String = if (isToplist && source != null) {
+        LxDiscoverClient.expandedToplistDescription(source, playlistId, description)
+    } else description
 }
 
 data class OnlinePlaylistState(
@@ -174,4 +203,6 @@ data class OnlinePlaylistState(
     val remoteOffset: Int = 0,
     val remoteCursor: String? = null,
     val accountTitle: String = "",
+    val refreshing: Boolean = false,
+    val refreshError: String? = null,
 )

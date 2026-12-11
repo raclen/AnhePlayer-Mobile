@@ -1,0 +1,194 @@
+package com.dd3boh.outertune.ui.screens.search
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarScrollBehavior
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
+import com.dd3boh.outertune.LocalSnackbarHostState
+import com.dd3boh.outertune.constants.AppBarHeight
+import com.dd3boh.outertune.ui.component.LazyVerticalGridScrollbar
+import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
+import com.dd3boh.outertune.viewmodels.OnlinePlaylistState
+import com.dd3boh.outertune.viewmodels.OnlinePlaylistViewModel
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PublicPlaylistContent(
+    viewModel: OnlinePlaylistViewModel,
+    state: OnlinePlaylistState,
+    scrollBehavior: TopAppBarScrollBehavior,
+    columns: Int,
+    barHeight: Dp,
+    activeId: String?,
+    isPlaying: Boolean,
+    swipeEnabled: Boolean,
+    onPlayLoaded: () -> Unit,
+    onSelectSong: (Int) -> Unit,
+) {
+    val grid = rememberLazyGridState()
+    val pull = rememberPullToRefreshState()
+    val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
+    // 公用 insets 包含默认的 64dp 顶栏；矮横屏只替换这一段，保留状态栏、刘海和播放器占位。
+    val contentTop = insets.calculateTopPadding() - AppBarHeight + barHeight
+    val compact = barHeight < AppBarHeight
+    val direction = LocalLayoutDirection.current
+    val snackbarHostState = LocalSnackbarHostState.current
+    LoadMoreOnScroll(
+        grid,
+        enabled = state.songs.isNotEmpty() && state.hasMore && !state.loading &&
+            !state.refreshing && state.error == null && state.refreshError == null,
+        onLoadMore = viewModel::loadMore,
+    )
+
+    val bar = scrollBehavior.state
+    // 应用顶栏原本只跟随已滚动的距离；列表到顶后，先用剩余拖动展开顶栏，再交给整页刷新。
+    val revealBar = remember(bar, grid) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || available.y <= 0f ||
+                    grid.canScrollBackward || bar.heightOffset >= 0f
+                ) return Offset.Zero
+                val delta = minOf(available.y, -bar.heightOffset)
+                bar.heightOffset += delta
+                return Offset(0f, delta)
+            }
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .pullToRefresh(
+                state = pull,
+                isRefreshing = state.refreshing,
+                onRefresh = { if (!grid.canScrollBackward && bar.heightOffset >= 0f) viewModel.refresh() },
+            )
+            .nestedScroll(revealBar)
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
+    ) {
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(columns),
+            state = grid,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = insets.calculateStartPadding(direction),
+                end = insets.calculateEndPadding(direction),
+                top = contentTop,
+                bottom = insets.calculateBottomPadding() + 8.dp,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(if (columns == 2) 12.dp else 0.dp),
+        ) {
+            item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
+                PublicDetailHeader(
+                    title = viewModel.title,
+                    sourceLabel = viewModel.sourceLabel,
+                    subtitle = viewModel.subtitle,
+                    description = viewModel.description,
+                    coverUrl = viewModel.coverUrl,
+                    isToplist = viewModel.isToplist,
+                    loadedCount = state.songs.size,
+                    compact = compact,
+                    readDescription = viewModel::expandedToplistDescription,
+                    onPlay = onPlayLoaded,
+                )
+            }
+            item(key = "songs_heading", span = { GridItemSpan(maxLineSpan) }) {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = if (compact) 6.dp else 12.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("歌曲", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    if (state.page > 0) {
+                        Text("已加载 ${state.songs.size} 首", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            state.refreshError?.let { error ->
+                item(key = "refresh_error", span = { GridItemSpan(maxLineSpan) }) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("刷新失败：$error", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = viewModel::refresh) { Text("重试刷新") }
+                    }
+                }
+            }
+            itemsIndexed(state.songs, key = { _, song -> "track:${song.id}" }, contentType = { _, _ -> "track" }) { index, song ->
+                PublicDetailSongRow(song, index + 1, viewModel.isToplist, activeId, isPlaying, swipeEnabled, snackbarHostState, compact) {
+                    onSelectSong(index)
+                }
+            }
+            if (state.songs.isEmpty() && state.page > 0 && state.error == null && !state.refreshing) {
+                item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
+                    Text(if (viewModel.isToplist) "排行榜暂无歌曲" else "歌单暂无歌曲", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (!state.refreshing && (state.loading || state.error != null || state.hasMore || state.songs.isNotEmpty())) {
+                item(key = "footer", span = { GridItemSpan(maxLineSpan) }) {
+                    OnlineDetailFooter(
+                        loading = state.loading, hasMore = state.hasMore, error = state.error,
+                        page = state.page, loadedCount = state.songs.size, canRetry = state.canRetry,
+                        onMore = viewModel::loadMore, showPageSummary = false,
+                    )
+                }
+            }
+        }
+        LazyVerticalGridScrollbar(state = grid)
+
+        // 指示层只出现一份，位于顶栏下方且不为列表额外占位。
+        val indicator = Modifier.align(Alignment.TopCenter).padding(top = contentTop)
+        if (state.refreshing) {
+            Surface(modifier = indicator.padding(top = 4.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surface, shadowElevation = 2.dp) {
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Text("正在刷新", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        } else {
+            PullToRefreshDefaults.Indicator(state = pull, isRefreshing = false, modifier = indicator)
+        }
+    }
+}

@@ -69,8 +69,8 @@ object LxPlaylistClient {
     suspend fun search(query: String, source: LxSearchSource, page: Int = 1): Result<LxPage<LxPlaylistInfo>> =
         api.search(query, source, page)
 
-    suspend fun songs(id: String, source: LxSearchSource, page: Int = 1): Result<LxPage<LxMusicInfo>> =
-        api.songs(id, source, page)
+    suspend fun songs(id: String, source: LxSearchSource, page: Int = 1, forceRefresh: Boolean = false): Result<LxPage<LxMusicInfo>> =
+        api.songs(id, source, page, forceRefresh)
 
     internal suspend fun fetchQqMusicu(id: Long, offset: Int, size: Int): LxPlaylistHttpResponse =
         post(QQ_MUSICU_URL, qqMusicuPayload(id, offset.toLong(), size), QQ_REFERER)
@@ -132,6 +132,9 @@ internal class LxPlaylistApi(
     private val cache = object : LinkedHashMap<CacheKey, CacheEntry>(20, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<CacheKey, CacheEntry>?): Boolean = size > 20
     }
+    private val songVersions = object : LinkedHashMap<Pair<LxSearchSource, String>, Any>(20, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<LxSearchSource, String>, Any>?): Boolean = size > 20
+    }
 
     suspend fun search(query: String, source: LxSearchSource, page: Int = 1): Result<LxPage<LxPlaylistInfo>> = safe(source) {
         validateSourceAndPage(source, page)
@@ -191,12 +194,15 @@ internal class LxPlaylistApi(
         }.also { store(key, it) }
     }
 
-    suspend fun songs(id: String, source: LxSearchSource, page: Int = 1): Result<LxPage<LxMusicInfo>> = safe(source) {
+    suspend fun songs(id: String, source: LxSearchSource, page: Int = 1, forceRefresh: Boolean = false): Result<LxPage<LxMusicInfo>> = safe(source) {
         validateSourceAndPage(source, page)
         val normalized = id.trim()
         if (!playlistIdPattern.matches(normalized)) throw PlaylistResponseException("歌单编号无效")
         val key = CacheKey(source, normalized, page, true)
-        cached<LxMusicInfo>(key)?.let { return@safe it }
+        val catalog = source to normalized
+        val version = synchronized(cache) { songVersions.getOrPut(catalog) { Any() } }
+        val refreshing = forceRefresh && page == 1
+        if (!refreshing) cached<LxMusicInfo>(key)?.let { return@safe it }
         val result = when (source) {
             LxSearchSource.KUWO -> {
                 val root = get(source, "https://nplserver.kuwo.cn/pl.svc", mapOf(
@@ -219,7 +225,17 @@ internal class LxPlaylistApi(
             LxSearchSource.QQ -> qqSongs(normalized, page)
             LxSearchSource.QISHUI -> invalid(source)
         }
-        store(key, result)
+        currentCoroutineContext().ensureActive()
+        synchronized(cache) {
+            // 仅成功刷新才替换目录快照；旧分页迟到时不能重新污染已经刷新的缓存。
+            if (songVersions[catalog] === version) {
+                if (refreshing) {
+                    songVersions[catalog] = Any()
+                    cache.keys.removeAll { it.songs && it.source == source && it.value == normalized }
+                }
+                cache[key] = CacheEntry(now(), result)
+            }
+        }
         result
     }
 

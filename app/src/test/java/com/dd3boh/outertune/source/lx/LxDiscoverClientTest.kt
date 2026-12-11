@@ -1,6 +1,8 @@
 package com.dd3boh.outertune.source.lx
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -16,6 +18,103 @@ class LxDiscoverClientTest {
     private data class Call(val url: String, val parameters: Map<String, String>, val referer: String)
 
     private fun ok(body: String) = LxPlaylistHttpResponse(200, body)
+
+    private fun qqTopSongs(version: Int) = ok(
+        """{"code":0,"total_song_num":100,"songlist":[{"data":{"songmid":"top-$version","songname":"榜歌 $version","singer":[{"name":"歌手"}],"interval":210}}]}""",
+    )
+
+    @Test
+    fun expandsLongRulesFromTheOpenedCatalogAndKeepsTheSummaryOffline() = runBlocking {
+        val full = "按首次完整播放的涨幅排序。".repeat(42) + "每周汇总。"
+        val summary = toplistRouteSummary(full)
+        assertEquals(360, summary.length)
+        assertTrue(summary.endsWith("…"))
+        val source = LxSearchSource.KUGOU
+        var calls = 0
+        val api = LxDiscoverApi { _, _, _ ->
+            calls++
+            ok("""{"data":{"info":[{"rankid":8,"rankname":"飙升榜","intro":"$full"}]}}""")
+        }
+        assertEquals("每日更新", api.expandedToplistDescription(source, "8", "每日更新"))
+        assertEquals(0, calls)
+        api.topLists(source).getOrThrow()
+        assertEquals(full, api.expandedToplistDescription(source, "8", summary))
+        assertEquals(summary, api.expandedToplistDescription(source, "9", summary))
+        assertEquals(1, calls)
+        val offline = LxDiscoverApi { _, _, _ -> throw IOException("offline") }
+        assertEquals(summary, offline.expandedToplistDescription(source, "8", summary))
+    }
+
+    @Test
+    fun refreshBypassesCacheAndInvalidatesOnlyMatchingToplistPagesAfterSuccess() = runBlocking {
+        var version = 1
+        var failing = false
+        var calls = 0
+        val api = LxDiscoverApi { _, _, _ ->
+            calls++
+            if (failing) throw IOException("offline")
+            qqTopSongs(version)
+        }
+        val source = LxSearchSource.QQ
+        val original = api.topListSongs("4", source).getOrThrow()
+        api.topListSongs("4", source, 2).getOrThrow()
+        val other = api.topListSongs("5", source, 2).getOrThrow()
+        failing = true
+        assertTrue(api.topListSongs("4", source, forceRefresh = true).isFailure)
+        failing = false
+        assertEquals(original, api.topListSongs("4", source).getOrThrow())
+        api.topListSongs("4", source, 2).getOrThrow()
+        assertEquals(4, calls)
+
+        version = 2
+        val refreshed = api.topListSongs("4", source, forceRefresh = true).getOrThrow()
+        assertEquals("榜歌 2", refreshed.items.single().name)
+        assertEquals(refreshed, api.topListSongs("4", source).getOrThrow())
+        assertEquals("榜歌 2", api.topListSongs("4", source, 2).getOrThrow().items.single().name)
+        assertEquals(other, api.topListSongs("5", source, 2).getOrThrow())
+        assertEquals(6, calls)
+    }
+
+    @Test
+    fun lateToplistPageCannotRepopulateCacheAfterRefresh() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var version = 1
+        var pageTwoCalls = 0
+        val api = LxDiscoverApi { _, parameters, _ ->
+            val capturedVersion = version
+            if (parameters["song_begin"] == "$PLAYLIST_LIMIT" && ++pageTwoCalls == 1) {
+                entered.complete(Unit)
+                release.await()
+            }
+            qqTopSongs(capturedVersion)
+        }
+        val source = LxSearchSource.QQ
+        api.topListSongs("4", source).getOrThrow()
+        val oldPage = async { api.topListSongs("4", source, 2).getOrThrow() }
+        entered.await()
+        version = 2
+        api.topListSongs("4", source, forceRefresh = true).getOrThrow()
+        release.complete(Unit)
+        assertEquals("榜歌 1", oldPage.await().items.single().name)
+        assertEquals("榜歌 2", api.topListSongs("4", source, 2).getOrThrow().items.single().name)
+        assertEquals(2, pageTwoCalls)
+    }
+
+    @Test
+    fun delegatesNeteaseRefreshFlagToPublicPlaylistApi() = runBlocking {
+        val flags = mutableListOf<Boolean>()
+        val api = LxDiscoverApi(playlistSongs = { id, source, page, refreshing ->
+            assertEquals("19723756", id)
+            assertEquals(LxSearchSource.NETEASE, source)
+            assertEquals(1, page)
+            flags += refreshing
+            Result.success(LxPage(emptyList(), false))
+        }) { _, _, _ -> error("网易榜单不使用独立排行榜请求") }
+        api.topListSongs("19723756", LxSearchSource.NETEASE).getOrThrow()
+        api.topListSongs("19723756", LxSearchSource.NETEASE, forceRefresh = true).getOrThrow()
+        assertEquals(listOf(false, true), flags)
+    }
 
     @Test
     fun advertisesPcAlignedPublicDiscoveryPlatforms() {
@@ -131,10 +230,11 @@ class LxDiscoverClientTest {
     fun loadsTopListSongsAsLxSourcesRatherThanConceptAccountRoute() = runBlocking {
         val hash = "3E54C9C01C9DFC5C68F743368F353733"
         val api = LxDiscoverApi(
-            playlistSongs = { id, source, page ->
+            playlistSongs = { id, source, page, forceRefresh ->
                 assertEquals("19723756", id)
                 assertEquals(LxSearchSource.NETEASE, source)
                 assertEquals(2, page)
+                assertFalse(forceRefresh)
                 Result.success(
                     LxPage(
                         listOf(

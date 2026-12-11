@@ -4,6 +4,7 @@ import androidx.navigation.NavController
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.source.kugou.KUGOU_CONCEPT_SOURCE
 import com.dd3boh.outertune.source.lx.LxPlaylistInfo
+import com.dd3boh.outertune.source.lx.toplistRouteSummary
 import com.dd3boh.outertune.utils.urlEncode
 
 val NavController.canNavigateUp: Boolean
@@ -36,11 +37,11 @@ fun onlineToplistRoute(topList: com.dd3boh.outertune.source.lx.LxTopListInfo): S
     appendOnlineSummary(cover = topList.thumbnailUrl, subtitle = topList.updateFrequency, description = topList.description)
 }
 
-// 仅传递上一级已有的公开摘要，不为左栏额外发起详情请求。
+// 只把有界的公开摘要放进导航状态，进入页面不额外取榜单说明。
 private fun StringBuilder.appendOnlineSummary(cover: String?, subtitle: String?, description: String? = null) {
     if (!cover.isNullOrBlank() && cover.length <= 2048) append("&cover=${cover.urlEncode()}")
     if (!subtitle.isNullOrBlank()) append("&subtitle=${subtitle.take(120).urlEncode()}")
-    if (!description.isNullOrBlank()) append("&description=${description.take(360).urlEncode()}")
+    if (!description.isNullOrBlank()) append("&description=${toplistRouteSummary(description).urlEncode()}")
 }
 
 fun MediaMetadata.artistBrowseRoute(artist: MediaMetadata.Artist): String? {

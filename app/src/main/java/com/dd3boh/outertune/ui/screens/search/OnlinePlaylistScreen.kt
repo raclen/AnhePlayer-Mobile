@@ -44,16 +44,19 @@ import coil3.compose.AsyncImage
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.LocalSnackbarHostState
+import com.dd3boh.outertune.constants.AppBarHeight
 import com.dd3boh.outertune.constants.SwipeToQueueKey
 import com.dd3boh.outertune.constants.TopBarInsets
 import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import com.dd3boh.outertune.ui.component.button.IconButton
+import com.dd3boh.outertune.ui.screens.Screens
 import com.dd3boh.outertune.ui.utils.LandscapeDetailSplit
 import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
 import com.dd3boh.outertune.ui.utils.isLandscapeTwoPane
 import com.dd3boh.outertune.utils.rememberPreference
+import com.dd3boh.outertune.viewmodels.OnlinePlaylistState
 import com.dd3boh.outertune.viewmodels.OnlinePlaylistViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -63,12 +66,70 @@ fun OnlinePlaylistScreen(
     scrollBehavior: TopAppBarScrollBehavior,
     viewModel: OnlinePlaylistViewModel = hiltViewModel(),
 ) {
-    val state by viewModel.state.collectAsState()
+    val state = viewModel.state.collectAsState().value
     val displayTitle = state.accountTitle.ifBlank { viewModel.title }
     val playerConnection = LocalPlayerConnection.current ?: return
     val activeMetadata by playerConnection.mediaMetadata.collectAsState()
     val isPlaying by playerConnection.isPlaying.collectAsState()
     val swipeEnabled by rememberPreference(SwipeToQueueKey, true)
+    val snackbarHostState = LocalSnackbarHostState.current
+    val play: (Int) -> Unit = { index ->
+        if (index in state.songs.indices) playerConnection.playQueue(ListQueue(
+            title = "$displayTitle（已加载歌曲）", items = state.songs, startIndex = index,
+        ), replace = true)
+    }
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val landscape = maxWidth > maxHeight
+        val compact = !viewModel.isAccountPlaylist && landscape && maxHeight < 480.dp
+        val barHeight = if (compact) 48.dp else AppBarHeight
+        if (viewModel.isAccountPlaylist) {
+            AccountPlaylistContent(viewModel, state, scrollBehavior, activeMetadata?.id, isPlaying, swipeEnabled, play)
+        } else {
+            PublicPlaylistContent(
+                viewModel = viewModel,
+                state = state,
+                scrollBehavior = scrollBehavior,
+                columns = if (landscape) 2 else 1,
+                barHeight = barHeight,
+                activeId = activeMetadata?.id,
+                isPlaying = isPlaying,
+                swipeEnabled = swipeEnabled,
+                onPlayLoaded = { play(0) },
+                onSelectSong = { index ->
+                    if (activeMetadata?.id == state.songs[index].id) playerConnection.player.togglePlayPause()
+                    else play(index)
+                },
+            )
+        }
+        val barTitle = when {
+            viewModel.isAccountPlaylist -> displayTitle
+            viewModel.isToplist -> "排行榜"
+            navController.previousBackStackEntry?.destination?.route == Screens.RecommendSheets.route -> "热门歌单"
+            else -> "在线歌单"
+        }
+        TopAppBar(
+            title = { Text(barTitle, maxLines = 1) },
+            navigationIcon = { IconButton(onClick = { navController.navigateUp() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
+            expandedHeight = barHeight,
+            windowInsets = TopBarInsets,
+            scrollBehavior = scrollBehavior,
+        )
+        SnackbarHost(hostState = snackbarHostState, modifier = Modifier.windowInsetsPadding(LocalPlayerAwareWindowInsets.current).align(Alignment.BottomCenter))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AccountPlaylistContent(
+    viewModel: OnlinePlaylistViewModel,
+    state: OnlinePlaylistState,
+    scrollBehavior: TopAppBarScrollBehavior,
+    activeId: String?,
+    isPlaying: Boolean,
+    swipeEnabled: Boolean,
+    play: (Int) -> Unit,
+) {
     val snackbarHostState = LocalSnackbarHostState.current
     val listState = rememberLazyListState()
     LoadMoreOnScroll(
@@ -76,11 +137,6 @@ fun OnlinePlaylistScreen(
         enabled = state.songs.isNotEmpty() && state.hasMore && !state.loading && state.error == null,
         onLoadMore = viewModel::loadMore,
     )
-    val play: (Int) -> Unit = { index ->
-        if (state.songs.isNotEmpty()) playerConnection.playQueue(ListQueue(
-            title = "$displayTitle（已加载歌曲）", items = state.songs, startIndex = index,
-        ), replace = true)
-    }
 
     val headerContent: @Composable (Modifier) -> Unit = { headerModifier ->
         Column(headerModifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -116,14 +172,13 @@ fun OnlinePlaylistScreen(
                 if (includeHeader) {
                     item(key = "header") { headerContent(Modifier) }
                 }
-                itemsIndexed(state.songs, key = { index, song -> if (viewModel.isAccountPlaylist) index else song.id }) { index, song ->
-                    OnlineSongRow(song, activeMetadata?.id, isPlaying, swipeEnabled, snackbarHostState, index = index + 1) {
-                        if (!viewModel.isAccountPlaylist && activeMetadata?.id == song.id) playerConnection.player.togglePlayPause()
-                        else play(index)
+                itemsIndexed(state.songs, key = { index, _ -> index }) { index, song ->
+                    OnlineSongRow(song, activeId, isPlaying, swipeEnabled, snackbarHostState, index = index + 1) {
+                        play(index)
                     }
                 }
                 if (state.page > 0 && state.songs.isEmpty() && !state.loading && state.error == null) {
-                    item(key = "empty") { Text(if (viewModel.isToplist) "排行榜暂无歌曲" else "歌单暂无歌曲", Modifier.padding(16.dp)) }
+                    item(key = "empty") { Text("歌单暂无歌曲", Modifier.padding(16.dp)) }
                 }
                 item(key = "footer") {
                     OnlineDetailFooter(
@@ -157,18 +212,11 @@ fun OnlinePlaylistScreen(
         } else {
             songList(insetsPadding, true)
         }
-        TopAppBar(
-            title = { Text(displayTitle, maxLines = 1) },
-            navigationIcon = { IconButton(onClick = { navController.navigateUp() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
-            windowInsets = TopBarInsets,
-            scrollBehavior = scrollBehavior,
-        )
-        SnackbarHost(hostState = snackbarHostState, modifier = Modifier.windowInsetsPadding(LocalPlayerAwareWindowInsets.current).align(Alignment.BottomCenter))
     }
 }
 
 @Composable
-private fun OnlineDetailFooter(
+internal fun OnlineDetailFooter(
     loading: Boolean,
     hasMore: Boolean,
     error: String?,
@@ -176,6 +224,7 @@ private fun OnlineDetailFooter(
     loadedCount: Int,
     canRetry: Boolean,
     onMore: () -> Unit,
+    showPageSummary: Boolean = true,
 ) {
     Column(
         modifier = Modifier
@@ -183,7 +232,7 @@ private fun OnlineDetailFooter(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (page > 0) {
+        if (page > 0 && showPageSummary) {
             Text(
                 text = "已加载第 $page 页 · $loadedCount 首",
                 style = MaterialTheme.typography.bodySmall,

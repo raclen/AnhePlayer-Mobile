@@ -24,6 +24,11 @@ data class LxTopListInfo(
     val previewSongs: List<String> = emptyList(),
 )
 
+private const val TOPLIST_SUMMARY_LENGTH = 360
+
+internal fun toplistRouteSummary(text: String): String =
+    if (text.length <= TOPLIST_SUMMARY_LENGTH) text else text.take(TOPLIST_SUMMARY_LENGTH - 1) + "…"
+
 data class LxRecommendTag(
     val id: String,
     val name: String,
@@ -71,8 +76,11 @@ object LxDiscoverClient {
 
     suspend fun topLists(source: LxSearchSource): Result<List<LxTopListInfo>> = api.topLists(source)
 
-    suspend fun topListSongs(id: String, source: LxSearchSource, page: Int = 1): Result<LxPage<LxMusicInfo>> =
-        api.topListSongs(id, source, page)
+    internal suspend fun expandedToplistDescription(source: LxSearchSource, id: String, summary: String): String =
+        api.expandedToplistDescription(source, id, summary)
+
+    suspend fun topListSongs(id: String, source: LxSearchSource, page: Int = 1, forceRefresh: Boolean = false): Result<LxPage<LxMusicInfo>> =
+        api.topListSongs(id, source, page, forceRefresh)
 
     suspend fun recommendTags(source: LxSearchSource): Result<LxRecommendTagsResult> = api.recommendTags(source)
 
@@ -88,7 +96,7 @@ private class DiscoverResponseException(message: String) : IllegalStateException
 
 internal class LxDiscoverApi(
     private val now: () -> Long = System::currentTimeMillis,
-    private val playlistSongs: suspend (String, LxSearchSource, Int) -> Result<LxPage<LxMusicInfo>> = { _, _, _ ->
+    private val playlistSongs: suspend (String, LxSearchSource, Int, Boolean) -> Result<LxPage<LxMusicInfo>> = { _, _, _, _ ->
         Result.failure(DiscoverResponseException("歌单详情服务未配置"))
     },
     private val playlistSearch: suspend (String, LxSearchSource, Int) -> Result<LxPage<LxPlaylistInfo>> = { _, _, _ ->
@@ -100,6 +108,9 @@ internal class LxDiscoverApi(
 
     private val cache = object : LinkedHashMap<String, CacheEntry>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CacheEntry>?): Boolean = size > 32
+    }
+    private val songVersions = object : LinkedHashMap<String, Any>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Any>?): Boolean = size > 32
     }
 
     suspend fun topLists(source: LxSearchSource): Result<List<LxTopListInfo>> = safe(source, "排行榜") {
@@ -213,7 +224,13 @@ internal class LxDiscoverApi(
         items
     }
 
-    suspend fun topListSongs(id: String, source: LxSearchSource, page: Int = 1): Result<LxPage<LxMusicInfo>> {
+    // 普通说明直接沿用导航摘要；只有主动展开长文时才从该来源的榜单目录补全，离线仍可看摘要。
+    suspend fun expandedToplistDescription(source: LxSearchSource, id: String, summary: String): String {
+        if (summary.length < TOPLIST_SUMMARY_LENGTH) return summary
+        return topLists(source).getOrNull()?.firstOrNull { it.id == id }?.description?.takeIf(String::isNotBlank) ?: summary
+    }
+
+    suspend fun topListSongs(id: String, source: LxSearchSource, page: Int = 1, forceRefresh: Boolean = false): Result<LxPage<LxMusicInfo>> {
         if (!LxDiscoverClient.supports(source)) {
             return Result.failure(DiscoverResponseException("暂不支持${source.displayName}排行榜"))
         }
@@ -225,11 +242,14 @@ internal class LxDiscoverApi(
             return Result.failure(DiscoverResponseException("排行榜编号无效"))
         }
         if (source == LxSearchSource.NETEASE) {
-            return playlistSongs(normalized, LxSearchSource.NETEASE, page)
+            return playlistSongs(normalized, LxSearchSource.NETEASE, page, forceRefresh)
         }
         return safe(source, "排行榜") {
-            val cacheKey = "toplist_songs:${source.sourceId}:$normalized:$page"
-            cached<LxPage<LxMusicInfo>>(cacheKey)?.let { return@safe it }
+            val catalog = "toplist_songs:${source.sourceId}:$normalized:"
+            val cacheKey = "$catalog$page"
+            val version = synchronized(cache) { songVersions.getOrPut(catalog) { Any() } }
+            val refreshing = forceRefresh && page == 1
+            if (!refreshing) cached<LxPage<LxMusicInfo>>(cacheKey)?.let { return@safe it }
             val result = when (source) {
                 LxSearchSource.KUGOU -> {
                     val root = get(source, "https://mobiles.kugou.com/api/v3/rank/song", mapOf(
@@ -291,7 +311,17 @@ internal class LxDiscoverApi(
                 }
                 else -> invalid(source)
             }
-            store(cacheKey, result)
+            currentCoroutineContext().ensureActive()
+            synchronized(cache) {
+                // 刷新失败保留旧快照，刷新成功才失效同目录后续页和在途旧分页的写入权。
+                if (songVersions[catalog] === version) {
+                    if (refreshing) {
+                        songVersions[catalog] = Any()
+                        cache.keys.removeAll { it.startsWith(catalog) }
+                    }
+                    cache[cacheKey] = CacheEntry(now(), result)
+                }
+            }
             result
         }
     }
