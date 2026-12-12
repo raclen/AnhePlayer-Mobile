@@ -65,6 +65,8 @@ internal object KugouParser {
         )
     }
     fun songs(rows: List<JsonObject>): List<MediaMetadata> = rows.mapNotNull(::song).distinctBy { it.id }
+    fun dailySongs(data: JsonObject): List<MediaMetadata> =
+        songs(data.rows("song_list", "songs", "songlist", "list")).take(KugouConcept.DAILY_RECOMMEND_LIMIT)
     fun playlist(item: JsonObject): KugouCollection? {
         val id = item.text("global_collection_id", "GlobalCollectionId", "GlobalCollectionID", "gid", "Gid")
         if (id.isBlank()) return null

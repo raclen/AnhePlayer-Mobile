@@ -5,9 +5,12 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.media3.common.C
+import androidx.media3.common.Player
 import com.dd3boh.outertune.constants.ShuffleModeKey
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.models.MultiQueueObject
+import com.dd3boh.outertune.source.kugou.KUGOU_CONCEPT_SOURCE
+import com.dd3boh.outertune.source.kugou.KugouRadioMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -17,6 +20,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -164,6 +168,105 @@ class QueuePlaybackOrderTest {
             assertEquals(enabled, queue.shuffled)
             assertEquals("b", queue.getCurrentSong()?.id)
         }
+    }
+
+    @Test fun `shouldAutoLoadKugouRadio triggers only on last two songs of active concept radio`() {
+        assertNull(
+            shouldAutoLoadKugouRadio(
+                autoLoadMoreEnabled = true,
+                playWhenReady = true,
+                isBroadcastRadioSelected = false,
+                transitionReason = Player.MEDIA_ITEM_TRANSITION_REASON_AUTO,
+                mediaItemCount = 5,
+                currentMediaItemIndex = 2,
+                playlistId = KugouRadioMode.HEART.playlistId,
+                title = KugouRadioMode.HEART.title,
+                currentSource = KUGOU_CONCEPT_SOURCE,
+            )
+        )
+        listOf(3, 4).forEach { index ->
+            KugouRadioMode.entries.forEach { mode ->
+                assertEquals(
+                    mode,
+                    shouldAutoLoadKugouRadio(
+                        autoLoadMoreEnabled = true,
+                        playWhenReady = true,
+                        isBroadcastRadioSelected = false,
+                        transitionReason = Player.MEDIA_ITEM_TRANSITION_REASON_AUTO,
+                        mediaItemCount = 5,
+                        currentMediaItemIndex = index,
+                        playlistId = mode.playlistId,
+                        title = mode.title,
+                        currentSource = KUGOU_CONCEPT_SOURCE,
+                    )
+                )
+            }
+        }
+        assertNull(
+            shouldAutoLoadKugouRadio(
+                autoLoadMoreEnabled = true,
+                playWhenReady = false,
+                isBroadcastRadioSelected = false,
+                transitionReason = Player.MEDIA_ITEM_TRANSITION_REASON_AUTO,
+                mediaItemCount = 5,
+                currentMediaItemIndex = 4,
+                playlistId = KugouRadioMode.HEART.playlistId,
+                title = KugouRadioMode.HEART.title,
+                currentSource = KUGOU_CONCEPT_SOURCE,
+            )
+        )
+        assertNull(
+            shouldAutoLoadKugouRadio(
+                autoLoadMoreEnabled = true,
+                playWhenReady = true,
+                isBroadcastRadioSelected = false,
+                transitionReason = Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT,
+                mediaItemCount = 5,
+                currentMediaItemIndex = 4,
+                playlistId = KugouRadioMode.HEART.playlistId,
+                title = KugouRadioMode.HEART.title,
+                currentSource = KUGOU_CONCEPT_SOURCE,
+            )
+        )
+        assertNull(
+            shouldAutoLoadKugouRadio(
+                autoLoadMoreEnabled = true,
+                playWhenReady = true,
+                isBroadcastRadioSelected = false,
+                transitionReason = Player.MEDIA_ITEM_TRANSITION_REASON_AUTO,
+                mediaItemCount = 5,
+                currentMediaItemIndex = 4,
+                playlistId = null,
+                title = "每日推荐",
+                currentSource = KUGOU_CONCEPT_SOURCE,
+            )
+        )
+    }
+
+    @Test fun `appendRadioSongs deduplicates and preserves order in normal and shuffled queues`() {
+        val initial = (1..5).map { song("s$it") }
+        val q = MultiQueueObject(1, KugouRadioMode.HEART.title, initial.mapIndexed { i, s -> s.copy(shuffleIndex = i) }.toMutableList(), queuePos = 3, index = 0, playlistId = KugouRadioMode.HEART.playlistId)
+        val appended = q.appendRadioSongs(listOf(song("s4"), song("s6"), song("s7"), song("s6")))
+
+        assertEquals(listOf("s6", "s7"), appended.map { it.id })
+        assertEquals((1..7).map { "s$it" }, q.queue.map { it.id })
+        assertEquals((0..6).toList(), q.queue.map { it.shuffleIndex })
+        assertEquals(3, q.queuePos)
+
+        // 随机模式下新歌也应接在当前播放顺序末尾，退出随机后仍保留在队尾。
+        q.applyPlaybackOrder(true, QueueStartOrder.SELECTED, Random(8))
+        val beforeAppendShuffled = q.getCurrentQueueShuffled().map { it.id }
+        val appendedInShuffle = q.appendRadioSongs(listOf(song("s8"), song("s9")))
+        assertEquals(listOf("s8", "s9"), appendedInShuffle.map { it.id })
+        assertEquals(beforeAppendShuffled + listOf("s8", "s9"), q.getCurrentQueueShuffled().map { it.id })
+        assertTrue(q.applyPlaybackOrder(false))
+        assertEquals((1..9).map { "s$it" }, q.getCurrentQueueShuffled().map { it.id })
+    }
+
+    @Test fun `selectNewRadioSongs avoids recent window when older tracks repeat`() {
+        val existing = (1..12).map { song("s$it") }
+        val fallback = selectNewRadioSongs(existing, listOf(song("s1"), song("s2"), song("s11"), song("s12")), recentWindow = 10)
+        assertEquals(listOf("s1", "s2"), fallback.map { it.id })
     }
 
     private fun song(id: String) = MediaMetadata(id, id, emptyList(), 180, genre = null)

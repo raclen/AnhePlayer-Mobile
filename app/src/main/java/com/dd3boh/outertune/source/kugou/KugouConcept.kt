@@ -36,6 +36,7 @@ import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 
 object KugouConcept {
+    internal const val DAILY_RECOMMEND_LIMIT = 30
     private const val TAG = "KugouConcept"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val accountMutex = Mutex()
@@ -411,7 +412,7 @@ object KugouConcept {
         val radio = async { if (!session.loggedIn) emptyList() else part("radio", emptyList()) { radioSongs(mode) } }
         val daily = async { if (!session.loggedIn) emptyList() else part("daily", emptyList()) {
             val data = api.request("/everyday_song_recommend", query = mapOf("platform" to "ios"), post = true, router = "everydayrec.service.kugou.com").obj("data")
-            KugouParser.songs(data.rows("song_list", "songs", "songlist", "list")).take(24)
+            KugouParser.dailySongs(data)
         } }
         val playlists = async { part("playlists", emptyList()) { getPlaylists().collections.take(6) } }
         val ranks = async { part("ranks", emptyList()) { getRanks().take(3).map { it.copy(songs = getCollectionSongs(KugouCollectionType.RANK, it.id).songs.take(3)) } } }

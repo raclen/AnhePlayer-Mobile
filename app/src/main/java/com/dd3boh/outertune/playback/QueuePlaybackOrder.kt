@@ -1,8 +1,10 @@
 package com.dd3boh.outertune.playback
 
 import androidx.media3.common.C
+import androidx.media3.common.Player
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.models.MultiQueueObject
+import com.dd3boh.outertune.source.kugou.KugouRadioMode
 import kotlin.random.Random
 
 internal enum class QueueStartOrder {
@@ -67,4 +69,47 @@ internal fun List<MediaMetadata>.findNewQueueEntries(incoming: List<MediaMetadat
             false
         }
     }
+}
+
+internal fun selectNewRadioSongs(
+    existingQueue: List<MediaMetadata>,
+    incoming: List<MediaMetadata>,
+    recentWindow: Int = 10,
+): List<MediaMetadata> {
+    if (incoming.isEmpty()) return emptyList()
+    val distinctIncoming = incoming.distinctBy { it.id }
+    val allIds = existingQueue.mapTo(HashSet(existingQueue.size)) { it.id }
+    val strictlyNew = distinctIncoming.filter { it.id !in allIds }
+    if (strictlyNew.isNotEmpty()) return strictlyNew
+    // 长时间收听后若整批曲目都曾在早先出现，至少避开最近几首避免原地重复。
+    val recentIds = existingQueue.takeLast(recentWindow).mapTo(HashSet(recentWindow)) { it.id }
+    return distinctIncoming.filter { it.id !in recentIds }
+}
+
+internal fun MultiQueueObject.appendRadioSongs(incoming: List<MediaMetadata>): List<MediaMetadata> {
+    val fresh = selectNewRadioSongs(queue, incoming)
+    if (fresh.isEmpty()) return emptyList()
+    val baseIndex = (queue.maxOfOrNull { it.shuffleIndex }?.plus(1) ?: 0).coerceAtLeast(queue.size)
+    val entries = fresh.mapIndexed { index, song -> song.copy(shuffleIndex = baseIndex + index) }
+    queue.addAll(entries)
+    return entries
+}
+
+internal fun shouldAutoLoadKugouRadio(
+    autoLoadMoreEnabled: Boolean,
+    playWhenReady: Boolean,
+    isBroadcastRadioSelected: Boolean,
+    transitionReason: Int,
+    mediaItemCount: Int,
+    currentMediaItemIndex: Int,
+    playlistId: String?,
+    title: String?,
+    currentSource: String?,
+    prefetchRemaining: Int = 2,
+): KugouRadioMode? {
+    if (!autoLoadMoreEnabled || !playWhenReady || isBroadcastRadioSelected) return null
+    if (transitionReason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) return null
+    if (mediaItemCount <= 0 || currentMediaItemIndex < 0) return null
+    if (mediaItemCount - currentMediaItemIndex > prefetchRemaining) return null
+    return KugouRadioMode.fromQueue(playlistId, title, currentSource)
 }

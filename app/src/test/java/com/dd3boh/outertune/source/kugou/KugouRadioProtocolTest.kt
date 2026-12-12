@@ -2,8 +2,11 @@ package com.dd3boh.outertune.source.kugou
 
 import com.dd3boh.outertune.db.entities.Song
 import com.dd3boh.outertune.models.toMediaMetadata
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okio.Buffer
 import org.junit.Assert.*
 import org.junit.Test
@@ -137,5 +140,24 @@ class KugouRadioProtocolTest {
             // 同一首歌可出现在每日推荐；歌曲来源本身不能充当电台队列标记。
             assertNull(KugouRadioMode.fromQueue("kgc_daily", "每日推荐", restored.source))
         }
+    }
+
+    @Test fun `daily recommendation keeps up to 30 songs matching official count`() {
+        val rows = (1..35).map { index ->
+            val songHash = index.toString().padStart(32, '0')
+            buildJsonObject {
+                put("hash", songHash)
+                put("songname", "每日推荐 $index")
+                put("singername", "歌手 $index")
+                put("time_length", 180)
+            }
+        }
+        val data = buildJsonObject {
+            put("song_list", JsonArray(rows))
+        }
+        val songs = KugouParser.dailySongs(data)
+        assertEquals(30, songs.size)
+        assertEquals("每日推荐 1", songs.first().title)
+        assertEquals("每日推荐 30", songs.last().title)
     }
 }

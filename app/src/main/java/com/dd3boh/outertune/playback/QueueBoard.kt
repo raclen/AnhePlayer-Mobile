@@ -12,6 +12,7 @@ import android.util.Log
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.util.fastForEachIndexed
 import androidx.media3.common.C
+import androidx.media3.common.Player
 import com.dd3boh.outertune.constants.PersistentQueueKey
 import com.dd3boh.outertune.constants.QUEUE_DEBUG
 import com.dd3boh.outertune.db.entities.QueueEntity
@@ -54,6 +55,9 @@ class QueueBoard(
 
     private var masterIndex: Int // current queue index
     var detachedHead = false
+    var queueRevision: Long = 0L
+        private set
+    private var lastLoadedQueue: MultiQueueObject? = null
 
     init {
         if (maxQueues < 0) {
@@ -173,6 +177,7 @@ class QueueBoard(
                 match.shuffled = false
 
                 match.playlistId = continuationEndpoint
+                queueRevision++
 
                 if (saveToDb) saveQueueSongs(match)
                 return match
@@ -249,12 +254,46 @@ class QueueBoard(
                 continuationEndpoint
             )
             masterQueues.add(newQueue)
+            queueRevision++
 
             if (saveToDb) saveQueueSongs(newQueue)
             return newQueue
         }
     }
 
+
+    /**
+     * 将自动续播的新歌曲追加到当前队列末尾并同步到播放器，不中断当前播放。
+     */
+    fun appendToCurrentQueue(
+        expectedQueue: MultiQueueObject,
+        mediaList: List<MediaMetadata>,
+        saveToDb: Boolean = true,
+    ): List<MediaMetadata> {
+        if (getCurrentQueue() !== expectedQueue) return emptyList()
+        val oldSize = expectedQueue.getSize()
+        val appended = expectedQueue.appendRadioSongs(mediaList)
+        if (appended.isEmpty()) return emptyList()
+
+        if (player.player.mediaItemCount == oldSize) {
+            val endedAtTail = player.player.playbackState == Player.STATE_ENDED &&
+                player.player.playWhenReady &&
+                oldSize > 0 &&
+                player.player.currentMediaItemIndex == oldSize - 1
+            player.player.addMediaItems(appended.map { it.toMediaItem() })
+            if (endedAtTail) {
+                player.player.seekToDefaultPosition(oldSize)
+                player.player.prepare()
+            }
+        } else {
+            loadQueue(expectedQueue, shouldResume = true, QueueStartOrder.RESTORE)
+        }
+
+        if (saveToDb) {
+            saveQueueSongs(expectedQueue)
+        }
+        return appended
+    }
 
     /**
      * Add songs to end of CURRENT QUEUE & update it in the player
@@ -361,6 +400,7 @@ class QueueBoard(
         val match = masterQueues.firstOrNull { it.title == item.title }
         if (match != null) {
             masterQueues.remove(match)
+            queueRevision++
             if (masterQueues.isNotEmpty()) {
                 masterIndex -= 1
             } else {
@@ -563,8 +603,17 @@ class QueueBoard(
         )
 
         if (item == null || item.queue.isEmpty()) {
+            if (lastLoadedQueue != null) {
+                lastLoadedQueue = null
+                queueRevision++
+            }
             player.player.setMediaItems(ArrayList())
             return null
+        }
+
+        if (item !== lastLoadedQueue) {
+            lastLoadedQueue = item
+            queueRevision++
         }
 
         val queuePos = prepareQueueForPlayback(item, startOrder)

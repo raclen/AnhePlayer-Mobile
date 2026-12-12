@@ -183,6 +183,9 @@ class MusicService : MediaLibraryService(),
     private val offloadScope = CoroutineScope(playerCoroutine)
     private var audioFocusJob: Job? = null
     private var queueLoadJob: Job? = null
+    private var kugouRadioAutoLoadJob: Job? = null
+    private var kugouRadioActiveLoadKey: KugouRadioLoadKey? = null
+    private var kugouRadioLastAttempt: KugouRadioAutoLoadState? = null
     private var networkWatchJob: Job? = null
 
     // Critical player components
@@ -262,6 +265,22 @@ class MusicService : MediaLibraryService(),
     private class OnlineAttempt(val target: MusicTarget, now: Long, position: Long) {
         val progress = OnlinePlaybackProgress(now, position)
     }
+
+    private data class KugouRadioLoadKey(
+        val queueId: Long,
+        val queueRevision: Long,
+        val mode: com.dd3boh.outertune.source.kugou.KugouRadioMode,
+    )
+
+    private data class KugouRadioAutoLoadState(
+        val queueId: Long,
+        val queueRevision: Long,
+        val mode: com.dd3boh.outertune.source.kugou.KugouRadioMode,
+        val queueSize: Int,
+        val currentIndex: Int,
+        val completedAtMs: Long,
+        val addedCount: Int,
+    )
 
     private var onlineAttempt: OnlineAttempt? = null
     private var musicWatchdog: Job? = null
@@ -411,6 +430,9 @@ class MusicService : MediaLibraryService(),
                 if (account.status != com.dd3boh.outertune.source.kugou.KugouAccountStatus.RESTORING) {
                     if (restoredAccountObserved && previousAccount != account.userId) {
                         AppLogManager.i(TAG, "酷狗账号变化，清空概念版播放缓存")
+                        kugouRadioAutoLoadJob?.cancel()
+                        kugouRadioActiveLoadKey = null
+                        kugouRadioLastAttempt = null
                         conceptStreams.clear()
                         conceptRetries.clear()
                         if (com.dd3boh.outertune.source.SourceCapabilities.isConcept(currentMediaMetadata.value?.source)) {
@@ -420,6 +442,9 @@ class MusicService : MediaLibraryService(),
                     if (account.status == com.dd3boh.outertune.source.kugou.KugouAccountStatus.EXPIRED &&
                         com.dd3boh.outertune.source.SourceCapabilities.isConcept(currentMediaMetadata.value?.source)) {
                         AppLogManager.i(TAG, "酷狗登录已失效，停止概念版播放")
+                        kugouRadioAutoLoadJob?.cancel()
+                        kugouRadioActiveLoadKey = null
+                        kugouRadioLastAttempt = null
                         conceptStreams.clear()
                         player.stop()
                     }
@@ -581,6 +606,9 @@ class MusicService : MediaLibraryService(),
     ) {
         if (playWhenReady) playbackHandoff.selectMusic()
         queueLoadJob?.cancel()
+        kugouRadioAutoLoadJob?.cancel()
+        kugouRadioActiveLoadKey = null
+        kugouRadioLastAttempt = null
         if (!qbInit.value) {
             runBlocking(Dispatchers.IO) {
                 initQueue()
@@ -1236,15 +1264,126 @@ class MusicService : MediaLibraryService(),
                 (attempt?.progress?.hasPlayed != true || attempt.progress.refreshing)
             ) player.stop()
         }
-        if (playWhenReady && player.playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST &&
+        if (playWhenReady && player.playWhenReady &&
             player.currentMediaItem != null
         ) {
-            playbackHandoff.selectMusic()
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
+                playbackHandoff.selectMusic()
+            }
+            if (!playbackHandoff.isRadioSelected) {
+                maybeAutoLoadKugouRadio()
+            }
+        }
+    }
+
+    private fun maybeAutoLoadKugouRadio(reason: Int = Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+        if (isShuttingDownForExit || queueLoadJob?.isActive == true) return
+        val board = queueBoard.value
+        val queue = board.getCurrentQueue() ?: return
+        val count = player.mediaItemCount
+        val index = player.currentMediaItemIndex
+        val mode = shouldAutoLoadKugouRadio(
+            autoLoadMoreEnabled = dataStore.get(AutoLoadMoreKey, true),
+            playWhenReady = player.playWhenReady,
+            isBroadcastRadioSelected = playbackHandoff.isRadioSelected,
+            transitionReason = reason,
+            mediaItemCount = count,
+            currentMediaItemIndex = index,
+            playlistId = queue.playlistId,
+            title = queue.title,
+            currentSource = player.currentMetadata?.source,
+            prefetchRemaining = KUGOU_RADIO_PREFETCH_REMAINING,
+        ) ?: return
+        if (com.dd3boh.outertune.source.kugou.KugouConcept.accountState.value.status !=
+            com.dd3boh.outertune.source.kugou.KugouAccountStatus.SIGNED_IN
+        ) return
+
+        val revision = board.queueRevision
+        val queueSize = queue.getSize()
+        val loadKey = KugouRadioLoadKey(queue.id, revision, mode)
+        if (kugouRadioAutoLoadJob?.isActive == true) {
+            if (kugouRadioActiveLoadKey == loadKey) return
+            kugouRadioAutoLoadJob?.cancel()
+        }
+        val lastAttempt = kugouRadioLastAttempt
+        val nowMs = SystemClock.elapsedRealtime()
+        if (lastAttempt != null &&
+            lastAttempt.queueId == queue.id &&
+            lastAttempt.queueRevision == revision &&
+            lastAttempt.mode == mode &&
+            lastAttempt.queueSize == queueSize &&
+            lastAttempt.currentIndex == index &&
+            lastAttempt.addedCount == 0 &&
+            nowMs - lastAttempt.completedAtMs in 0 until KUGOU_RADIO_RETRY_COOLDOWN_MS
+        ) {
+            return
+        }
+
+        val sessionVersion = com.dd3boh.outertune.source.kugou.KugouConcept.sessionVersion.value
+        val initialExistingIds = queue.queue.mapTo(HashSet(queue.queue.size)) { it.id }
+        kugouRadioActiveLoadKey = loadKey
+        kugouRadioAutoLoadJob = scope.launch {
+            var addedCount = 0
+            try {
+                val fetched = withContext(Dispatchers.IO) {
+                    com.dd3boh.outertune.source.kugou.KugouConcept.radioSongs(mode)
+                }
+                val candidateNew = fetched.distinctBy { it.id }.filter { it.id !in initialExistingIds }
+                val songsToInsert = candidateNew.ifEmpty { fetched.distinctBy { it.id } }
+                if (songsToInsert.isNotEmpty()) {
+                    withContext(Dispatchers.IO) {
+                        songsToInsert.forEach { database.insert(it) }
+                    }
+                }
+                ensureActive()
+                val stillValid = !isShuttingDownForExit &&
+                    board === queueBoard.value &&
+                    board.getCurrentQueue() === queue &&
+                    board.queueRevision == revision &&
+                    queueLoadJob?.isActive != true &&
+                    com.dd3boh.outertune.source.kugou.KugouConcept.sessionVersion.value == sessionVersion &&
+                    com.dd3boh.outertune.source.kugou.KugouConcept.accountState.value.status ==
+                        com.dd3boh.outertune.source.kugou.KugouAccountStatus.SIGNED_IN &&
+                    com.dd3boh.outertune.source.kugou.KugouRadioMode.fromQueue(
+                        queue.playlistId,
+                        queue.title,
+                        player.currentMetadata?.source,
+                    ) == mode &&
+                    player.mediaItemCount > 0 &&
+                    player.currentMediaItemIndex >= 0 &&
+                    player.mediaItemCount - player.currentMediaItemIndex <= KUGOU_RADIO_PREFETCH_REMAINING
+                if (stillValid && songsToInsert.isNotEmpty()) {
+                    val appended = board.appendToCurrentQueue(queue, songsToInsert)
+                    addedCount = appended.size
+                    if (addedCount > 0) {
+                        AppLogManager.i(TAG, "酷狗${mode.title}已自动追加 $addedCount 首推荐歌曲")
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLogManager.w(TAG, "酷狗${mode.title}自动加载更多歌曲失败：${e.message ?: "未知原因"}")
+            } finally {
+                kugouRadioLastAttempt = KugouRadioAutoLoadState(
+                    queueId = queue.id,
+                    queueRevision = revision,
+                    mode = mode,
+                    queueSize = queueSize,
+                    currentIndex = index,
+                    completedAtMs = SystemClock.elapsedRealtime(),
+                    addedCount = addedCount,
+                )
+                if (kugouRadioAutoLoadJob === coroutineContext[Job]) {
+                    kugouRadioActiveLoadKey = null
+                    kugouRadioAutoLoadJob = null
+                }
+            }
         }
     }
 
     private fun pauseForRadio() {
         queueLoadJob?.cancel()
+        kugouRadioAutoLoadJob?.cancel()
         player.pause()
         clearNetworkWait()
         cancelMusicWatchdog()
@@ -1272,19 +1411,11 @@ class MusicService : MediaLibraryService(),
             player.prepare()
         }
 
-        // Auto load more songs
-        val q = queueBoard.value.getCurrentQueue()
-        val songCount = q?.getSize() ?: -1
-        if (dataStore.get(AutoLoadMoreKey, true) &&
-            reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT &&
-            player.mediaItemCount - player.currentMediaItemIndex <= 5 &&
-            false
-        ) {
-        }
-
         // 清空播放器的空媒体回调不能在最终保存后把歌曲索引和队列顺序写回旧值。
+        val q = queueBoard.value.getCurrentQueue()
         if (mediaItem != null) {
             queueBoard.value.setCurrQueuePosIndex(player.currentMediaItemIndex)
+            maybeAutoLoadKugouRadio(reason)
         }
 
         // reshuffle queue when shuffle AND repeat all are enabled
@@ -1447,6 +1578,7 @@ class MusicService : MediaLibraryService(),
         networkWatchJob?.cancel()
         audioFocusJob?.cancel()
         queueLoadJob?.cancel()
+        kugouRadioAutoLoadJob?.cancel()
 
         player.playWhenReady = false
         player.pause()
@@ -1474,6 +1606,7 @@ class MusicService : MediaLibraryService(),
         if (::connectivityObserver.isInitialized) connectivityObserver.unregister()
         audioFocusJob?.cancel()
         queueLoadJob?.cancel()
+        kugouRadioAutoLoadJob?.cancel()
         deInitQueue()
 
         if (::equalizerController.isInitialized) {
@@ -1523,6 +1656,8 @@ class MusicService : MediaLibraryService(),
         const val CHUNK_LENGTH = 512 * 1024L
 
         const val COMMAND_GET_BINDER = "GET_BINDER"
+        private const val KUGOU_RADIO_PREFETCH_REMAINING = 2
+        private const val KUGOU_RADIO_RETRY_COOLDOWN_MS = 10_000L
     }
 }
 
