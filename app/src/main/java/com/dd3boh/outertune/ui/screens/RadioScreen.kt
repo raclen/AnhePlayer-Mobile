@@ -915,7 +915,7 @@ private fun RadioRegionDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Surface(
-            modifier = Modifier.padding(vertical = 16.dp).widthIn(max = 760.dp).fillMaxWidth().heightIn(max = 700.dp),
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp).widthIn(max = 600.dp).fillMaxWidth().heightIn(max = 700.dp),
             shape = RoundedCornerShape(24.dp),
             color = palette.background,
             tonalElevation = 6.dp,

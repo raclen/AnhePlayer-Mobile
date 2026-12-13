@@ -60,6 +60,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.dd3boh.outertune.ui.dialog.StandardDialogProperties
+import com.dd3boh.outertune.ui.dialog.standardDialogModifier
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -296,6 +298,8 @@ fun NeteaseRecommendScreen(
         // 退出登录二次确认对话框
         if (showLogoutConfirm) {
             AlertDialog(
+                modifier = Modifier.standardDialogModifier(),
+                properties = StandardDialogProperties,
                 onDismissRequest = { showLogoutConfirm = false },
                 title = { Text("退出登录") },
                 text = { Text("确定要退出当前网易云音乐账号吗？退出后将无法查看账号歌单和专属推荐。") },

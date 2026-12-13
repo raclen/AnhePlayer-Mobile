@@ -159,6 +159,8 @@ import com.dd3boh.outertune.ui.component.MainNavigationDrawer
 import com.dd3boh.outertune.ui.component.MainNavigationTopBar
 import com.dd3boh.outertune.ui.component.AppUpdatePrompt
 import com.dd3boh.outertune.ui.component.PlaybackErrorDialog
+import com.dd3boh.outertune.ui.dialog.StandardDialogProperties
+import com.dd3boh.outertune.ui.dialog.standardDialogModifier
 import com.dd3boh.outertune.ui.component.shimmer.ShimmerTheme
 import com.dd3boh.outertune.ui.menu.BottomSheetMenu
 import com.dd3boh.outertune.ui.menu.MenuState
@@ -1281,6 +1283,8 @@ class MainActivity : ComponentActivity() {
 
                             if (showExitConfirmDialog) {
                                 AlertDialog(
+                                    modifier = Modifier.standardDialogModifier(),
+                                    properties = StandardDialogProperties,
                                     onDismissRequest = { showExitConfirmDialog = false },
                                     title = { Text(stringResource(R.string.exit_app_confirm_title)) },
                                     text = { Text(stringResource(R.string.exit_app_confirm_message)) },

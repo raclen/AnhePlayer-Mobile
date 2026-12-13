@@ -51,6 +51,8 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.dd3boh.outertune.ui.dialog.StandardDialogProperties
+import com.dd3boh.outertune.ui.dialog.standardDialogModifier
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -192,6 +194,8 @@ internal fun QishuiMusicScreen(
         }
     }
     if (logoutOpen) AlertDialog(
+        modifier = Modifier.standardDialogModifier(),
+        properties = StandardDialogProperties,
         onDismissRequest = { logoutOpen = false },
         title = { Text("退出汽水账号？") },
         text = { Text("退出后本机不再显示该账号的资料和歌单，汽水歌曲搜索不受影响。") },

@@ -98,6 +98,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/** 统一弹窗窗口属性，禁用平台默认宽度以保证一致的水平边距与最大宽度约束。 */
+internal val StandardDialogProperties = DialogProperties(usePlatformDefaultWidth = false)
+
+/** 统一弹窗外边距与最大宽度限制，避免手机端铺满全宽或平板端过宽。 */
+internal fun Modifier.standardDialogModifier(maxWidth: Dp = 460.dp): Modifier =
+    this.padding(24.dp).widthIn(max = maxWidth)
+
 @Composable
 fun DefaultDialog(
     onDismiss: () -> Unit,
@@ -110,10 +117,10 @@ fun DefaultDialog(
 ) {
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = StandardDialogProperties
     ) {
         Surface(
-            modifier = Modifier.padding(24.dp),
+            modifier = Modifier.standardDialogModifier(maxWidth = 520.dp),
             shape = AlertDialogDefaults.shape,
             color = AlertDialogDefaults.containerColor,
             tonalElevation = AlertDialogDefaults.TonalElevation
@@ -177,13 +184,13 @@ fun ListDialog(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     title: String? = null,
-    maxWidth: Dp = Dp.Unspecified,
+    maxWidth: Dp = 560.dp,
     showCancelButton: Boolean = false,
     content: LazyListScope.() -> Unit,
 ) {
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = StandardDialogProperties
     ) {
         Surface(
             modifier = Modifier
@@ -334,6 +341,8 @@ fun ActionPromptDialog(
     content: @Composable ColumnScope.() -> Unit = {}
 ) = BasicAlertDialog(
     onDismissRequest = { onDismiss() },
+    modifier = Modifier.standardDialogModifier(maxWidth = 520.dp),
+    properties = StandardDialogProperties,
     content = {
         Column(
             modifier = Modifier
@@ -341,7 +350,7 @@ fun ActionPromptDialog(
                     MaterialTheme.colorScheme.background,
                     RoundedCornerShape(DialogCornerRadius)
                 )
-                .fillMaxWidth(0.8f)
+                .fillMaxWidth()
                 .padding(16.dp)
         ) {
             Column(
@@ -416,6 +425,8 @@ fun CounterDialog(
     onCancel: (() -> Unit)? = null,
 ) = BasicAlertDialog(
     onDismissRequest = { onDismiss() },
+    modifier = Modifier.standardDialogModifier(maxWidth = 460.dp),
+    properties = StandardDialogProperties,
     content = {
         val tempValue = rememberSaveable {
             mutableIntStateOf(initialValue)
@@ -426,7 +437,7 @@ fun CounterDialog(
                     MaterialTheme.colorScheme.background,
                     RoundedCornerShape(DialogCornerRadius)
                 )
-                .fillMaxWidth(0.8f)
+                .fillMaxWidth()
                 .padding(16.dp)
                 .verticalScroll(rememberScrollState())
         ) {
@@ -557,7 +568,8 @@ fun DetailsDialog(
     val storedFormat = currentFormat.takeUnless { isDownloaded }
 
     AlertDialog(
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.standardDialogModifier(maxWidth = 560.dp),
+        properties = StandardDialogProperties,
         onDismissRequest = { setVisibility(false) },
         icon = {
             Icon(

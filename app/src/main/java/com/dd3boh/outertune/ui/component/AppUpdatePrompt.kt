@@ -17,6 +17,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dd3boh.outertune.R
+import com.dd3boh.outertune.ui.dialog.StandardDialogProperties
+import com.dd3boh.outertune.ui.dialog.standardDialogModifier
 import com.dd3boh.outertune.updates.AppRelease
 import com.dd3boh.outertune.updates.AppUpdateState
 import com.dd3boh.outertune.viewmodels.AppUpdateViewModel
@@ -45,6 +47,8 @@ fun AppUpdatePrompt(
     // 弹窗自身会夺走 Activity 的窗口焦点，因此焦点只用于决定何时首次展示。
     promptedRelease?.let { release ->
         AlertDialog(
+            modifier = Modifier.standardDialogModifier(),
+            properties = StandardDialogProperties,
             onDismissRequest = { promptedRelease = null },
             title = { Text(stringResource(R.string.app_update_found, release.version)) },
             text = {

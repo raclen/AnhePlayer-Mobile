@@ -41,6 +41,8 @@ fun PlaybackPathDialog(
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
+        modifier = Modifier.standardDialogModifier(),
+        properties = StandardDialogProperties,
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.playback_path)) },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.dismiss)) } },

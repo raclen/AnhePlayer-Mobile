@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -77,7 +78,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastSumBy
-import androidx.compose.ui.window.DialogProperties
 import androidx.media3.common.PlaybackParameters
 import androidx.navigation.NavController
 import com.dd3boh.outertune.LocalDatabase
@@ -97,6 +97,8 @@ import com.dd3boh.outertune.ui.dialog.ArtistDialog
 import com.dd3boh.outertune.ui.dialog.CoverMenuDialog
 import com.dd3boh.outertune.ui.dialog.DetailsDialog
 import com.dd3boh.outertune.ui.dialog.PlaybackPathDialog
+import com.dd3boh.outertune.ui.dialog.StandardDialogProperties
+import com.dd3boh.outertune.ui.dialog.standardDialogModifier
 import com.dd3boh.outertune.ui.utils.DeleteLocalSongsConfirmDialog
 import com.dd3boh.outertune.ui.utils.albumBrowseRoute
 import com.dd3boh.outertune.ui.utils.artistBrowseRoute
@@ -517,7 +519,8 @@ fun PitchTempoDialog(
     }
 
     AlertDialog(
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier.standardDialogModifier(),
+        properties = StandardDialogProperties,
         onDismissRequest = onDismiss,
         dismissButton = {
             TextButton(
@@ -575,7 +578,7 @@ fun <T> ValueAdjuster(
     modifier: Modifier = Modifier,
 ) {
     Row(
-        horizontalArrangement = Arrangement.spacedBy(24.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
     ) {
@@ -601,7 +604,7 @@ fun <T> ValueAdjuster(
             text = valueText(currentValue),
             style = MaterialTheme.typography.titleMedium,
             textAlign = TextAlign.Center,
-            modifier = Modifier.width(80.dp)
+            modifier = Modifier.widthIn(min = 64.dp)
         )
 
         IconButton(
@@ -640,9 +643,9 @@ fun SleepTimerDialog(
 
     AlertDialog(
         modifier = Modifier
-            .fillMaxWidth()
-            .padding(16.dp),
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+            .standardDialogModifier()
+            .fillMaxWidth(),
+        properties = StandardDialogProperties,
         onDismissRequest = onDismiss,
         icon = { Icon(imageVector = Icons.Rounded.Timer, contentDescription = null) },
         title = { Text(stringResource(R.string.sleep_timer)) },
