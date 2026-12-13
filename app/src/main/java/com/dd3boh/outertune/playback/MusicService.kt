@@ -82,6 +82,7 @@ import com.dd3boh.outertune.constants.AudioOffloadKey
 import com.dd3boh.outertune.constants.AutoLoadMoreKey
 import com.dd3boh.outertune.constants.ENABLE_FFMETADATAEX
 import com.dd3boh.outertune.constants.KeepAliveKey
+import com.dd3boh.outertune.constants.KugouPlaybackQualityKey
 import com.dd3boh.outertune.constants.MAX_PLAYER_CONSECUTIVE_ERR
 import com.dd3boh.outertune.constants.MaxQueuesKey
 import com.dd3boh.outertune.constants.MediaSessionConstants.CommandToggleLike
@@ -257,6 +258,7 @@ class MusicService : MediaLibraryService(),
     private data class ConceptStreamCache(
         val version: Long,
         val stream: com.dd3boh.outertune.source.kugou.KugouResolvedStream,
+        val quality: String,
         val candidate: Int = 0,
     )
     private val conceptStreams = java.util.concurrent.ConcurrentHashMap<String, ConceptStreamCache>()
@@ -852,11 +854,19 @@ class MusicService : MediaLibraryService(),
                 val account = com.dd3boh.outertune.source.kugou.KugouConcept.accountState.value
                 check(account.status == com.dd3boh.outertune.source.kugou.KugouAccountStatus.SIGNED_IN) { "请前往设置登录酷狗账号" }
                 val version = com.dd3boh.outertune.source.kugou.KugouConcept.sessionVersion.value
-                val existing = conceptStreams[mediaId]?.takeIf {
-                    it.version == version && it.stream.expiresAt > System.currentTimeMillis() + 10_000
+                val preferredQuality = com.dd3boh.outertune.source.kugou.KugouPlaybackProtocol.normalizeQuality(
+                    dataStore.get(KugouPlaybackQualityKey, com.dd3boh.outertune.source.kugou.KugouPlaybackProtocol.DEFAULT_QUALITY),
+                )
+                val sameSession = conceptStreams[mediaId]?.takeIf { it.version == version }
+                // 当前音频的后续字节请求沿用原音质；新一轮起播才应用偏好，避免混读不同编码文件。
+                val quality = com.dd3boh.outertune.source.kugou.KugouPlaybackProtocol.qualityForLoad(
+                    preferredQuality, sameSession?.quality, dataSpec.position,
+                )
+                val existing = sameSession?.takeIf {
+                    it.quality == quality && it.stream.expiresAt > System.currentTimeMillis() + 10_000
                 }
                 val cached = existing ?: runBlocking(Dispatchers.IO) {
-                    val stream = com.dd3boh.outertune.source.kugou.KugouConcept.resolveStream(conceptSong)
+                    val stream = com.dd3boh.outertune.source.kugou.KugouConcept.resolveStream(conceptSong, quality)
                     if (stream.access == com.dd3boh.outertune.source.kugou.KugouPlaybackAccess.PREVIEW) {
                         AppLogManager.i(TAG, "酷狗概念版歌曲仅有试听权限，mediaId=$mediaId")
                         scope.launch(Dispatchers.Main) {
@@ -865,7 +875,7 @@ class MusicService : MediaLibraryService(),
                             }
                         }
                     }
-                    ConceptStreamCache(stream.sessionVersion, stream)
+                    ConceptStreamCache(stream.sessionVersion, stream, quality)
                 }.also { conceptStreams[mediaId] = it }
                 check(cached.version == com.dd3boh.outertune.source.kugou.KugouConcept.sessionVersion.value) { "酷狗账号已变化，请重新播放" }
                 reportPlaybackPathLoad(dataSpec.uri, PlaybackPlatform.CONCEPT)

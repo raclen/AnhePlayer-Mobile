@@ -10,6 +10,38 @@ class KugouPlaybackProtocolTest {
     private val otherHash = "0123456789abcdef0123456789abcdef"
     private fun body(raw: String) = kugouJson.parseToJsonElement(raw) as JsonObject
 
+    @Test fun `playback quality maps to tracker values without changing song or account identity`() {
+        val session = KugouSession(guid = "test-device", userId = "test-user", token = "test-token")
+        val info = body("""{"hash":"$hash","album_id":"9007199254740993","album_audio_id":"9007199254740995"}""")
+        val standard = KugouPlaybackProtocol.query(info, session)
+        assertEquals("128", standard["quality"])
+        for ((quality, trackerValue) in mapOf("128k" to "128", "320k" to "320", "flac" to "flac")) {
+            val query = KugouPlaybackProtocol.query(info, session, quality)
+            assertEquals(trackerValue, query["quality"])
+            assertEquals(standard - "quality", query - "quality")
+            val request = KugouApi { session }.buildRequest("/v5/url", query, "", post = false,
+                router = "trackercdn.kugou.com", sessionOverride = session)
+            assertEquals(trackerValue, request.url.queryParameter("quality"))
+            assertEquals(session.token, request.url.queryParameter("token"))
+            assertEquals("https", request.url.scheme)
+        }
+    }
+
+    @Test fun `unknown and unverified concept qualities preserve the original default`() {
+        for (quality in listOf("", "invalid", "flac24bit", "320", "FLAC")) {
+            assertEquals("128k", KugouPlaybackProtocol.normalizeQuality(quality))
+            assertEquals("128", KugouPlaybackProtocol.query(body("""{"hash":"$hash"}"""), KugouSession(), quality)["quality"])
+        }
+        assertEquals(listOf("128k", "320k", "flac"), KugouPlaybackProtocol.supportedQualities)
+    }
+
+    @Test fun `quality changes apply at start but never mix later byte ranges`() {
+        assertEquals("flac", KugouPlaybackProtocol.qualityForLoad("flac", "128k", 0))
+        assertEquals("128k", KugouPlaybackProtocol.qualityForLoad("flac", "128k", 1024))
+        assertEquals("flac", KugouPlaybackProtocol.qualityForLoad("flac", null, 1024))
+        assertEquals("320k", KugouPlaybackProtocol.qualityForLoad("128k", "320k", 1))
+    }
+
     @Test fun `http only audio responses are playable without changing signed urls`() {
         val response = body("""{"status":1,"url":[" http://audio.example.test/song.mp3?sign=A%2Fb "]}""")
         assertEquals(listOf("http://audio.example.test/song.mp3?sign=A%2Fb"), KugouPlaybackProtocol.urls(response))

@@ -48,6 +48,8 @@ val LxSourceListKey = stringPreferencesKey("lxSourceList")
 val LxActiveSourceIdKey = stringPreferencesKey("lxActiveSourceId")
 val LxSourceQualityKey = stringPreferencesKey("lxSourceQuality")
 val DownloadQualityKey = stringPreferencesKey("downloadQuality")
+// 概念版直连不与洛雪播放或下载共用音质，默认仍保持原有的 128k。
+val KugouPlaybackQualityKey = stringPreferencesKey("kugouPlaybackQuality")
 
 /**
  * 电台

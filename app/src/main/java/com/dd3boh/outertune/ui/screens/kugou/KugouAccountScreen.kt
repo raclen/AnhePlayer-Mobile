@@ -76,6 +76,7 @@ import androidx.navigation.NavController
 import com.dd3boh.outertune.source.kugou.KugouAccountStatus
 import com.dd3boh.outertune.source.kugou.KugouClaimStatus
 import com.dd3boh.outertune.source.kugou.KugouConcept
+import com.dd3boh.outertune.ui.screens.settings.KugouPlaybackQualityPreference
 import com.dd3boh.outertune.viewmodels.KugouAccountViewModel
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
@@ -267,7 +268,7 @@ fun KugouAccountScreen(
                 state.error?.let { KugouMessage(it, isError = true) }
             }
             item("vip") {
-                KugouSectionTitle("每日 VIP 权益")
+                KugouSectionTitle("每日畅听 VIP 权益")
                 KugouCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                   Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (signedIn) {
@@ -276,7 +277,7 @@ fun KugouAccountScreen(
                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("每日自动检查领取", style = MaterialTheme.typography.titleSmall)
-                            Text("仅领取官方当日可领的免费权益", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("仅领取官方当日可领的畅听 VIP，不自动升级概念版 VIP", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(
                             checked = account.autoClaimVip, onCheckedChange = viewModel::setAutoClaim,
@@ -294,12 +295,29 @@ fun KugouAccountScreen(
                         onClick = viewModel::claimVip,
                         enabled = signedIn && !state.busy && !state.polling && account.claimStatus != KugouClaimStatus.CHECKING,
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                    ) { Text("立即检查领取") }
+                    ) { Text("检查领取畅听 VIP") }
+                    Text(
+                        "畅听 VIP 与概念版 VIP 是不同权益。概念版 VIP 的广告升级请在官方客户端按实际条件完成，本应用不代做广告任务；播放音质仍由官方账号权益决定。",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     Text(
                         "后台检查可能受省电、断网或强制停止影响；下次打开时补检查当日权益，不追补过期奖励。",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                   }
+                }
+            }
+            item("playback_quality") {
+                KugouSectionTitle("播放音质")
+                KugouCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                    Column {
+                        KugouPlaybackQualityPreference()
+                        Text(
+                            "新偏好在下次起播时生效，不改变当前歌曲的后续音频字节请求。仅选择音质不会提升账号权限；下载请使用歌曲菜单中的「使用洛雪下载」，音质在设置首页单独选择。",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
+                    }
                 }
             }
             item("account_actions") {

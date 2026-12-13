@@ -233,7 +233,11 @@ fun HistoryScreen(
                             onValueUpdate = { filter ->
                                 if (filter != SongFilter.RECENT) {
                                     songFilter = filter
-                                    navController.popBackStack()
+                                    // 筛选快捷入口固定打开本地音乐，不能把上一页或启动首页当成目标。
+                                    navController.navigate(Screens.Songs.route) {
+                                        popUpTo("history") { inclusive = true }
+                                        launchSingleTop = true
+                                    }
                                 }
                             },
                             modifier = Modifier.weight(1f),

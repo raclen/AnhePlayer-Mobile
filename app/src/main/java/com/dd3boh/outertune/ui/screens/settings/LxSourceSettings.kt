@@ -24,7 +24,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.ButtonDefaults
@@ -55,11 +54,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.dd3boh.outertune.LocalSnackbarHostState
-import com.dd3boh.outertune.constants.DownloadQualityKey
 import com.dd3boh.outertune.constants.LxActiveSourceIdKey
 import com.dd3boh.outertune.constants.LxSourceListKey
 import com.dd3boh.outertune.constants.LxSourceNameKey
-import com.dd3boh.outertune.constants.LxSourceQualityKey
 import com.dd3boh.outertune.constants.LxSourceScriptKey
 import com.dd3boh.outertune.constants.TopBarInsets
 import com.dd3boh.outertune.source.lx.LxSourceInstaller
@@ -90,8 +87,6 @@ fun LxSourceSettings(
     val (activeSourceId, onActiveSourceIdChange) = rememberPreference(LxActiveSourceIdKey, "")
     val (legacyScript, onLegacyScriptChange) = rememberPreference(LxSourceScriptKey, "")
     val (legacyName, onLegacyNameChange) = rememberPreference(LxSourceNameKey, "")
-    val (quality, onQualityChange) = rememberPreference(LxSourceQualityKey, "320k")
-    val (downloadQuality, onDownloadQualityChange) = rememberPreference(DownloadQualityKey, "320k")
 
     var showUrlDialog by remember { mutableStateOf(false) }
     var isDownloading by remember { mutableStateOf(false) }
@@ -331,32 +326,7 @@ fun LxSourceSettings(
         PreferenceGroupTitle(title = "音质偏好")
 
         ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-            SettingsListPreference(
-                title = { Text("默认音质") },
-                icon = { Icon(Icons.Rounded.HighQuality, null) },
-                selectedValue = quality,
-                values = listOf("128k", "320k", "flac", "flac24bit"),
-                valueText = { it },
-                onValueSelected = onQualityChange,
-                isEnabled = true,
-            )
-            SettingsListPreference(
-                title = { Text("下载音质") },
-                icon = { Icon(Icons.Rounded.HighQuality, null) },
-                selectedValue = downloadQuality,
-                values = listOf("128k", "320k", "flac", "flac24bit"),
-                valueText = {
-                    when (it) {
-                        "128k" -> "低品质（128k / MP3）"
-                        "320k" -> "标准（320k / MP3）"
-                        "flac" -> "高品质（FLAC）"
-                        "flac24bit" -> "无损 Hi-Res（FLAC 24bit）"
-                        else -> it
-                    }
-                },
-                onValueSelected = onDownloadQualityChange,
-                isEnabled = true,
-            )
+            AudioQualityPreferences(includeKugou = false)
         }
     }
 

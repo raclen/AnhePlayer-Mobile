@@ -5,8 +5,11 @@ import android.content.Context
 import android.os.BatteryManager
 import android.os.Build
 import android.os.StatFs
+import com.dd3boh.outertune.constants.KugouPlaybackQualityKey
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.utils.AppLogManager
+import com.dd3boh.outertune.utils.dataStore
+import com.dd3boh.outertune.utils.get
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -350,7 +353,7 @@ object KugouConcept {
         val day = claimDay()
         val key = "claim_${current.userId}_$day"
         if (preferences.getBoolean(key, false)) {
-            accountMutex.withLock { checkVersion(expected); mutableState.update { it.copy(claimStatus = KugouClaimStatus.ALREADY_CLAIMED, claimMessage = "今日已领取 VIP", lastClaimCheck = api.serverNow) } }
+            accountMutex.withLock { checkVersion(expected); mutableState.update { it.copy(claimStatus = KugouClaimStatus.ALREADY_CLAIMED, claimMessage = "今日免费 VIP 权益已领取（不代表已升级概念版 VIP）", lastClaimCheck = api.serverNow) } }
             return@withLock KugouClaimStatus.ALREADY_CLAIMED
         }
         val last = preferences.getLong("attempt_${current.userId}", 0)
@@ -387,9 +390,9 @@ object KugouConcept {
             accountMutex.withLock {
                 checkVersion(expected)
                 check(preferences.edit().putBoolean(key, true).remove("pending_$key").commit()) { "领取状态保存失败，请稍后复核" }
-                mutableState.update { it.copy(claimStatus = status, claimMessage = if (already) "服务端已确认今日领取" else "今日 VIP 领取成功", lastClaimCheck = api.serverNow) }
+                mutableState.update { it.copy(claimStatus = status, claimMessage = if (already) "服务端已确认今日免费权益领取（会员类型请查看账号资料）" else "今日畅听 VIP 领取成功", lastClaimCheck = api.serverNow) }
             }
-            AppLogManager.i(TAG, if (already) "酷狗 VIP 领取复核完成（服务端已确认）" else "酷狗今日 VIP 领取成功")
+            AppLogManager.i(TAG, if (already) "酷狗免费 VIP 领取复核完成（服务端已确认）" else "酷狗今日畅听 VIP 领取成功")
             optional { refreshAccount() }
             status
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
@@ -408,7 +411,7 @@ object KugouConcept {
                 if (e is KugouApiException && status != KugouClaimStatus.ALREADY_CLAIMED) preferences.edit().remove("pending_$key").commit()
                 AppLogManager.e(TAG, "酷狗 VIP 领取未完成（${status.name}）：${e.message ?: "未知原因"}", e)
                 mutableState.update { it.copy(claimStatus = status, claimMessage = when (status) {
-                    KugouClaimStatus.ALREADY_CLAIMED -> "今日已领取 VIP"
+                    KugouClaimStatus.ALREADY_CLAIMED -> "今日免费 VIP 权益已领取（不代表已升级概念版 VIP）"
                     KugouClaimStatus.NEED_OFFICIAL_APP -> "账号需要验证，请前往官方酷狗 APP 处理"
                     KugouClaimStatus.NEED_LOGIN -> "登录已失效，请重新登录"
                     KugouClaimStatus.INELIGIBLE -> "当前账号暂不符合领取条件，请在官方客户端查看资格"
@@ -602,16 +605,17 @@ object KugouConcept {
         }
         throw IOException("歌单超过安全加载上限，请分批播放")
     }
-    suspend fun resolveStream(song: MediaMetadata): KugouResolvedStream {
+    suspend fun resolveStream(song: MediaMetadata, qualityOverride: String? = null): KugouResolvedStream {
         requireAccount(); ensureDevice()
         require(song.source == KUGOU_CONCEPT_SOURCE) { "不是概念版歌曲" }
         val info = song.sourceData?.let { kugouJson.parseToJsonElement(it) as? JsonObject } ?: throw IOException("歌曲缺少概念版参数")
         val hash = info.text("hash").lowercase()
         require(hash.matches(Regex("[a-f0-9]{32}")) && song.id == KUGOU_CONCEPT_ID_PREFIX + hash) { "概念版歌曲参数不正确" }
+        val quality = KugouPlaybackProtocol.normalizeQuality(qualityOverride ?: context.dataStore.get(KugouPlaybackQualityKey, KugouPlaybackProtocol.DEFAULT_QUALITY))
         for (attempt in 0..1) {
             val (expected, current) = accountMutex.withLock { version.value to session }
             check(current.loggedIn && mutableState.value.status == KugouAccountStatus.SIGNED_IN) { "请前往设置登录酷狗账号" }
-            val query = KugouPlaybackProtocol.query(info, current)
+            val query = KugouPlaybackProtocol.query(info, current, quality)
             val response = api.request("/v5/url", query = query, router = "trackercdn.kugou.com", checkBusiness = false, sessionOverride = current)
             checkVersion(expected)
             try { api.ensureSuccess(response) } catch (e: KugouApiException) {

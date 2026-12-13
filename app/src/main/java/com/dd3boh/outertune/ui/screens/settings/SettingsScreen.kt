@@ -132,6 +132,12 @@ fun SettingsScreen(
         }
         Spacer(modifier = Modifier.height(16.dp))
 
+        PreferenceGroupTitle(title = "播放与下载音质")
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            AudioQualityPreferences()
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+
         // 扩展功能是设置首页的独立入口，不归入「内容与下载」。
         ElevatedCard(
             modifier = Modifier.fillMaxWidth()

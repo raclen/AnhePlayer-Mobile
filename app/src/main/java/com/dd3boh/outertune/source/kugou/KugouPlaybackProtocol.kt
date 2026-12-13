@@ -12,11 +12,24 @@ import java.util.Locale
 internal class KugouPlaybackException(message: String) : IOException(message)
 
 internal object KugouPlaybackProtocol {
-    fun query(info: JsonObject, session: KugouSession): Map<String, String> {
+    const val DEFAULT_QUALITY = "128k"
+    val supportedQualities = listOf("128k", "320k", "flac")
+
+    fun normalizeQuality(quality: String): String = quality.takeIf { it in supportedQualities } ?: DEFAULT_QUALITY
+
+    fun qualityForLoad(preferred: String, previous: String?, byteOffset: Long): String =
+        normalizeQuality(if (byteOffset > 0 && previous != null) previous else preferred)
+
+    fun query(info: JsonObject, session: KugouSession, quality: String = DEFAULT_QUALITY): Map<String, String> {
         val hash = info.text("hash").lowercase(Locale.ROOT)
+        val trackerQuality = when (normalizeQuality(quality)) {
+            "320k" -> "320"
+            "flac" -> "flac"
+            else -> "128"
+        }
         return mapOf(
             "album_id" to info.text("album_id").ifBlank { "0" }, "area_code" to "1", "hash" to hash,
-            "ssa_flag" to "is_fromtrack", "version" to "11430", "page_id" to "967177915", "quality" to "128",
+            "ssa_flag" to "is_fromtrack", "version" to "11430", "page_id" to "967177915", "quality" to trackerQuality,
             "album_audio_id" to info.text("album_audio_id").ifBlank { "0" }, "behavior" to "play", "pid" to "411", "cmd" to "26",
             "pidversion" to "3001", "IsFreePart" to "1", "ppage_id" to "356753938,823673182,967485191", "cdnBackup" to "1",
             "module" to "", "clientver" to "11430", "key" to KugouCrypto.streamKey(hash, session.mid, session.userId),
