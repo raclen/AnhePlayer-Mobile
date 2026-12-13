@@ -217,6 +217,112 @@ class PublicPlaylistPagerTest {
     }
 
     @Test
+    fun loadRemainingAppendsEveryPageSoPlayAllCoversTheWholeCatalog() = runBlocking {
+        val state = MutableStateFlow(OnlinePlaylistState())
+        val requests = mutableListOf<Int>()
+        val pager = PublicPlaylistPager(CoroutineScope(coroutineContext + Dispatchers.Unconfined), state, "加载失败") { number, force ->
+            assertFalse(force)
+            requests += number
+            when (number) {
+                1 -> page("1", "2", hasMore = true)
+                2 -> page("2", "3", hasMore = true)
+                else -> page("3", "4", hasMore = false)
+            }
+        }
+
+        pager.loadMore()
+        val outcome = pager.loadRemaining()
+
+        assertEquals(listOf(1, 2, 3), requests)
+        assertEquals(listOf("1", "2", "3", "4"), outcome.songs.map { it.id })
+        assertNull(outcome.notice)
+        assertEquals(listOf("1", "2", "3", "4"), state.ids())
+        assertEquals(3, state.value.page)
+        assertFalse(state.value.hasMore)
+        assertFalse(state.value.loading)
+    }
+
+    @Test
+    fun loadRemainingKeepsLoadedSongsAndReportsNoticeWhenAPageFails() = runBlocking {
+        val state = MutableStateFlow(OnlinePlaylistState())
+        val pager = PublicPlaylistPager(CoroutineScope(coroutineContext + Dispatchers.Unconfined), state, "加载失败") { number, _ ->
+            when (number) {
+                1 -> page("1", hasMore = true)
+                else -> error("网络中断")
+            }
+        }
+
+        pager.loadMore()
+        val outcome = pager.loadRemaining()
+
+        assertEquals(listOf("1"), outcome.songs.map { it.id })
+        assertTrue(outcome.notice!!.contains("网络中断"))
+        assertEquals(listOf("1"), state.ids())
+        assertEquals(1, state.value.page)
+        assertEquals("网络中断", state.value.error)
+    }
+
+    @Test
+    fun loadRemainingStopsAtThePageCapAndSaysSo() = runBlocking {
+        // 上游一直宣称还有下一页，补齐必须在页数上限处停下并提示用户。
+        val state = MutableStateFlow(OnlinePlaylistState(songs = listOf(song("seed")), page = 1, hasMore = true))
+        var requests = 0
+        val pager = PublicPlaylistPager(CoroutineScope(coroutineContext + Dispatchers.Unconfined), state, "加载失败") { number, _ ->
+            requests++
+            page("song-$number", hasMore = true)
+        }
+
+        val outcome = pager.loadRemaining()
+
+        assertEquals(MAX_LOAD_ALL_PAGES, requests)
+        assertEquals(MAX_LOAD_ALL_PAGES + 1, outcome.songs.size)
+        assertTrue(outcome.notice!!.contains("曲目过多"))
+        assertFalse(state.value.loading)
+    }
+
+    @Test
+    fun loadRemainingStopsWhenARefreshRunsDuringTheFill() = runBlocking {
+        val state = MutableStateFlow(OnlinePlaylistState(songs = listOf(song("old")), page = 1, hasMore = true))
+        lateinit var pager: PublicPlaylistPager
+        var refreshed = false
+        pager = PublicPlaylistPager(CoroutineScope(coroutineContext + Dispatchers.Unconfined), state, "加载失败") { number, force ->
+            if (force) {
+                refreshed = true
+                page("fresh", hasMore = false)
+            } else {
+                assertEquals(2, number)
+                // 补齐途中用户下拉刷新：补齐必须让位，用刷新后的目录。
+                pager.refresh()
+                page("stale", hasMore = true)
+            }
+        }
+
+        val outcome = pager.loadRemaining()
+
+        assertTrue(refreshed)
+        assertEquals(listOf("old"), outcome.songs.map { it.id })
+        assertEquals(listOf("fresh"), state.ids())
+        assertFalse(state.value.loading)
+        assertFalse(state.value.refreshing)
+    }
+
+    @Test
+    fun loadRemainingAfterAFinishedListRequestsNothingMore() = runBlocking {
+        val state = MutableStateFlow(OnlinePlaylistState(songs = listOf(song("a")), page = 2, hasMore = false))
+        var requests = 0
+        val pager = PublicPlaylistPager(CoroutineScope(coroutineContext + Dispatchers.Unconfined), state, "加载失败") { _, _ ->
+            requests++
+            page(hasMore = false)
+        }
+
+        val outcome = pager.loadRemaining()
+
+        assertEquals(0, requests)
+        assertEquals(listOf("a"), outcome.songs.map { it.id })
+        assertNull(outcome.notice)
+    }
+
+    @Test
     fun failedRefreshDuringPaginationKeepsTheOldCommittedSnapshot() = runBlocking {
         val lateResponse = CompletableDeferred<LxPage<MediaMetadata>>()
         val state = MutableStateFlow(OnlinePlaylistState(songs = listOf(song("old")), page = 1, hasMore = true))

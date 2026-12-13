@@ -28,6 +28,8 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.pullToRefresh
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,11 +64,12 @@ internal fun PublicPlaylistContent(
     activeId: String?,
     isPlaying: Boolean,
     swipeEnabled: Boolean,
-    onPlayLoaded: () -> Unit,
+    onPlayAll: () -> Unit,
     onSelectSong: (Int) -> Unit,
 ) {
     val grid = rememberLazyGridState()
     val pull = rememberPullToRefreshState()
+    val loadingAll by viewModel.loadingAll.collectAsState()
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
     // 公用 insets 包含默认的 64dp 顶栏；矮横屏只替换这一段，保留状态栏、刘海和播放器占位。
     val contentTop = insets.calculateTopPadding() - AppBarHeight + barHeight
@@ -127,9 +130,10 @@ internal fun PublicPlaylistContent(
                     coverUrl = viewModel.coverUrl,
                     isToplist = viewModel.isToplist,
                     loadedCount = state.songs.size,
+                    loadingAll = loadingAll,
                     compact = compact,
                     readDescription = viewModel::expandedToplistDescription,
-                    onPlay = onPlayLoaded,
+                    onPlayAll = onPlayAll,
                 )
             }
             item(key = "songs_heading", span = { GridItemSpan(maxLineSpan) }) {

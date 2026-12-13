@@ -32,6 +32,7 @@ import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,6 +59,7 @@ import com.dd3boh.outertune.ui.utils.isLandscapeTwoPane
 import com.dd3boh.outertune.utils.rememberPreference
 import com.dd3boh.outertune.viewmodels.OnlinePlaylistState
 import com.dd3boh.outertune.viewmodels.OnlinePlaylistViewModel
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,6 +80,21 @@ fun OnlinePlaylistScreen(
             title = "$displayTitle（已加载歌曲）", items = state.songs, startIndex = index,
         ), replace = true)
     }
+    val scope = rememberCoroutineScope()
+    // 点「播放全部」时才补齐剩余分页，单曲点击仍只播放已加载歌曲。
+    val playAll: () -> Unit = {
+        scope.launch {
+            val outcome = viewModel.loadAllSongs() ?: return@launch
+            if (outcome.songs.isEmpty()) {
+                snackbarHostState.showSnackbar("当前列表为空，无法播放")
+                return@launch
+            }
+            playerConnection.playQueue(ListQueue(
+                title = displayTitle, items = outcome.songs, startIndex = 0,
+            ), replace = true)
+            outcome.notice?.let { snackbarHostState.showSnackbar(it) }
+        }
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val landscape = maxWidth > maxHeight
@@ -95,7 +112,7 @@ fun OnlinePlaylistScreen(
                 activeId = activeMetadata?.id,
                 isPlaying = isPlaying,
                 swipeEnabled = swipeEnabled,
-                onPlayLoaded = { play(0) },
+                onPlayAll = playAll,
                 onSelectSong = { index ->
                     if (activeMetadata?.id == state.songs[index].id) playerConnection.player.togglePlayPause()
                     else play(index)

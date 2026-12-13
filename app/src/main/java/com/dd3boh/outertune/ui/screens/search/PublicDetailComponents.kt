@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
@@ -66,9 +67,10 @@ internal fun PublicDetailHeader(
     coverUrl: String?,
     isToplist: Boolean,
     loadedCount: Int,
+    loadingAll: Boolean,
     compact: Boolean,
     readDescription: suspend () -> String,
-    onPlay: () -> Unit,
+    onPlayAll: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val fontScale = LocalDensity.current.fontScale
@@ -103,14 +105,21 @@ internal fun PublicDetailHeader(
         val inlinePlay = maxWidth / fontScale >= 360.dp
         val playButton: @Composable () -> Unit = {
             Button(
-                onClick = onPlay,
-                enabled = loadedCount > 0,
+                onClick = onPlayAll,
+                enabled = loadedCount > 0 && !loadingAll,
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
-                Text("播放这 $loadedCount 首")
+                if (loadingAll) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(6.dp))
+                    // 上千首的歌单要连续翻很多页，实时数字让用户知道还在推进。
+                    Text("加载全部 $loadedCount 首…")
+                } else {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("播放全部")
+                }
             }
         }
 

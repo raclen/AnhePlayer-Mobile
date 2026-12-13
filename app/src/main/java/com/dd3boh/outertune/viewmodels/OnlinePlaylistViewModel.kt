@@ -188,6 +188,24 @@ class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHa
         publicPager?.refresh()
     }
 
+    /** 「播放全部」是否正在补齐剩余分页，用来让按钮显示进度而不是重复触发。 */
+    private val mutableLoadingAll = MutableStateFlow(false)
+    val loadingAll = mutableLoadingAll.asStateFlow()
+
+    /**
+     * 补齐公开榜单/歌单的剩余分页，返回整张目录；失败时降级为已加载歌曲。
+     * 补齐进行中再次触发时返回 null，避免同一页被并发请求。
+     */
+    internal suspend fun loadAllSongs(): PlayAllOutcome? {
+        val pager = publicPager ?: return PlayAllOutcome(mutableState.value.songs, null)
+        if (!mutableLoadingAll.compareAndSet(expect = false, update = true)) return null
+        return try {
+            pager.loadRemaining()
+        } finally {
+            mutableLoadingAll.value = false
+        }
+    }
+
     suspend fun expandedToplistDescription(): String = if (isToplist && source != null) {
         LxDiscoverClient.expandedToplistDescription(source, playlistId, description)
     } else description
