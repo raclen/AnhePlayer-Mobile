@@ -11,6 +11,38 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LxLyricMatcherTest {
+    @Test
+    fun `download cover matching continues after invalid images until netease succeeds`() = runBlocking {
+        val loaded = mutableListOf<String>()
+        val searched = mutableListOf<LxSearchSource>()
+        val client = LxTrackMatcherClient(
+            searchSongs = { _, source ->
+                searched += source
+                when (source) {
+                    LxSearchSource.QQ -> listOf(
+                        info(source, "broken", "巷口", "梓渝"),
+                        info(source, "not-image", "巷口", "梓渝"),
+                    )
+                    LxSearchSource.NETEASE -> listOf(
+                        info(source, "wrong-artist", "巷口", "别人"),
+                        info(source, "good", "巷口", "梓渝"),
+                    )
+                    else -> emptyList()
+                }
+            },
+        )
+        val original = song(id = "kg_original", source = "kg")
+        val result = client.matchCoverAsset(original) { url ->
+            loaded += url
+            if (url.endsWith("good.jpg")) "actual image" else null
+        }
+        assertEquals("actual image", result)
+        assertEquals(listOf(LxSearchSource.QQ, LxSearchSource.NETEASE), searched)
+        assertEquals(listOf("https://example.com/broken.jpg", "https://example.com/not-image.jpg", "https://example.com/good.jpg"), loaded)
+        assertEquals("kg", original.source)
+        assertEquals("kg_original", original.id)
+    }
+
     private fun song(
         id: String = "qs_123",
         title: String = "巷口",

@@ -14,6 +14,7 @@ import com.dd3boh.outertune.source.lx.LxMetadataClient
 import com.dd3boh.outertune.source.lx.LxMusicInfo
 import com.dd3boh.outertune.source.lx.LxSearchClient
 import com.dd3boh.outertune.source.lx.LxSourceRuntime
+import com.dd3boh.outertune.source.lx.LxTrackMatcher
 import com.dd3boh.outertune.source.lx.lxJson
 import com.dd3boh.outertune.utils.dataStore
 import com.dd3boh.outertune.utils.get
@@ -27,14 +28,22 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.File
+import java.io.IOException
 import java.net.URI
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 enum class DownloadMetadataWarning {
     TAGS, COVER, TAGS_AND_COVER, PREPARATION;
@@ -55,7 +64,9 @@ class DownloadedMetadataWriter @Inject constructor(
     @ApplicationContext private val context: Context,
     private val database: MusicDatabase,
 ) {
-    private val httpClient = OkHttpClient()
+    private val httpClient = OkHttpClient.Builder()
+        .callTimeout(5, TimeUnit.SECONDS)
+        .build()
 
     /** 直接写入本地暂存文件（推荐路径：写入完成后再提交到 MediaStore / SAF）。 */
     suspend fun write(file: File, song: MediaMetadata): DownloadMetadataWarning? = withContext(Dispatchers.IO) {
@@ -65,14 +76,7 @@ class DownloadedMetadataWriter @Inject constructor(
         fun openFd() = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_WRITE).detachFd()
         val tagsWritten = attemptWrite("文本标签") {
             val propertyMap = TagLib.getMetadata(openFd(), readPictures = false)?.propertyMap ?: HashMap()
-            propertyMap["TITLE"] = arrayOf(song.title)
-            song.artists.joinToString(" / ") { it.name }
-                .takeIf(String::isNotBlank)
-                ?.let { propertyMap["ARTIST"] = arrayOf(it) }
-            song.album?.title
-                ?.takeIf(String::isNotBlank)
-                ?.let { propertyMap["ALBUM"] = arrayOf(it) }
-            lyrics?.let { propertyMap["LYRICS"] = arrayOf(it) }
+            populateDownloadTags(propertyMap, song, lyrics)
             TagLib.savePropertyMap(openFd(), propertyMap)
         }
         val coverWritten = cover == null || attemptWrite("封面") { TagLib.savePictures(openFd(), arrayOf(cover)) }
@@ -109,48 +113,45 @@ class DownloadedMetadataWriter @Inject constructor(
     private suspend fun fetchCover(song: MediaMetadata): Picture? {
         val musicInfo = song.sourceData
             ?.let { runCatching { lxJson.decodeFromString<LxMusicInfo>(it) }.getOrNull() }
-        val coverUrls = buildList {
-            // 洛雪音源提供的封面优先
-            if (song.source != null) {
-                runCatching { LxSourceRuntime.resolvePic(song) }.getOrNull()?.let(::add)
-            }
-            song.thumbnailUrl?.takeIf { it.startsWith("http") }?.let(::add)
-            musicInfo?.let { runCatching { LxSearchClient.loadCover(it) }.getOrNull() }?.let(::add)
-            if (song.source != null) {
-                runCatching { LxMetadataClient.fetchCover(song) }.getOrNull()?.let(::add)
-            }
-        }.distinct()
-        for (coverUrl in coverUrls) {
-            fetchCover(coverUrl)?.let { return it }
-        }
-        return null
+        return resolveDownloadCover(
+            coverSources = listOf(
+                { song.thumbnailUrl },
+                { musicInfo?.meta?.picUrl },
+                { if (song.source != null) LxSourceRuntime.resolvePic(song) else null },
+                { musicInfo?.let { LxSearchClient.loadCover(it) } },
+                { if (song.source != null) LxMetadataClient.fetchCover(song) else null },
+            ),
+            loadCover = { fetchCover(it) },
+            // 不更换歌曲或下载音源，只从其它平台补充同曲封面。
+            matchCover = { load -> LxTrackMatcher.matchCoverAsset(song, load) },
+        )
     }
 
-    private fun fetchCover(coverUrl: String): Picture? = runCatching {
+    private suspend fun fetchCover(coverUrl: String): Picture? {
         val builder = Request.Builder()
             .url(coverUrl)
             .header("User-Agent", USER_AGENT)
             .header("Accept", "image/*,*/*")
         refererForCoverUrl(coverUrl)?.let { builder.header("Referer", it) }
-        val request = builder.build()
-        httpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return@use null
-            val bytes = response.body.bytes()
-            if (bytes.isEmpty()) return@use null
-            val headerMime = response.header("Content-Type")
-                ?.substringBefore(';')
-                ?.trim()
-                ?.lowercase(Locale.ROOT)
-                ?.takeIf { it.startsWith("image/") }
-            val mimeType = detectImageMimeType(bytes) ?: headerMime ?: return@use null
-            Picture(
-                data = bytes,
-                description = "Front Cover",
-                pictureType = "Front Cover",
-                mimeType = mimeType,
-            )
+        return suspendCancellableCoroutine { continuation ->
+            val call = httpClient.newCall(builder.build())
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (continuation.isActive) continuation.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    try {
+                        val picture = response.use(::readCoverResponse)
+                        if (continuation.isActive) continuation.resume(picture)
+                    } catch (error: Exception) {
+                        if (continuation.isActive) continuation.resumeWithException(error)
+                    }
+                }
+            })
         }
-    }.getOrNull()
+    }
 
     private suspend fun fetchLyrics(song: MediaMetadata): String? {
         fun String?.validLyrics() = this?.takeUnless {
@@ -210,8 +211,20 @@ class DownloadedMetadataWriter @Inject constructor(
 
     internal companion object {
         const val TAG = "DownloadedMetadata"
+        private const val MAX_COVER_BYTES = 10L * 1024 * 1024
         const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+
+        fun readCoverResponse(response: Response): Picture? {
+            if (!response.isSuccessful || response.body.contentLength() > MAX_COVER_BYTES) return null
+            val source = response.body.source()
+            source.request(MAX_COVER_BYTES + 1)
+            if (source.buffer.size > MAX_COVER_BYTES) return null
+            val bytes = source.buffer.readByteArray()
+            // 不相信 Content-Type，防止错误页伪装成图片并阻止跨平台兜底。
+            val mimeType = detectImageMimeType(bytes) ?: return null
+            return Picture(bytes, "Front Cover", "Front Cover", mimeType)
+        }
 
         fun refererForCoverUrl(url: String): String? {
             val host = runCatching { URI(url).host?.lowercase(Locale.ROOT) }.getOrNull() ?: return null
@@ -243,4 +256,24 @@ class DownloadedMetadataWriter @Inject constructor(
             else -> null
         }
     }
+}
+
+/** 仅覆盖有值的下载标签，保留原文件其它标签及已有内嵌歌词。 */
+internal fun populateDownloadTags(
+    propertyMap: HashMap<String, Array<String>>,
+    song: MediaMetadata,
+    lyrics: String?,
+) {
+    propertyMap["TITLE"] = arrayOf(song.title)
+    song.artists.map { it.name.trim() }.filter(String::isNotBlank)
+        .takeIf { it.isNotEmpty() }
+        ?.let { propertyMap["ARTIST"] = arrayOf(it.joinToString(" / ")) }
+    song.album?.title?.takeIf(String::isNotBlank)?.let { propertyMap["ALBUM"] = arrayOf(it) }
+    song.genre?.map { it.title.trim() }?.filter(String::isNotBlank)
+        ?.takeIf { it.isNotEmpty() }?.let { propertyMap["GENRE"] = it.toTypedArray() }
+    song.getDateString()?.let { propertyMap["DATE"] = arrayOf(it) }
+    song.trackNumber?.takeIf { it > 0 }?.let { propertyMap["TRACKNUMBER"] = arrayOf(it.toString()) }
+    song.discNumber?.takeIf { it > 0 }?.let { propertyMap["DISCNUMBER"] = arrayOf(it.toString()) }
+    lyrics?.takeIf { it.isNotBlank() && it != LyricsEntity.LYRICS_NOT_FOUND }
+        ?.let { propertyMap["LYRICS"] = arrayOf(it) }
 }

@@ -31,6 +31,12 @@ object LxTrackMatcher {
     /** 为缺失原平台封面的歌曲跨平台自动匹配封面地址。 */
     suspend fun matchCover(song: MediaMetadata): String? = client.matchCover(song)
 
+    /** 下载时以实际读到的图片为命中条件，失效地址继续尝试下一候选或平台。 */
+    internal suspend fun <T : Any> matchCoverAsset(
+        song: MediaMetadata,
+        loadCover: suspend (String) -> T?,
+    ): T? = client.matchCoverAsset(song, loadCover)
+
     /** 为缺失原平台封面或手动搜封面时跨平台并发搜索封面候选。 */
     suspend fun searchAllCovers(
         title: String,
@@ -65,9 +71,14 @@ internal class LxTrackMatcherClient(
             get() = if (artist.isNotBlank()) "$title $artist".trim() else title.trim()
     }
 
-    suspend fun matchCover(song: MediaMetadata): String? =
+    suspend fun matchCover(song: MediaMetadata): String? = matchCoverAsset(song) { it }
+
+    suspend fun <T : Any> matchCoverAsset(
+        song: MediaMetadata,
+        loadCover: suspend (String) -> T?,
+    ): T? =
         matchAcrossSources(song, tag = "封面", excludeOriginalSource = false) { candidate ->
-            fetchSongCover(candidate)?.takeIf { it.startsWith("https://") }
+            fetchSongCover(candidate)?.takeIf { it.startsWith("https://") }?.let { loadCover(it) }
         }
 
     suspend fun matchLyric(song: MediaMetadata): String? {
