@@ -1,6 +1,8 @@
 package com.dd3boh.outertune.ui.utils
 
+import androidx.compose.runtime.Stable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -8,6 +10,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.cos
 
@@ -84,19 +87,93 @@ fun Modifier.fadingEdge(
 )
 
 /**
- * 基于余弦缓动的多段垂直羽化遮罩：两端导数为 0，消除线性渐变常见的马赫带硬边，
- * 使封面上下边缘自然融入背景采样色。
+ * 参考 SaltUI `Modifier.verticalEdge` 实现：使用 `drawWithCache` 缓存垂直透明遮罩，
+ * 并结合余弦缓动消除线性渐变的马赫带硬边，使上下边缘完全透明地融入背景。
+ *
+ * 必须放置在离屏渲染层（`graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }`）之后。
  */
+@Stable
+fun Modifier.verticalEdge(
+    top: Dp = 0.dp,
+    bottom: Dp = 0.dp,
+): Modifier = drawWithCache {
+    if (size.height <= 0f) {
+        return@drawWithCache onDrawWithContent { drawContent() }
+    }
+    var topPx = top.toPx().coerceAtLeast(0f)
+    var bottomPx = bottom.toPx().coerceAtLeast(0f)
+    val totalPx = topPx + bottomPx
+    if (totalPx <= 0f) {
+        return@drawWithCache onDrawWithContent { drawContent() }
+    }
+    if (totalPx > size.height) {
+        val scale = size.height / totalPx
+        topPx *= scale
+        bottomPx *= scale
+    }
+    val brush = Brush.verticalGradient(
+        colorStops = buildFeatheredVerticalStops(
+            topFraction = (topPx / size.height).coerceIn(0f, 1f),
+            bottomFraction = (bottomPx / size.height).coerceIn(0f, 1f),
+        ),
+        startY = 0f,
+        endY = size.height,
+    )
+    onDrawWithContent {
+        drawContent()
+        drawRect(
+            brush = brush,
+            blendMode = BlendMode.DstIn,
+        )
+    }
+}
+
+/**
+ * 基于比例的垂直羽化遮罩：自带离屏合成层，并在绘制缓存中生成余弦缓动渐变。
+ */
+@Stable
 fun Modifier.featheredVerticalEdges(
     topFraction: Float = 0.22f,
     bottomFraction: Float = 0.36f,
 ): Modifier {
     val safeTop = topFraction.coerceIn(0f, 0.48f)
     val safeBottom = bottomFraction.coerceIn(0f, 0.48f)
-    val stops = buildList {
-        add(0f to Color.Transparent)
+    if (safeTop <= 0f && safeBottom <= 0f) return this
+
+    return graphicsLayer {
+        compositingStrategy = CompositingStrategy.Offscreen
+    }.drawWithCache {
+        if (size.height <= 0f) {
+            return@drawWithCache onDrawWithContent { drawContent() }
+        }
+        val brush = Brush.verticalGradient(
+            colorStops = buildFeatheredVerticalStops(
+                topFraction = safeTop,
+                bottomFraction = safeBottom,
+            ),
+            startY = 0f,
+            endY = size.height,
+        )
+        onDrawWithContent {
+            drawContent()
+            drawRect(
+                brush = brush,
+                blendMode = BlendMode.DstIn,
+            )
+        }
+    }
+}
+
+private fun buildFeatheredVerticalStops(
+    topFraction: Float,
+    bottomFraction: Float,
+): Array<Pair<Float, Color>> {
+    val safeTop = topFraction.coerceIn(0f, 1f)
+    val safeBottom = bottomFraction.coerceIn(0f, 1f - safeTop)
+    return buildList {
         if (safeTop > 0f) {
-            val steps = 8
+            add(0f to Color.Transparent)
+            val steps = 12
             for (i in 1..steps) {
                 val t = i.toFloat() / steps
                 val alpha = (0.5f - 0.5f * cos(PI * t)).toFloat().coerceIn(0f, 1f)
@@ -105,10 +182,13 @@ fun Modifier.featheredVerticalEdges(
         } else {
             add(0f to Color.Black)
         }
-        val bottomStart = 1f - safeBottom
+
+        val bottomStart = (1f - safeBottom).coerceAtLeast(safeTop)
         if (safeBottom > 0f) {
-            add(bottomStart to Color.Black)
-            val steps = 10
+            if (bottomStart > safeTop) {
+                add(bottomStart to Color.Black)
+            }
+            val steps = 14
             for (i in 1..steps) {
                 val t = i.toFloat() / steps
                 val alpha = (0.5f + 0.5f * cos(PI * t)).toFloat().coerceIn(0f, 1f)
@@ -118,19 +198,6 @@ fun Modifier.featheredVerticalEdges(
             add(1f to Color.Black)
         }
     }.toTypedArray()
-
-    return graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-        .drawWithContent {
-            drawContent()
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colorStops = stops,
-                    startY = 0f,
-                    endY = size.height,
-                ),
-                blendMode = BlendMode.DstIn,
-            )
-        }
 }
 
 /**

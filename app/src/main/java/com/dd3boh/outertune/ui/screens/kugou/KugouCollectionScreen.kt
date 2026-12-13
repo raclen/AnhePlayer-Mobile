@@ -19,7 +19,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -33,13 +33,16 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import com.dd3boh.outertune.ui.theme.SaltPrimaryActionButton
+import com.dd3boh.outertune.ui.theme.SaltSecondaryActionButton
 import com.dd3boh.outertune.ui.utils.LandscapeDetailSplit
 import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
 import com.dd3boh.outertune.ui.utils.isLandscapeTwoPane
@@ -66,47 +69,90 @@ fun KugouCollectionScreen(
     KugouScreenFrame(title, navController, scrollBehavior) {
         val headerBlock: @Composable (Boolean) -> Unit = { compactSplit ->
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = if (compactSplit) 8.dp else 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (compactSplit) 8.dp else 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    if (compactSplit || (maxWidth >= 340.dp && LocalDensity.current.fontScale < 1.3f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            KugouCover(state.coverUrl, Modifier.size(if (compactSplit) 96.dp else 152.dp), cornerRadius = 16.dp)
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                                Text("酷狗概念版合集", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    } else {
-                        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            KugouCover(state.coverUrl, Modifier.widthIn(max = 216.dp).fillMaxWidth().aspectRatio(1f).align(Alignment.CenterHorizontally), cornerRadius = 16.dp)
-                            Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-                        }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    KugouCover(
+                        state.coverUrl,
+                        Modifier.size(if (compactSplit) 80.dp else 88.dp),
+                        cornerRadius = 12.dp,
+                    )
+                    Column(
+                        Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = title,
+                            fontSize = 17.sp,
+                            lineHeight = 22.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "酷狗概念版 · 已加载 ${state.songs.size} 首${if (state.hasMore) "+" else ""}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
                 if (state.description.isNotBlank()) {
-                    Text(state.description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = state.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                Button(onClick = playAll, enabled = !state.loadingAll, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                    Icon(Icons.Rounded.PlayArrow, null, Modifier.size(22.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("播放完整合集")
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    SaltPrimaryActionButton(
+                        onClick = playAll,
+                        enabled = !state.loadingAll,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+                        Text("播放全部")
+                    }
+                    SaltSecondaryActionButton(
+                        onClick = viewModel::refresh,
+                        enabled = !state.loading,
+                    ) {
+                        Icon(Icons.Rounded.Refresh, null, Modifier.size(17.dp))
+                        Text("刷新")
+                    }
                 }
-                Text(
-                    "已加载 ${state.songs.size} 首${if (state.hasMore) "，列表尚未加载完" else ""}。点选单曲播放当前已加载列表。",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 if (state.loadingAll) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Text("正在读取完整合集，完成后开始播放…", style = MaterialTheme.typography.bodyMedium)
-                    TextButton(onClick = viewModel::cancelAll, modifier = Modifier.heightIn(min = 48.dp)) { Text("取消完整加载") }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            "正在读取完整合集…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton(onClick = viewModel::cancelAll) { Text("取消") }
+                    }
                 }
                 state.allError?.let { KugouMessage(it, playAll, isError = true) }
                 if (!compactSplit) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                } else {
-                    TextButton(onClick = viewModel::refresh, modifier = Modifier.heightIn(min = 44.dp)) { Text("重新加载合集") }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 }
             }
         }

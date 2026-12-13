@@ -30,6 +30,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.dd3boh.outertune.ui.theme.AppStyle
 
 /**
  * 判断当前容器是否适合启用横屏双栏（Master-Detail / 左右分栏）布局。
@@ -89,7 +90,7 @@ inline fun <T> LazyListScope.itemsInGridRows(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(14.dp))
                     ) {
                         itemContent(globalIndex, item)
                     }
@@ -141,7 +142,8 @@ fun LandscapeDetailSplit(
             modifier = Modifier
                 .fillMaxHeight()
                 .padding(vertical = 8.dp),
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+            thickness = Dp.Hairline,
+            color = AppStyle.surfaces.hairlineColor,
         )
 
         Box(

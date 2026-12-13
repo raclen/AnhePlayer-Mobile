@@ -68,7 +68,7 @@ import com.dd3boh.outertune.constants.SongSortType
 import com.dd3boh.outertune.constants.SongSortTypeKey
 import com.dd3boh.outertune.constants.SwipeToQueueKey
 import com.dd3boh.outertune.db.entities.Song
-import com.dd3boh.outertune.ui.theme.SaltGroupedCard
+import com.dd3boh.outertune.ui.theme.SaltListHeaderCard
 import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.ui.component.ContentEmptyState
@@ -150,9 +150,7 @@ fun LibrarySongsScreen(
     }
 
     val headerContent = @Composable {
-        SaltGroupedCard(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-        ) {
+        SaltListHeaderCard {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)

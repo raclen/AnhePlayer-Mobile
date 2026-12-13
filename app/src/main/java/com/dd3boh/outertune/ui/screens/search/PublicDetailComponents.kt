@@ -18,12 +18,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -51,10 +51,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.dd3boh.outertune.extensions.toMediaItem
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.ui.component.SwipeToQueueBox
 import com.dd3boh.outertune.ui.component.items.ItemThumbnail
+import com.dd3boh.outertune.ui.theme.SaltPrimaryActionButton
 import com.dd3boh.outertune.utils.makeTimeString
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -102,30 +104,33 @@ internal fun PublicDetailHeader(
             },
     ) {
         // 大字体或窄屏将操作移至下一行，避免标题、说明和播放按钮互相挤压。
-        val inlinePlay = maxWidth / fontScale >= 360.dp
+        val inlinePlay = maxWidth / fontScale >= 350.dp
         val playButton: @Composable () -> Unit = {
-            Button(
+            SaltPrimaryActionButton(
                 onClick = onPlayAll,
                 enabled = loadedCount > 0 && !loadingAll,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                modifier = Modifier.heightIn(min = 48.dp),
+                height = 34.dp,
+                shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 13.dp, vertical = 0.dp),
             ) {
                 if (loadingAll) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(6.dp))
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.onPrimary,
+                    )
                     // 上千首的歌单要连续翻很多页，实时数字让用户知道还在推进。
-                    Text("加载全部 $loadedCount 首…")
+                    Text("加载 $loadedCount 首…", fontSize = 12.5.sp)
                 } else {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("播放全部")
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Text("播放全部", fontSize = 13.sp)
                 }
             }
         }
 
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (compact) 6.dp else 12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (compact) 8.dp else 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -136,8 +141,8 @@ internal fun PublicDetailHeader(
                     thumbnailUrl = coverUrl,
                     isActive = false,
                     isPlaying = false,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.size(if (compact) 48.dp else 64.dp),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.size(if (compact) 48.dp else 56.dp),
                 )
                 Column(
                     modifier = Modifier.weight(1f).then(
@@ -145,14 +150,15 @@ internal fun PublicDetailHeader(
                             role = Role.Button,
                             onClickLabel = if (showDescription) "收起榜单说明" else "展开榜单说明",
                             onClick = { showDescription = !showDescription },
-                        ).heightIn(min = 48.dp) else Modifier,
+                        ) else Modifier,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
                 ) {
                     Text(
                         title,
-                        style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = if (compact) 16.sp else 17.sp,
+                        lineHeight = if (compact) 21.sp else 22.sp,
+                        fontWeight = FontWeight.SemiBold,
                         color = colors.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,

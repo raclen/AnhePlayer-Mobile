@@ -1,17 +1,28 @@
 package com.dd3boh.outertune.ui.theme
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -19,6 +30,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /**
  * 对齐 SaltUI 设计语言的统一视觉 Token：
@@ -122,6 +134,29 @@ fun SaltGroupedCard(
 }
 
 /**
+ * 列表顶部排序与统计工具栏容器：
+ * 窄屏占满横向安全区，宽屏（车机带鱼屏 / 大屏平板）居中限宽，避免左右控件跨距过大。
+ */
+@Composable
+fun SaltListHeaderCard(
+    modifier: Modifier = Modifier,
+    maxWidth: Dp = 960.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        SaltGroupedCard(
+            modifier = Modifier.widthIn(max = maxWidth),
+            content = content,
+        )
+    }
+}
+
+/**
  * 克制的分组小标题，参考 SaltUI ItemTitle 的字号与留白节奏。
  */
 @Composable
@@ -136,4 +171,97 @@ fun SaltSectionTitle(
         color = MaterialTheme.colorScheme.primary,
         modifier = modifier.padding(start = 4.dp, top = 12.dp, bottom = 8.dp),
     )
+}
+
+/**
+ * 紧凑精致的 Salt 风格主操作按钮（替代过胖的默认大胶囊 Button）：
+ * 默认 38.dp 高度与 12.dp 圆角，竖屏歌单页中视觉轻盈不显臃肿。
+ */
+@Composable
+fun SaltPrimaryActionButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    height: Dp = 38.dp,
+    shape: Shape = RoundedCornerShape(12.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+    content: @Composable RowScope.() -> Unit,
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = shape,
+        contentPadding = contentPadding,
+        elevation = ButtonDefaults.buttonElevation(
+            defaultElevation = 0.dp,
+            pressedElevation = 0.dp,
+            hoveredElevation = 0.dp,
+            focusedElevation = 0.dp,
+        ),
+        modifier = modifier.height(height),
+    ) {
+        ProvideTextStyle(
+            MaterialTheme.typography.labelLarge.copy(
+                fontSize = 13.5.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                content = content,
+            )
+        }
+    }
+}
+
+/**
+ * 与 SaltPrimaryActionButton 配对的次操作按钮（如“随机播放”）：
+ * 轻底色 + 1px 细描边，保持统一 38.dp 高度。
+ */
+@Composable
+fun SaltSecondaryActionButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    height: Dp = 38.dp,
+    shape: Shape = RoundedCornerShape(12.dp),
+    contentPadding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+    content: @Composable RowScope.() -> Unit,
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = shape,
+        contentPadding = contentPadding,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = AppStyle.surfaces.cardBackground,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            disabledContainerColor = AppStyle.surfaces.cardBackground.copy(alpha = 0.5f),
+            disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+        ),
+        border = AppStyle.hairlineBorder,
+        elevation = ButtonDefaults.buttonElevation(
+            defaultElevation = 0.dp,
+            pressedElevation = 0.dp,
+            hoveredElevation = 0.dp,
+            focusedElevation = 0.dp,
+        ),
+        modifier = modifier.height(height),
+    ) {
+        ProvideTextStyle(
+            MaterialTheme.typography.labelLarge.copy(
+                fontSize = 13.5.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                content = content,
+            )
+        }
+    }
 }

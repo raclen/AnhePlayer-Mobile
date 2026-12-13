@@ -8,24 +8,18 @@
 
 package com.dd3boh.outertune.ui.component
 
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.unit.dp
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BigSeekBar(
     progressProvider: () -> Float,
@@ -34,29 +28,23 @@ fun BigSeekBar(
     background: Color = MaterialTheme.colorScheme.surfaceTint.copy(alpha = 0.13f),
     color: Color = MaterialTheme.colorScheme.primary,
 ) {
-    var width by remember {
-        mutableFloatStateOf(0f)
-    }
-
-    Canvas(
-        modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .onPlaced {
-                width = it.size.width.toFloat()
-            }
-            .pointerInput(progressProvider) {
-                detectHorizontalDragGestures { _, dragAmount ->
-                    onProgressChange((progressProvider() + dragAmount * 1.2f / width).coerceIn(0f, 1f))
-                }
-            }
-    ) {
-        drawRect(color = background)
-
-        drawRect(
-            color = color,
-            size = size.copy(width = size.width * progressProvider())
-        )
-    }
+    val colors = SliderDefaults.colors(activeTrackColor = color, inactiveTrackColor = background)
+    // 视觉轨道只有 4dp，仍保留 48dp 触摸区和标准 Slider 的点击、拖动及无障碍操作。
+    Slider(
+        value = progressProvider().coerceIn(0f, 1f),
+        onValueChange = { onProgressChange(it.coerceIn(0f, 1f)) },
+        valueRange = 0f..1f,
+        colors = colors,
+        thumb = {},
+        track = { state ->
+            PlayerSliderTrack(
+                sliderState = state,
+                colors = colors,
+                trackHeight = 4.dp,
+                showThumb = true,
+                thumbRadius = 4.dp,
+            )
+        },
+        modifier = modifier.fillMaxWidth().height(48.dp),
+    )
 }

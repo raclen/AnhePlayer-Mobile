@@ -73,7 +73,7 @@ import com.dd3boh.outertune.ui.component.SortHeader
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.menu.ActionDropdown
 import com.dd3boh.outertune.ui.menu.DropdownItem
-import com.dd3boh.outertune.ui.theme.SaltGroupedCard
+import com.dd3boh.outertune.ui.theme.SaltListHeaderCard
 import com.dd3boh.outertune.ui.utils.MEDIA_PERMISSION_LEVEL
 import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.utils.rememberPreference
@@ -165,9 +165,7 @@ fun LibraryAlbumsScreen(
     }
 
     val headerContent = @Composable {
-        SaltGroupedCard(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-        ) {
+        SaltListHeaderCard {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)

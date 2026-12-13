@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,8 +19,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -45,6 +46,8 @@ import com.dd3boh.outertune.ui.component.items.AlbumGridItem
 import com.dd3boh.outertune.ui.component.items.SongListItem
 import com.dd3boh.outertune.ui.component.NavigationTitle
 import com.dd3boh.outertune.ui.component.button.IconButton
+import com.dd3boh.outertune.ui.theme.SaltPrimaryActionButton
+import com.dd3boh.outertune.ui.theme.SaltSecondaryActionButton
 import com.dd3boh.outertune.ui.utils.backToMain
 import com.dd3boh.outertune.utils.rememberPreference
 import com.dd3boh.outertune.viewmodels.ArtistViewModel
@@ -86,10 +89,26 @@ fun ArtistScreen(
         ) {
             item {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Button(
+                    SaltPrimaryActionButton(
+                        onClick = {
+                            playerConnection.playQueue(
+                                ListQueue(
+                                    title = artist?.artist?.name,
+                                    items = songs.map { it.toMediaMetadata() },
+                                    startShuffled = false
+                                )
+                            )
+                        },
+                        enabled = songs.isNotEmpty(),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+                        Text("播放全部")
+                    }
+                    SaltSecondaryActionButton(
                         onClick = {
                             playerConnection.playQueue(
                                 ListQueue(
@@ -100,10 +119,9 @@ fun ArtistScreen(
                             )
                         },
                         enabled = songs.isNotEmpty(),
-                        modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
+                        modifier = Modifier.weight(1f),
                     ) {
-                        Icon(Icons.Rounded.Shuffle, null)
-                        Spacer(Modifier.width(8.dp))
+                        Icon(Icons.Rounded.Shuffle, null, Modifier.size(17.dp))
                         Text(stringResource(R.string.shuffle))
                     }
                 }

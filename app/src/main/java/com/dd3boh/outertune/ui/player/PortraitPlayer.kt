@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -52,6 +54,7 @@ import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Timer
@@ -88,6 +91,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -159,7 +164,7 @@ import com.dd3boh.outertune.ui.utils.MIN_LYRIC_FONT_SIZE
 import com.dd3boh.outertune.ui.utils.albumBrowseRoute
 import com.dd3boh.outertune.ui.utils.artistBrowseRoute
 import com.dd3boh.outertune.ui.utils.fadingEdge
-import com.dd3boh.outertune.ui.utils.featheredVerticalEdges
+import com.dd3boh.outertune.ui.utils.verticalEdge
 import com.dd3boh.outertune.utils.makeTimeString
 import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.utils.rememberPreference
@@ -203,11 +208,6 @@ fun PortraitPlayer(
         targetValue = if (immersiveLayout) visualPalette.topColor else CoverVisualPalette.Default.topColor,
         animationSpec = tween(700),
         label = "portraitTopColor",
-    )
-    val sampledBottomColor by animateColorAsState(
-        targetValue = if (immersiveLayout) visualPalette.bottomColor else CoverVisualPalette.Default.bottomColor,
-        animationSpec = tween(700),
-        label = "portraitBottomColor",
     )
 
     val playerLyrics by playerConnection.currentLyrics.collectAsState()
@@ -256,12 +256,12 @@ fun PortraitPlayer(
         }
     }
 
-    // 深色沉浸式背景上状态栏、导航栏图标需为浅色；展开播放队列（浅色背景）或收起播放器时恢复主题设置
+    // 深色沉浸式背景上状态栏、导航栏图标需为浅色（播放队列同样复用深色沉浸式背景）；收起播放器时恢复主题设置
     val activity = LocalActivity.current
     val currentUseDarkTheme by rememberUpdatedState(useDarkTheme)
     val lightSystemBarIcons by remember(darkSurface, useDarkTheme) {
         derivedStateOf {
-            darkSurface && !useDarkTheme && playerSheetState.progress > 0.5f && queueSheetState.progress < 0.5f
+            darkSurface && !useDarkTheme && playerSheetState.progress > 0.5f
         }
     }
     DisposableEffect(lightSystemBarIcons) {
@@ -313,8 +313,6 @@ fun PortraitPlayer(
                                 display = lyricsDisplay,
                                 positionProvider = positionProvider,
                                 immersive = true,
-                                sampledTopColor = sampledTopColor,
-                                sampledBottomColor = sampledBottomColor,
                                 statusBarTop = statusBarTop,
                                 headerBottom = headerBottomDp,
                                 onShowLyrics = {
@@ -340,8 +338,8 @@ fun PortraitPlayer(
                             .fillMaxWidth()
                             .background(
                                 Brush.verticalGradient(
-                                    0.00f to sampledTopColor.copy(alpha = 0.65f),
-                                    0.72f to sampledTopColor.copy(alpha = 0.25f),
+                                    0.00f to sampledTopColor.copy(alpha = 0.36f),
+                                    0.68f to sampledTopColor.copy(alpha = 0.12f),
                                     1.00f to Color.Transparent,
                                 )
                             )
@@ -401,8 +399,6 @@ fun PortraitPlayer(
                             display = lyricsDisplay,
                             positionProvider = positionProvider,
                             immersive = false,
-                            sampledTopColor = sampledTopColor,
-                            sampledBottomColor = sampledBottomColor,
                             statusBarTop = statusBarTop,
                             headerBottom = 0.dp,
                             onShowLyrics = {
@@ -523,8 +519,6 @@ private fun CoverPage(
     display: LyricsDisplay,
     positionProvider: () -> Long,
     immersive: Boolean,
-    sampledTopColor: Color,
-    sampledBottomColor: Color,
     statusBarTop: Dp,
     headerBottom: Dp,
     onShowLyrics: () -> Unit,
@@ -545,7 +539,7 @@ private fun CoverPage(
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val topAnchor = (headerBottom - 22.dp).coerceAtLeast(statusBarTop + 26.dp)
             val bottomPadding = 12.dp
-            val overlap = 32.dp
+            val overlap = 28.dp
             val availableHeight = (maxHeight - topAnchor - bottomPadding).coerceAtLeast(160.dp)
             val coverHeight = (maxWidth * 1.08f).coerceAtMost(
                 (availableHeight - previewHeight + overlap).coerceAtLeast(120.dp)
@@ -554,6 +548,8 @@ private fun CoverPage(
             val extraSpace = (availableHeight - groupHeight).coerceAtLeast(0.dp)
             val coverTop = topAnchor + extraSpace * 0.34f
             val lyricsTop = coverTop + coverHeight - overlap
+            val topFade = (coverHeight * 0.24f).coerceIn(48.dp, 112.dp)
+            val bottomFade = (coverHeight * 0.40f).coerceIn(88.dp, 192.dp)
 
             Box(
                 modifier = Modifier
@@ -578,10 +574,14 @@ private fun CoverPage(
                         ThumbnailPlaybackError(error = playbackError, retry = playerConnection.player::prepare)
                     }
                 } else {
+                    // 参考 SaltUI Modifier.verticalEdge：仅通过离屏 DstIn 透明遮罩羽化上下边缘，避免容器边界产生色带断层
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .featheredVerticalEdges(topFraction = 0.22f, bottomFraction = 0.38f)
+                            .graphicsLayer {
+                                compositingStrategy = CompositingStrategy.Offscreen
+                            }
+                            .verticalEdge(top = topFade, bottom = bottomFade)
                     ) {
                         AnimatedContent(
                             targetState = mediaMetadata?.getThumbnailModel(),
@@ -598,19 +598,6 @@ private fun CoverPage(
                             )
                         }
                     }
-                    // 上下边缘轻量融入采样色遮罩，柔化高亮封面边界并保护顶部标题与底部歌词对比度
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0.00f to sampledTopColor.copy(alpha = 0.42f),
-                                    0.18f to Color.Transparent,
-                                    0.68f to Color.Transparent,
-                                    1.00f to sampledBottomColor.copy(alpha = 0.72f),
-                                )
-                            )
-                    )
                 }
             }
 
@@ -688,6 +675,7 @@ private fun CoverPage(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LyricsPage(
     display: LyricsDisplay,
@@ -755,10 +743,11 @@ private fun LyricsPage(
             )
         }
         val metadata = mediaMetadata
-        if (metadata != null && display != LyricsDisplay.Loading) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
+        if (metadata != null) {
+            FlowRow(
                 horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = horizontalPadding, vertical = 2.dp)
@@ -768,6 +757,32 @@ private fun LyricsPage(
                     color = contentColor.copy(alpha = 0.6f),
                     onClick = { menuState.showLyricsMenu(playerConnection, metadata) },
                 )
+                Surface(
+                    onClick = {
+                        menuState.showLyricsMenu(playerConnection, metadata, openSearch = true)
+                    },
+                    shape = CircleShape,
+                    color = contentColor.copy(alpha = 0.10f),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = stringResource(R.string.search_lyrics),
+                            tint = contentColor.copy(alpha = 0.85f),
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.search_lyrics),
+                            color = contentColor.copy(alpha = 0.85f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
                 Surface(
                     onClick = { showFontSizeBar = !showFontSizeBar },
                     shape = CircleShape,
@@ -1088,11 +1103,15 @@ private fun RowScope.ToolbarCell(content: @Composable () -> Unit) {
 }
 
 /** 播放模式按钮在四种模式间循环：顺序 → 列表循环 → 单曲循环 → 随机。 */
-private enum class PlayMode(@DrawableRes val icon: Int, @StringRes val label: Int) {
-    SEQUENTIAL(R.drawable.shuffle_off, R.string.play_mode_sequential),
-    REPEAT_ALL(R.drawable.repeat_on, R.string.play_mode_repeat_all),
-    REPEAT_ONE(R.drawable.repeat_one, R.string.play_mode_repeat_one),
-    SHUFFLE(R.drawable.shuffle_on, R.string.shuffle);
+internal enum class PlayMode(
+    @DrawableRes val icon: Int,
+    @StringRes val label: Int,
+    @StringRes val modeLabel: Int,
+) {
+    SEQUENTIAL(R.drawable.shuffle_off, R.string.play_mode_sequential, R.string.play_mode_sequential_full),
+    REPEAT_ALL(R.drawable.repeat_on, R.string.play_mode_repeat_all, R.string.play_mode_repeat_all_full),
+    REPEAT_ONE(R.drawable.repeat_one, R.string.play_mode_repeat_one, R.string.play_mode_repeat_one_full),
+    SHUFFLE(R.drawable.shuffle_on, R.string.shuffle, R.string.play_mode_shuffle_full);
 
     fun next(): PlayMode = entries[(ordinal + 1) % entries.size]
 

@@ -62,6 +62,8 @@ import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.ui.component.ContentEmptyState
 import com.dd3boh.outertune.ui.component.items.SongListItem
 import com.dd3boh.outertune.ui.theme.SaltGroupedCard
+import com.dd3boh.outertune.ui.theme.SaltPrimaryActionButton
+import com.dd3boh.outertune.ui.theme.SaltSecondaryActionButton
 import com.dd3boh.outertune.ui.utils.adaptiveListColumns
 import com.dd3boh.outertune.ui.utils.itemsInGridRows
 import com.dd3boh.outertune.utils.rememberPreference
@@ -123,10 +125,10 @@ fun DownloadScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            .padding(vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Button(
+                        SaltPrimaryActionButton(
                             onClick = {
                                 playerConnection?.playQueue(
                                     ListQueue(
@@ -137,14 +139,12 @@ fun DownloadScreen(
                                 )
                             },
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
                         ) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                             Text("播放全部")
                         }
 
-                        OutlinedButton(
+                        SaltSecondaryActionButton(
                             onClick = {
                                 playerConnection?.playQueue(
                                     ListQueue(
@@ -155,10 +155,8 @@ fun DownloadScreen(
                                 )
                             },
                             modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp)
                         ) {
-                            Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(ButtonDefaults.IconSize))
-                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(17.dp))
                             Text(stringResource(R.string.shuffle))
                         }
                     }

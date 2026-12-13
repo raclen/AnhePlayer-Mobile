@@ -95,6 +95,7 @@ fun LyricsMenu(
     onDismiss: () -> Unit,
     viewModel: LyricsMenuViewModel = hiltViewModel(),
     onRefreshRequest: (SemanticLyrics?) -> Unit,
+    openSearch: Boolean = false,
 ) {
     val context = LocalContext.current
     val database = LocalDatabase.current
@@ -130,8 +131,8 @@ fun LyricsMenu(
         )
     }
 
-    var showSearchDialog by rememberSaveable {
-        mutableStateOf(false)
+    var showSearchDialog by rememberSaveable(openSearch) {
+        mutableStateOf(openSearch)
     }
     var showSearchResultDialog by rememberSaveable {
         mutableStateOf(false)

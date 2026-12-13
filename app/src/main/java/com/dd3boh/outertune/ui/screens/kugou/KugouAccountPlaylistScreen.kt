@@ -20,7 +20,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -33,13 +33,17 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.source.kugou.KugouAccountStatus
 import com.dd3boh.outertune.source.kugou.KugouConcept
+import com.dd3boh.outertune.ui.theme.SaltPrimaryActionButton
+import com.dd3boh.outertune.ui.theme.SaltSecondaryActionButton
 import com.dd3boh.outertune.ui.utils.LandscapeDetailSplit
 import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
 import com.dd3boh.outertune.ui.utils.isLandscapeTwoPane
@@ -74,32 +78,80 @@ fun KugouAccountPlaylistScreen(
                 }
             } else {
                 val header: @Composable (Boolean) -> Unit = { compact ->
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        BoxWithConstraints(Modifier.fillMaxWidth()) {
-                            if (compact || (maxWidth >= 340.dp && LocalDensity.current.fontScale < 1.3f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                    KugouCover(state.playlist?.coverUrl, Modifier.size(if (compact) 96.dp else 152.dp), 16.dp)
-                                    Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                                }
-                            } else {
-                                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    KugouCover(state.playlist?.coverUrl, Modifier.widthIn(max = 216.dp).fillMaxWidth().aspectRatio(1f).align(Alignment.CenterHorizontally), 16.dp)
-                                    Text(title, style = MaterialTheme.typography.titleLarge)
-                                }
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            KugouCover(
+                                state.playlist?.coverUrl,
+                                Modifier.size(if (compact) 80.dp else 88.dp),
+                                12.dp,
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = title,
+                                    fontSize = 17.sp,
+                                    lineHeight = 22.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "已加载 ${state.songs.size} 首${if (state.pagination.hasMore) " · 下滑可加载更多" else ""}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
                             }
                         }
-                        Text("已加载 ${state.songs.size} 首${if (state.pagination.hasMore) "，尚未加载完" else ""}。点选单曲播放已加载列表。",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Button(onClick = playAll, enabled = !state.loadingAll && !state.loading, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                            Icon(Icons.Rounded.PlayArrow, null, Modifier.size(22.dp)); Spacer(Modifier.width(8.dp)); Text("播放完整歌单")
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            SaltPrimaryActionButton(
+                                onClick = playAll,
+                                enabled = !state.loadingAll && !state.loading,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+                                Text("播放全部")
+                            }
+                            SaltSecondaryActionButton(
+                                onClick = viewModel::refresh,
+                                enabled = !state.loading,
+                            ) {
+                                Icon(Icons.Rounded.Refresh, null, Modifier.size(17.dp))
+                                Text("刷新")
+                            }
                         }
                         if (state.loadingAll) {
                             LinearProgressIndicator(Modifier.fillMaxWidth())
-                            Text("正在读取完整歌单，完成后开始播放…")
-                            TextButton(onClick = viewModel::cancelAll) { Text("取消完整加载") }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    "正在读取完整歌单…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                TextButton(onClick = viewModel::cancelAll) { Text("取消") }
+                            }
                         }
                         state.allError?.let { KugouMessage(it, playAll, isError = true) }
-                        TextButton(onClick = viewModel::refresh, enabled = !state.loading) { Text("刷新歌单") }
                         if (state.loading) TextButton(onClick = viewModel::cancelLoading) { Text("取消加载") }
                     }
                 }

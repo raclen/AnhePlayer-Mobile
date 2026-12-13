@@ -115,6 +115,8 @@ import com.dd3boh.outertune.ui.component.SelectHeader
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.component.items.SongListItem
 import com.dd3boh.outertune.ui.dialog.DefaultDialog
+import com.dd3boh.outertune.ui.theme.SaltPrimaryActionButton
+import com.dd3boh.outertune.ui.theme.SaltSecondaryActionButton
 import com.dd3boh.outertune.ui.utils.LandscapeDetailSplit
 import com.dd3boh.outertune.ui.utils.backToMain
 import com.dd3boh.outertune.ui.utils.getNSongsString
@@ -312,18 +314,19 @@ fun AutoPlaylistScreen(
         val autoHeaderBlock: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { thumbSize ->
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.padding(12.dp)
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Box(
                         modifier = Modifier
                             .size(thumbSize)
                             .background(
                                 MaterialTheme.colorScheme.surfaceColorAtElevation(6.dp),
-                                shape = RoundedCornerShape(ThumbnailCornerRadius)
+                                shape = RoundedCornerShape(12.dp)
                             )
                     ) {
                         Icon(
@@ -331,52 +334,56 @@ fun AutoPlaylistScreen(
                             contentDescription = null,
                             tint = LocalContentColor.current.copy(alpha = 0.8f),
                             modifier = Modifier
-                                .size(thumbSize / 2 + 12.dp)
+                                .size(thumbSize / 2 + 8.dp)
                                 .align(Alignment.Center)
                         )
                     }
 
                     Column(
-                        verticalArrangement = Arrangement.Center,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.weight(1f),
                     ) {
-                        AutoResizeText(
+                        Text(
                             text = playlist.name,
-                            fontWeight = FontWeight.Bold,
+                            fontSize = 17.sp,
+                            lineHeight = 22.sp,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            fontSizeRange = FontSizeRange(15.sp, 22.sp)
                         )
 
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
                             if (playlistType == PlaylistType.LIKE && downloadCount > 0) {
                                 Icon(
                                     imageVector = Icons.Rounded.OfflinePin,
                                     contentDescription = null,
-                                    modifier = Modifier
-                                        .size(18.dp)
-                                        .padding(end = 2.dp)
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
                                 )
                             }
-
+                            val countText = if (playlistType == PlaylistType.LIKE && downloadCount > 0) {
+                                getNSongsString(songs.size, downloadCount)
+                            } else {
+                                getNSongsString(songs.size)
+                            }
+                            val metaText = if (songs.isNotEmpty()) {
+                                "$countText · ${makeTimeString(playlistLength * 1000L)}"
+                            } else {
+                                countText
+                            }
                             Text(
-                                text = if (playlistType == PlaylistType.LIKE && downloadCount > 0)
-                                    getNSongsString(songs.size, downloadCount)
-                                else
-                                    getNSongsString(songs.size),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Normal
+                                text = metaText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
 
-                        if (songs.isNotEmpty()) {
-                            Text(
-                                text = makeTimeString(playlistLength * 1000L),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Normal
-                            )
-                        }
-
-                        Row {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             if (songs.isNotEmpty()) {
                                 if (songs.any { com.dd3boh.outertune.source.SourceCapabilities.canDownload(it.song.source, it.song.isLocal) }) when (downloadState) {
                                     Download.STATE_COMPLETED -> {
@@ -387,7 +394,8 @@ fun AutoPlaylistScreen(
                                         ) {
                                             Icon(
                                                 Icons.Rounded.OfflinePin,
-                                                contentDescription = null
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp),
                                             )
                                         }
                                     }
@@ -402,7 +410,7 @@ fun AutoPlaylistScreen(
                                         ) {
                                             CircularProgressIndicator(
                                                 strokeWidth = 2.dp,
-                                                modifier = Modifier.size(24.dp)
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
                                     }
@@ -419,7 +427,8 @@ fun AutoPlaylistScreen(
                                 ) {
                                     Icon(
                                         Icons.AutoMirrored.Rounded.QueueMusic,
-                                        contentDescription = null
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
                                     )
                                 }
                             }
@@ -428,8 +437,8 @@ fun AutoPlaylistScreen(
                 }
 
                 if (songs.isNotEmpty()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Button(
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SaltPrimaryActionButton(
                             onClick = {
                                 playerConnection.playQueue(
                                     ListQueue(
@@ -439,19 +448,17 @@ fun AutoPlaylistScreen(
                                     )
                                 )
                             },
-                            contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.PlayArrow,
                                 contentDescription = null,
-                                modifier = Modifier.size(ButtonDefaults.IconSize)
+                                modifier = Modifier.size(18.dp)
                             )
-                            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                            Text(stringResource(R.string.play))
+                            Text("播放全部")
                         }
 
-                        OutlinedButton(
+                        SaltSecondaryActionButton(
                             onClick = {
                                 playerConnection.playQueue(
                                     ListQueue(
@@ -462,15 +469,13 @@ fun AutoPlaylistScreen(
                                     )
                                 )
                             },
-                            contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(
                                 Icons.Rounded.Shuffle,
                                 contentDescription = null,
-                                modifier = Modifier.size(ButtonDefaults.IconSize)
+                                modifier = Modifier.size(17.dp)
                             )
-                            Spacer(Modifier.size(ButtonDefaults.IconSpacing))
                             Text(stringResource(R.string.shuffle))
                         }
                     }
@@ -487,7 +492,7 @@ fun AutoPlaylistScreen(
                 ) {
                     if (includeHeader) {
                         item {
-                            autoHeaderBlock(AlbumThumbnailSize)
+                            autoHeaderBlock(96.dp)
                         }
                     }
 

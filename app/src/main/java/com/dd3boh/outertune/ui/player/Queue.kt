@@ -9,166 +9,107 @@
 
 package com.dd3boh.outertune.ui.player
 
-import android.content.res.Configuration
 import android.util.Log
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.add
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.FastForward
-import androidx.compose.material.icons.rounded.FastRewind
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Replay
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material3.Checkbox
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBarDefaults
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.rememberSwipeToDismissBoxState
-import androidx.compose.material3.surfaceColorAtElevation
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.util.fastAny
-import androidx.media3.common.Player.REPEAT_MODE_ALL
-import androidx.media3.common.Player.REPEAT_MODE_OFF
-import androidx.media3.common.Player.REPEAT_MODE_ONE
-import androidx.media3.common.Player.STATE_ENDED
 import androidx.media3.common.Timeline
 import androidx.navigation.NavController
+import coil3.compose.AsyncImage
 import com.dd3boh.outertune.LocalMenuState
-import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.CONTENT_TYPE_SONG
-import com.dd3boh.outertune.constants.InsetsSafeE
-import com.dd3boh.outertune.constants.InsetsSafeS
-import com.dd3boh.outertune.constants.InsetsSafeSE
-import com.dd3boh.outertune.constants.InsetsSafeSTE
-import com.dd3boh.outertune.constants.InsetsSafeT
-import com.dd3boh.outertune.constants.ListItemHeight
-import com.dd3boh.outertune.constants.ListThumbnailSize
-import com.dd3boh.outertune.constants.LockQueueKey
-import com.dd3boh.outertune.constants.MiniPlayerHeight
-import com.dd3boh.outertune.constants.PlayerHorizontalPadding
-import com.dd3boh.outertune.constants.SeekIncrement
-import com.dd3boh.outertune.constants.SeekIncrementKey
+import com.dd3boh.outertune.constants.DEFAULT_PLAYER_BACKGROUND
+import com.dd3boh.outertune.constants.DarkMode
+import com.dd3boh.outertune.constants.DarkModeKey
+import com.dd3boh.outertune.constants.PlayerBackgroundStyle
+import com.dd3boh.outertune.constants.PlayerBackgroundStyleKey
 import com.dd3boh.outertune.extensions.metadata
-import com.dd3boh.outertune.extensions.move
-import com.dd3boh.outertune.extensions.supportsWideScreen
-import com.dd3boh.outertune.extensions.tabMode
 import com.dd3boh.outertune.extensions.togglePlayPause
-import com.dd3boh.outertune.extensions.toggleRepeatMode
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.models.MultiQueueObject
 import com.dd3boh.outertune.playback.PlayerConnection
 import com.dd3boh.outertune.ui.component.BottomSheet
 import com.dd3boh.outertune.ui.component.BottomSheetState
-import com.dd3boh.outertune.ui.component.EmptyPlaceholder
-import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
-import com.dd3boh.outertune.ui.component.SelectHeader
 import com.dd3boh.outertune.ui.component.button.IconButton
-import com.dd3boh.outertune.ui.component.button.ResizableIconButton
-import com.dd3boh.outertune.ui.component.items.MediaMetadataListItem
+import com.dd3boh.outertune.ui.dialog.DefaultDialog
 import com.dd3boh.outertune.ui.menu.PlayerMenu
-import com.dd3boh.outertune.ui.menu.QueueMenu
-import com.dd3boh.outertune.utils.makeTimeString
+import com.dd3boh.outertune.ui.theme.AppStyle
+import com.dd3boh.outertune.ui.utils.fadingEdge
 import com.dd3boh.outertune.utils.AppLogManager
 import com.dd3boh.outertune.utils.QueueOpenEntry
 import com.dd3boh.outertune.utils.QueueRowKind
 import com.dd3boh.outertune.utils.rememberEnumPreference
-import com.dd3boh.outertune.utils.rememberPreference
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import sh.calvin.reorderable.ReorderableItem
-import sh.calvin.reorderable.rememberReorderableLazyListState
-import kotlin.math.roundToInt
 
 internal data class QueueSongRow(val key: String, val song: MediaMetadata, val windowIndex: Int = -1)
 
@@ -192,9 +133,24 @@ internal class QueueWindowRows {
 
 internal fun BottomSheetState.openPlaybackQueue(entry: QueueOpenEntry, connection: PlayerConnection?) {
     // 在展开之前记录，即使第一次测量列表就失败，也能区分点击和已完成渲染。
-    AppLogManager.crashTrail.openQueue(entry, connection?.queueWindows?.value?.size,
-        connection?.currentWindowIndex?.value, connection?.queueBoard?.value?.masterQueues?.size)
+    AppLogManager.crashTrail.openQueue(
+        entry,
+        connection?.queueWindows?.value?.size,
+        connection?.currentWindowIndex?.value,
+        connection?.queueBoard?.value?.masterQueues?.size,
+    )
     expandSoft()
+}
+
+internal fun MediaMetadata.queueSubtitle(): String {
+    val artistText = artists.mapNotNull { it.name.trim().takeIf(String::isNotEmpty) }.joinToString(" / ")
+    val albumText = album?.title?.trim().orEmpty()
+    return when {
+        artistText.isNotEmpty() && albumText.isNotEmpty() -> "$artistText - $albumText"
+        artistText.isNotEmpty() -> artistText
+        albumText.isNotEmpty() -> albumText
+        else -> ""
+    }
 }
 
 @Composable
@@ -217,14 +173,40 @@ fun QueueSheet(
     Log.v("QueueSheet", "Q-1")
     val haptic = LocalHapticFeedback.current
     val playerConnection = LocalPlayerConnection.current
+    val playerBackground by rememberEnumPreference(PlayerBackgroundStyleKey, defaultValue = DEFAULT_PLAYER_BACKGROUND)
+    val darkTheme by rememberEnumPreference(DarkModeKey, defaultValue = DarkMode.AUTO)
+    val isSystemInDarkTheme = isSystemInDarkTheme()
+    val useDarkTheme = remember(darkTheme, isSystemInDarkTheme) {
+        if (darkTheme == DarkMode.AUTO) isSystemInDarkTheme else darkTheme == DarkMode.ON
+    }
+    val darkSurface = playerBackground != PlayerBackgroundStyle.FOLLOW_THEME
+
     BottomSheet(
         state = state,
         background = {
-            Box(
-                modifier = Modifier
-                    .background(MaterialTheme.colorScheme.surfaceColorAtElevation(NavigationBarDefaults.Elevation))
-                    .fillMaxSize()
-            )
+            if (darkSurface && playerConnection != null) {
+                Box(Modifier.fillMaxSize()) {
+                    PlayerBackground(
+                        playerConnection = playerConnection,
+                        playerBackground = playerBackground,
+                        showLyrics = true,
+                        useDarkTheme = true,
+                        immersive = true,
+                    )
+                    // 轻量暗色遮罩，保证高饱和或偏亮封面下队列文字依旧清晰可读
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.28f))
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(AppStyle.surfaces.sheetBackground)
+                )
+            }
         },
         modifier = modifier,
         collapsedContent = {
@@ -245,7 +227,7 @@ fun QueueSheet(
                 }) {
                     Icon(
                         imageVector = Icons.Rounded.ExpandLess,
-                        tint = MaterialTheme.colorScheme.onSurface,
+                        tint = if (darkSurface) Color.White else MaterialTheme.colorScheme.onSurface,
                         contentDescription = null,
                     )
                 }
@@ -256,12 +238,11 @@ fun QueueSheet(
             queueState = state,
             onTerminate = onTerminate,
             playerState = playerBottomSheetState,
-            navController = navController
+            navController = navController,
         )
     }
 }
 
-@OptIn(FlowPreview::class)
 @Composable
 fun BoxScope.QueueContent(
     queueState: BottomSheetState? = null,
@@ -270,212 +251,43 @@ fun BoxScope.QueueContent(
     navController: NavController,
 ) {
     Log.v("QueueContent", "QC-1")
-    val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
-    val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
     val menuState = LocalMenuState.current
     val playerConnection = LocalPlayerConnection.current ?: return
+    val coroutineScope = rememberCoroutineScope()
+
+    val playerBackground by rememberEnumPreference(PlayerBackgroundStyleKey, defaultValue = DEFAULT_PLAYER_BACKGROUND)
+    val darkSurface = playerBackground != PlayerBackgroundStyle.FOLLOW_THEME
+    val contentColor = if (darkSurface) Color.White else MaterialTheme.colorScheme.onSurface
+
+    val isPlaying by playerConnection.isPlaying.collectAsState()
+    val currentWindowIndex by playerConnection.currentWindowIndex.collectAsState()
+    val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
+    val shuffleModeEnabled by playerConnection.shuffleModeEnabled.collectAsState()
+    val repeatMode by playerConnection.repeatMode.collectAsState()
+    val queueWindows by playerConnection.queueWindows.collectAsState()
     val qb by playerConnection.queueBoard.collectAsState()
 
-    // preferences
-    var lockQueue by rememberPreference(LockQueueKey, defaultValue = false)
+    val fallbackQueue: MultiQueueObject? = if (queueWindows.isEmpty()) qb.getCurrentQueue() else null
+    val isSnapshotMode = queueWindows.isEmpty() && fallbackQueue != null
 
-    // player
-    val currentWindowIndex by playerConnection.currentWindowIndex.collectAsState()
-    val isPlaying by playerConnection.isPlaying.collectAsState()
-    val playbackState by playerConnection.playbackState.collectAsState()
-
-    // player controls
-    val shuffleModeEnabled by playerConnection.shuffleModeEnabled.collectAsState()
-    val canSkipPrevious by playerConnection.canSkipPrevious.collectAsState()
-    val canSkipNext by playerConnection.canSkipNext.collectAsState()
-    val repeatMode by playerConnection.repeatMode.collectAsState()
-    val seekIncrement by rememberEnumPreference(
-        key = SeekIncrementKey,
-        defaultValue = SeekIncrement.OFF
-    )
-
-    // ui
-    val tabMode = context.tabMode()
-    val wideScreen = context.supportsWideScreen()
-    val landscape =
-        LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE && wideScreen && !tabMode
-
-    val insets = LocalPlayerAwareWindowInsets.current
-    val insetsSTE = if (!tabMode) {
-        InsetsSafeSTE
-    } else {
-        insets
-            .only(WindowInsetsSides.Start + WindowInsetsSides.End)
-            .add(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
-    }
-    val insetsSE = if (!tabMode) {
-        InsetsSafeSE
-    } else {
-        insets.only(WindowInsetsSides.Start + WindowInsetsSides.End)
-    }
-    val insetsS = if (!tabMode) {
-        InsetsSafeS
-    } else {
-        insets.only(WindowInsetsSides.Start)
-    }
-    val insetsE = if (!tabMode) {
-        InsetsSafeE
-    } else {
-        insets.only(WindowInsetsSides.End)
-    }
-
-
-    val queueWindows by playerConnection.queueWindows.collectAsState()
-
-    // multi queue vars
-    val fallBackQueue = if (queueWindows.isEmpty()) qb.getCurrentQueue() else null
-    var mqExpand by remember { mutableStateOf(fallBackQueue != null) }
-    var detachedHead by remember { mutableStateOf(fallBackQueue != null) }
-    var detachedQueue by remember { mutableStateOf<MultiQueueObject?>(fallBackQueue) }
-    val mutableQueues = remember { mutableStateListOf<MultiQueueObject>() }
-    var playingQueue by remember { mutableIntStateOf(-1) }
-
-
-    /**
-     * SONG LIST
-     */
     val mutableSongs = remember { mutableStateListOf<QueueSongRow>() }
     val windowRows = remember { QueueWindowRows() }
     val lazySongsListState = rememberLazyListState()
+    var showClearConfirm by remember { mutableStateOf(false) }
 
-    // multiselect
-    var inSelectMode by remember {
-        mutableStateOf(false)
-    }
-    val selectedItems = remember { mutableStateListOf<String>() }
-    val onExitSelectionMode = {
-        inSelectMode = false
-        selectedItems.clear()
-    }
-
-    // search
-    var isSearching by rememberSaveable { mutableStateOf(false) }
-    var query by rememberSaveable(stateSaver = TextFieldValue.Saver) {
-        mutableStateOf(TextFieldValue())
-    }
-    var searchQuery by rememberSaveable(stateSaver = TextFieldValue.Saver) {
-        mutableStateOf(TextFieldValue())
-    }
-    val filteredSongs by remember {
-        derivedStateOf {
-            val text = searchQuery.text
-            if (text.isEmpty()) mutableSongs else mutableSongs.filter { (_, song) ->
-                song.title.contains(text, ignoreCase = true) || song.artists.fastAny { it.name.contains(text, ignoreCase = true) }
-            }
-        }
-    }
-    val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(isSearching) {
-        if (isSearching && (queueState == null || queueState.isExpanded)) {
-            focusRequester.requestFocus()
-        }
-    }
-
-    LaunchedEffect(query) {
-        snapshotFlow { searchQuery }.debounce { 300L }.collectLatest {
-            if (searchQuery.text != query.text) {
-                searchQuery = query
-            }
-        }
-    }
-
-    if (inSelectMode) {
-        BackHandler(onBack = onExitSelectionMode)
-    } else if (isSearching) {
-        BackHandler {
-            isSearching = false
-            query = TextFieldValue()
-        }
-    }
-
-
-    // reorder
-    var dragInfo by remember {
-        mutableStateOf<Pair<Int, Int>?>(null)
-    }
-    val reorderableState = rememberReorderableLazyListState(
-        lazyListState = lazySongsListState,
-        scrollThresholdPadding = WindowInsets.systemBars.add(
-            WindowInsets(top = ListItemHeight, bottom = ListItemHeight)
-        ).asPaddingValues()
-    ) { from, to ->
-        val fromIndex = if (isSearching) mutableSongs.indexOfFirst { it.key == from.key } else from.index
-        val toIndex = if (isSearching) mutableSongs.indexOfFirst { it.key == to.key } else to.index
-        if (fromIndex !in mutableSongs.indices || toIndex !in mutableSongs.indices) return@rememberReorderableLazyListState
-        val currentDragInfo = dragInfo
-        dragInfo = if (currentDragInfo == null) {
-            fromIndex to toIndex
-        } else {
-            currentDragInfo.first to toIndex
-        }
-        mutableSongs.move(fromIndex, toIndex)
-    }
-    LaunchedEffect(reorderableState.isAnyItemDragging) {
-        if (!reorderableState.isAnyItemDragging) {
-            dragInfo?.let { (from, to) ->
-                dragInfo = null
-                if (from != to) {
-                    qb.moveSong(from, to)
-                    playerConnection.player.moveMediaItem(from, to)
-                }
-            }
-        }
-    }
-
-    val lazyQueuesListState = rememberLazyListState()
-    var dragInfoEx by remember {
-        mutableStateOf<Pair<Int, Int>?>(null)
-    }
-    val reorderableStateEx = rememberReorderableLazyListState(
-        lazyListState = lazyQueuesListState,
-        scrollThresholdPadding = WindowInsets.systemBars.add(
-            WindowInsets(top = ListItemHeight, bottom = ListItemHeight)
-        ).asPaddingValues()
-    ) { from, to ->
-        val currentDragInfo = dragInfoEx
-        dragInfoEx = if (currentDragInfo == null) {
-            from.index to to.index
-        } else {
-            currentDragInfo.first to to.index
-        }
-        mutableQueues.move(from.index, to.index)
-    }
-    LaunchedEffect(reorderableStateEx.isAnyItemDragging) {
-        if (!reorderableStateEx.isAnyItemDragging) {
-            dragInfoEx?.let { (from, to) ->
-                qb.move(from, to)
-                dragInfoEx = null
-            }
-        }
-    }
-
-    // Helpers
-    fun exitDetachHead() {
-        detachedHead = false
-        detachedQueue = null // detachedQueue should only exist in detached mode
-        onExitSelectionMode()
-    }
-
-    LaunchedEffect(queueWindows, detachedQueue) { // 更新列表数据，不改变用户正在浏览的位置
-        detachedQueue?.let { queue ->
+    LaunchedEffect(queueWindows, fallbackQueue) {
+        if (fallbackQueue != null) {
             mutableSongs.apply {
                 clear()
-                // 非当前队列是只读快照，没有播放器窗口，按该队列里的位置区分重复歌曲。
-                addAll(queue.getCurrentQueueShuffled().mapIndexed { index, song -> QueueSongRow("${QueueRowKind.SNAPSHOT.prefix}${queue.id}:$index", song) })
+                addAll(
+                    fallbackQueue.getCurrentQueueShuffled().mapIndexed { index, song ->
+                        QueueSongRow("${QueueRowKind.SNAPSHOT.prefix}${fallbackQueue.id}:$index", song)
+                    }
+                )
             }
-            val index = queue.getQueuePosShuffled()
+            val index = fallbackQueue.getQueuePosShuffled()
             AppLogManager.crashTrail.rows(QueueRowKind.SNAPSHOT, mutableSongs.size, index)
-            return@LaunchedEffect
-        }
-        // fallback queue, for before user plays any song
-        if (fallBackQueue != null) {
             return@LaunchedEffect
         }
 
@@ -483,814 +295,496 @@ fun BoxScope.QueueContent(
             clear()
             addAll(windowRows.update(queueWindows))
         }
-        AppLogManager.crashTrail.rows(QueueRowKind.WINDOW, mutableSongs.size, currentWindowIndex, queueWindows.size - mutableSongs.size)
-
-        selectedItems.clear()
+        AppLogManager.crashTrail.rows(
+            QueueRowKind.WINDOW,
+            mutableSongs.size,
+            currentWindowIndex,
+            queueWindows.size - mutableSongs.size,
+        )
     }
 
     val currentQueueId = qb.getCurrentQueue()?.id
-    // 每次打开或切换队列只定位一次，等待列表就绪；删除、重排不重新启动定位。
-    LaunchedEffect(currentQueueId, detachedQueue?.id) {
+    // 每次打开或切换队列只定位一次，等待列表就绪；删除、切歌不抢夺用户当前浏览位置。
+    LaunchedEffect(currentQueueId, fallbackQueue?.id) {
         val index = snapshotFlow {
-            val target = detachedQueue?.getQueuePosShuffled() ?: currentWindowIndex
-            target.takeIf { !isSearching && it in mutableSongs.indices }
+            val target = fallbackQueue?.getQueuePosShuffled() ?: currentWindowIndex
+            target.takeIf { it in mutableSongs.indices }
         }.filterNotNull().first()
         lazySongsListState.scrollToItem(index)
     }
 
+    val activeIndex = fallbackQueue?.getQueuePosShuffled() ?: currentWindowIndex
+    val activeKey = mutableSongs.getOrNull(activeIndex)?.key
+    val headerSong = mediaMetadata ?: mutableSongs.getOrNull(activeIndex)?.song
+    val playMode = PlayMode.from(shuffleModeEnabled, repeatMode)
 
-    LaunchedEffect(qb) {
-        combine(snapshotFlow { qb.masterQueues.toList() }, playerConnection.service.qbInit) { updatedList, init ->
-            updatedList to init
-        }.collect { (updatedList, init) ->
-            Log.d("Queue.kt", "Trigger loading queue. init = $init")
-            if (init) {
-                mutableQueues.clear()
-                mutableQueues.addAll(updatedList)
-                playingQueue = updatedList.indexOf(qb.getCurrentQueue())
-                AppLogManager.crashTrail.rows(QueueRowKind.BOARD, updatedList.size, playingQueue)
+    fun scrollToActive() {
+        if (activeIndex in mutableSongs.indices) {
+            coroutineScope.launch {
+                lazySongsListState.animateScrollToItem(activeIndex)
             }
         }
     }
 
-    val queueHeader: @Composable ColumnScope.(Modifier) -> Unit = { modifier ->
-        Log.v("QueueContent", "QC-mq_a")
+    fun clearAllQueues() {
+        qb.getAllQueues().forEach { qb.deleteQueue(it) }
+        playerConnection.player.clearMediaItems()
+        mutableSongs.clear()
+        queueState?.collapseSoft()
+        onTerminate.invoke()
+    }
 
-        Row(
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp)
+    if (showClearConfirm) {
+        DefaultDialog(
+            onDismiss = { showClearConfirm = false },
+            title = { Text(stringResource(R.string.queue_clear_confirm_title)) },
+            buttons = {
+                TextButton(onClick = { showClearConfirm = false }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+                TextButton(
+                    onClick = {
+                        showClearConfirm = false
+                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                        clearAllQueues()
+                    }
+                ) {
+                    Text(
+                        text = stringResource(R.string.queue_clear),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
         ) {
             Text(
-                text = stringResource(R.string.queues_title),
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                text = stringResource(R.string.queue_clear_confirm_message),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
 
-            Row(
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
+    ObserveQueueDrag(
+        state = lazySongsListState,
+        kind = if (isSnapshotMode) QueueRowKind.SNAPSHOT else QueueRowKind.WINDOW,
+    )
+
+    CompositionLocalProvider(LocalContentColor provides contentColor) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal)),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .widthIn(max = 720.dp)
             ) {
-                ResizableIconButton(
-                    icon = if (lockQueue) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                    onClick = {
-                        lockQueue = !lockQueue
-                    },
+                // 顶部轻扫返回提示
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top))
+                        .clickable(enabled = queueState != null) {
+                            queueState?.collapseSoft()
+                        }
+                        .padding(top = 10.dp, bottom = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = stringResource(R.string.queue_swipe_down_hint),
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        color = contentColor.copy(alpha = 0.48f),
+                        textAlign = TextAlign.Center,
+                    )
+                }
+
+                // 当前播放歌曲摘要条
+                if (headerSong != null) {
+                    QueueNowPlayingHeader(
+                        song = headerSong,
+                        contentColor = contentColor,
+                        darkSurface = darkSurface,
+                        onClick = ::scrollToActive,
+                    )
+                }
+
+                // 队列计数 / 标题 / 清除
+                QueueHeaderBar(
+                    activeIndex = activeIndex,
+                    totalCount = mutableSongs.size,
+                    contentColor = contentColor,
+                    onLocateActive = ::scrollToActive,
+                    onClearClick = { showClearConfirm = true },
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
                 )
 
-                if (!landscape) {
-                    ResizableIconButton(
-                        icon = Icons.Rounded.Close,
+                // 极简歌曲列表：仅保留标题、歌手-专辑、当前高亮底框与右侧移除按钮
+                if (mutableSongs.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.queues_empty),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = contentColor.copy(alpha = 0.56f),
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        state = lazySongsListState,
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .then(
+                                if (queueState != null) {
+                                    Modifier.nestedScroll(queueState.preUpPostDownNestedScrollConnection)
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .fadingEdge(top = 10.dp, bottom = 16.dp),
+                    ) {
+                        items(
+                            items = mutableSongs,
+                            key = { it.key },
+                            contentType = { CONTENT_TYPE_SONG },
+                        ) { row ->
+                            val isCurrent = row.key == activeKey
+                            QueueTrackRow(
+                                song = row.song,
+                                isActive = isCurrent,
+                                darkSurface = darkSurface,
+                                contentColor = contentColor,
+                                onClick = {
+                                    coroutineScope.launch(Dispatchers.Main) {
+                                        val index = mutableSongs.indexOfFirst { it.key == row.key }
+                                        if (index !in mutableSongs.indices) return@launch
+                                        if (index == currentWindowIndex && !isSnapshotMode) {
+                                            playerConnection.player.togglePlayPause()
+                                        } else {
+                                            if (fallbackQueue != null) {
+                                                fallbackQueue.setCurrentQueuePos(index)
+                                                qb.setCurrQueue(fallbackQueue, false)
+                                            } else {
+                                                playerConnection.player.seekToDefaultPosition(index)
+                                            }
+                                            playerConnection.player.prepare()
+                                            playerConnection.player.playWhenReady = true
+                                        }
+                                    }
+                                },
+                                onLongClick = {
+                                    menuState.show(playerMenu = true) {
+                                        PlayerMenu(
+                                            mediaMetadata = row.song,
+                                            navController = navController,
+                                            playerBottomSheetState = playerState,
+                                            onDismiss = { menuState.dismiss() },
+                                        )
+                                    }
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                },
+                                onRemove = {
+                                    val target = mutableSongs.indexOfFirst { it.key == row.key }
+                                    if (target !in mutableSongs.indices) return@QueueTrackRow
+                                    val removed = if (fallbackQueue != null) {
+                                        qb.removeSong(fallbackQueue, target)
+                                    } else {
+                                        if (qb.removeCurrentQueueSong(target)) {
+                                            playerConnection.player.removeMediaItem(target)
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    }
+                                    if (removed) {
+                                        mutableSongs.removeAt(target)
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (mutableSongs.isEmpty()) {
+                                            clearAllQueues()
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+
+                // 底部播放模式胶囊按钮
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Bottom))
+                        .padding(top = 8.dp, bottom = 14.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    QueuePlayModePill(
+                        playMode = playMode,
+                        darkSurface = darkSurface,
+                        contentColor = contentColor,
                         onClick = {
-                            mqExpand = false
-                            exitDetachHead()
+                            playMode.next().applyTo(playerConnection)
+                            haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                         },
-                        modifier = Modifier.padding(horizontal = 20.dp)
                     )
                 }
             }
         }
     }
+}
 
-    val queueList: @Composable ColumnScope.(PaddingValues) -> Unit = { contentPadding ->
-        ObserveQueueDrag(lazyQueuesListState, QueueRowKind.BOARD)
-        Log.v("QueueContent", "QC-mq_b")
-        LaunchedEffect(mqExpand) { // scroll to queue
-            if (mqExpand && playingQueue >= 0) {
-                lazyQueuesListState.animateScrollToItem(playingQueue)
-            }
-        }
+@Composable
+private fun QueueNowPlayingHeader(
+    song: MediaMetadata,
+    contentColor: Color,
+    darkSurface: Boolean,
+    onClick: () -> Unit,
+) {
+    val subtitle = remember(song) { song.queueSubtitle() }
+    val placeholderBg = if (darkSurface) Color.White.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceContainerHigh
 
-        if (mutableQueues.isEmpty()) {
-            Text(text = stringResource(R.string.queues_empty))
-        }
-
-        LazyColumn(
-            state = lazyQueuesListState,
-            contentPadding = contentPadding,
-            modifier = if (queueState != null) Modifier.nestedScroll(queueState.preUpPostDownNestedScrollConnection) else Modifier
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(placeholderBg),
+            contentAlignment = Alignment.Center,
         ) {
-            itemsIndexed(
-                items = mutableQueues,
-                key = { _, item -> "${QueueRowKind.BOARD.prefix}${item.id}" }
-            ) { index, mq ->
-                ReorderableItem(
-                    state = reorderableStateEx,
-                    key = "${QueueRowKind.BOARD.prefix}${mq.id}"
-                ) {
-                    Row( // wrapper
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(
-                                if (playingQueue == index) {
-                                    MaterialTheme.colorScheme.tertiary.copy(0.3f)
-                                } else if (detachedHead && detachedQueue == mq) {
-                                    MaterialTheme.colorScheme.tertiary.copy(0.1f)
-                                } else {
-                                    Color.Transparent
-                                }
-                            )
-                            .combinedClickable(
-                                onClick = {
-                                    // clicking on queue shows it in the ui
-                                    if (playingQueue == index) {
-                                        exitDetachHead()
-                                    } else {
-                                        detachedHead = true
-                                        isSearching = false // no searching in detach mode
-                                        detachedQueue = mq
-                                        onExitSelectionMode()
-                                    }
-                                },
-                                onLongClick = {
-                                    menuState.show {
-                                        QueueMenu(
-                                            navController = navController,
-                                            mq = mq,
-                                            onDismiss = menuState::dismiss
-                                        )
-                                    }
-                                }
-                            )
-                    ) {
-                        Row( // row contents (wrapper is needed for margin)
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .padding(horizontal = 40.dp, vertical = 8.dp)
-                                .fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.weight(1f, false)
-                            ) {
-                                if (!lockQueue) {
-                                    ResizableIconButton(
-                                        icon = Icons.Rounded.Close,
-                                        onClick = {
-                                            val remainingQueues =
-                                                qb.deleteQueue(mq)
-                                            if (playingQueue == index) {
-                                                qb.setCurrQueue()
-                                            }
-                                            exitDetachHead()
-                                            if (remainingQueues < 1) {
-                                                onTerminate.invoke()
-                                            }
-                                        },
-                                    )
-                                }
-                                Text(
-                                    text = "${index + 1}. ${mq.title}",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.MiddleEllipsis,
-                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 0.dp)
-                                )
-                            }
-
-                            if (!lockQueue) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DragHandle,
-                                    contentDescription = null,
-                                    modifier = Modifier.draggableHandle()
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            Icon(
+                imageVector = Icons.Rounded.MusicNote,
+                contentDescription = null,
+                tint = contentColor.copy(alpha = 0.45f),
+                modifier = Modifier.size(20.dp),
+            )
+            AsyncImage(
+                model = song.getThumbnailModel(128, 128),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
-        LazyColumnScrollbar(
-            state = lazyQueuesListState,
-        )
-    }
 
-    val songHeader: @Composable ColumnScope.(Modifier) -> Unit = { modifier ->
-        Log.v("QueueContent", "QC-s_a")
-        Row(
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp)
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Column {
+            Text(
+                text = song.title,
+                fontSize = 15.sp,
+                lineHeight = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle.isNotEmpty()) {
                 Text(
-                    text = stringResource(R.string.songs),
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
+                    text = subtitle,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = contentColor.copy(alpha = 0.64f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-
-            // play the detached queue
-            if (detachedHead) {
-                ResizableIconButton(
-                    icon = Icons.Rounded.PlayArrow,
-                    onClick = {
-                        coroutineScope.launch(Dispatchers.Main) {
-                            // change to this queue, seek to the item clicked on
-                            qb.setCurrQueue(detachedQueue)
-                            playerConnection.player.prepare() // else cannot click to play after auto-skip onError stop
-                            playerConnection.player.playWhenReady = true
-                            exitDetachHead()
-                        }
-                    }
-                )
-            } else if (!isSearching) {
-                ResizableIconButton(
-                    icon = Icons.Rounded.Search,
-                    onClick = {
-                        isSearching = true
-                    }
-                )
-            }
         }
     }
+}
 
-    val songList: @Composable ColumnScope.(PaddingValues) -> Unit = { contentPadding ->
-        ObserveQueueDrag(lazySongsListState, if (detachedHead) QueueRowKind.SNAPSHOT else QueueRowKind.WINDOW)
-        Log.v("QueueContent", "QC-s_b")
-        val activeIndex = if (detachedHead) detachedQueue?.getQueuePosShuffled() ?: -1 else currentWindowIndex
-        val activeKey = mutableSongs.getOrNull(activeIndex)?.key
-        val visibleSongs = if (isSearching) filteredSongs else mutableSongs
-        LazyColumn(
-            state = lazySongsListState,
-            contentPadding = contentPadding,
-            modifier = if (queueState != null) Modifier.nestedScroll(queueState.preUpPostDownNestedScrollConnection) else Modifier
-        ) {
-            if (visibleSongs.isEmpty()) {
-                item {
-                    EmptyPlaceholder(
-                        icon = Icons.Rounded.MusicNote,
-                        text = stringResource(if (isSearching) R.string.no_results_found else R.string.queues_empty),
-                        modifier = Modifier.animateItem()
-                    )
-                }
-            }
-
-            val thumbnailSize = (ListThumbnailSize.value * density.density).roundToInt()
-            items(
-                items = visibleSongs,
-                key = { it.key },
-                contentType = { CONTENT_TYPE_SONG }
-            ) { (rowKey, window) ->
-                fun queueIndex() = mutableSongs.indexOfFirst { it.key == rowKey }
-                ReorderableItem(
-                    state = reorderableState,
-                    key = rowKey
-                ) {
-                    val dismissState = rememberSwipeToDismissBoxState(
-                        positionalThreshold = { totalDistance ->
-                            totalDistance
-                        },
-                        confirmValueChange = { dismissValue ->
-                            when (dismissValue) {
-                                SwipeToDismissBoxValue.StartToEnd, SwipeToDismissBoxValue.EndToStart -> {
-                                    val target = queueIndex()
-                                    if (target !in mutableSongs.indices) return@rememberSwipeToDismissBoxState false
-                                    if (qb.removeCurrentQueueSong(target)) {
-                                        playerConnection.player.removeMediaItem(target)
-                                        mutableSongs.removeAt(target)
-                                    }
-                                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                                    return@rememberSwipeToDismissBoxState true
-                                }
-
-                                SwipeToDismissBoxValue.Settled -> {
-                                    return@rememberSwipeToDismissBoxState false
-                                }
-                            }
-                        }
-                    )
-
-                    val onCheckedChange: (Boolean) -> Unit = {
-                        haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
-                        if (it) {
-                            selectedItems.add(rowKey)
-                        } else {
-                            selectedItems.remove(rowKey)
-                        }
-                    }
-
-                    val content = @Composable {
-                        MediaMetadataListItem(
-                            mediaMetadata = window,
-                            isActive = rowKey == activeKey,
-                            isPlaying = isPlaying && !detachedHead,
-                            trailingContent = {
-                                if (inSelectMode) {
-                                    Checkbox(
-                                        checked = rowKey in selectedItems,
-                                        onCheckedChange = onCheckedChange
-                                    )
-                                } else {
-                                    IconButton(
-                                        onClick = {
-                                            menuState.show(playerMenu = true) {
-                                                PlayerMenu(
-                                                    mediaMetadata = window,
-                                                    navController = navController,
-                                                    playerBottomSheetState = playerState,
-                                                    onDismiss = {
-                                                        menuState.dismiss()
-                                                    },
-                                                )
-                                            }
-                                            haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                                        }
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.MoreVert,
-                                            contentDescription = null
-                                        )
-                                    }
-                                    if (!lockQueue && !detachedHead) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.DragHandle,
-                                            contentDescription = null,
-                                            modifier = Modifier
-                                                .padding(end = 16.dp)
-                                                .draggableHandle()
-                                        )
-                                    }
-                                }
-                            },
-                            isSelected = inSelectMode && rowKey in selectedItems,
-                            preferredSize = thumbnailSize,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .combinedClickable(
-                                    onClick = {
-                                        if (inSelectMode) {
-                                            onCheckedChange(rowKey !in selectedItems)
-                                        } else {
-                                            coroutineScope.launch(Dispatchers.Main) {
-                                                val index = queueIndex()
-                                                if (index !in mutableSongs.indices) return@launch
-                                                if (index == currentWindowIndex && !detachedHead) {
-                                                    playerConnection.player.togglePlayPause()
-                                                } else {
-                                                    if (detachedHead) {
-                                                        detachedQueue?.setCurrentQueuePos(index)
-                                                        qb.setCurrQueue(detachedQueue, false)
-                                                    } else {
-                                                        playerConnection.player.seekToDefaultPosition(index)
-                                                    }
-                                                    playerConnection.player.prepare() // else cannot click to play after auto-skip onError stop
-                                                    playerConnection.player.playWhenReady = true
-                                                    exitDetachHead()
-                                                }
-                                            }
-                                        }
-                                    },
-                                    onLongClick = {
-                                        if (!inSelectMode) {
-                                            inSelectMode = true
-                                            selectedItems.add(rowKey)
-                                        }
-                                    }
-                                )
-                        )
-                    }
-
-                    if (!lockQueue && !inSelectMode && !detachedHead) {
-                        SwipeToDismissBox(
-                            state = dismissState,
-                            backgroundContent = {},
-                            content = { content() }
-                        )
-                    } else {
-                        content()
-                    }
-                }
-            }
-        }
-        LazyColumnScrollbar(
-            state = lazySongsListState,
+@Composable
+internal fun QueueHeaderBar(
+    activeIndex: Int,
+    totalCount: Int,
+    contentColor: Color,
+    onLocateActive: () -> Unit,
+    onClearClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val currentDisplay = if (activeIndex in 0 until totalCount) activeIndex + 1 else 0
+    Box(
+        modifier = modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = "$currentDisplay / $totalCount",
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            color = contentColor.copy(alpha = 0.72f),
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = activeIndex in 0 until totalCount, onClick = onLocateActive)
+                .padding(horizontal = 4.dp, vertical = 4.dp),
         )
-    }
 
-    val searchBar: @Composable ColumnScope.() -> Unit = {
-        Log.v("QueueContent", "QC-searchbar")
-        Row(
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = {
-                    if (isSearching && !detachedHead) {
-                        isSearching = false
-                        query = TextFieldValue()
-                    } else {
-                        navController.navigateUp()
-                    }
-                },
-                modifier = Modifier.padding(start = 16.dp)
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = null
-                )
-            }
-            TextField(
-                value = query,
-                onValueChange = { query = it },
-                placeholder = {
-                    Text(
-                        text = stringResource(R.string.search),
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                },
-                singleLine = true,
-                textStyle = MaterialTheme.typography.titleLarge,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = Color.Transparent,
-                    unfocusedContainerColor = Color.Transparent,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                    disabledIndicatorColor = Color.Transparent,
-                ),
+        Text(
+            text = stringResource(R.string.queue),
+            fontSize = 16.sp,
+            lineHeight = 22.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = contentColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+
+        if (onClearClick != null) {
+            Text(
+                text = stringResource(R.string.queue_clear),
+                fontSize = 14.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.Medium,
+                color = contentColor.copy(alpha = if (totalCount > 0) 0.86f else 0.35f),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .focusRequester(focusRequester)
+                    .align(Alignment.CenterEnd)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = totalCount > 0, onClick = onClearClick)
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
             )
         }
     }
+}
 
-// queue info + player controls
-    val bottomNav: @Composable ColumnScope.() -> Unit = {
-        Log.v("QueueContent", "QC-nav")
+@Composable
+internal fun QueueTrackRow(
+    song: MediaMetadata,
+    isActive: Boolean,
+    darkSurface: Boolean,
+    contentColor: Color,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    onRemove: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val subtitle = remember(song) { song.queueSubtitle() }
+    val activeBg = if (darkSurface) {
+        Color.White.copy(alpha = 0.14f)
+    } else {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.11f)
+    }
+    val titleColor = when {
+        isActive && darkSurface -> contentColor
+        isActive -> MaterialTheme.colorScheme.primary
+        else -> contentColor.copy(alpha = 0.90f)
+    }
+    val subtitleColor = contentColor.copy(alpha = if (isActive) 0.72f else 0.56f)
 
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 2.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (isActive) activeBg else Color.Transparent)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+    ) {
         Column(
-            modifier = Modifier
-                .background(MaterialTheme.colorScheme.secondaryContainer)
-                .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.End))
-                .clickable {
-                    queueState?.collapseSoft()
-                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                }
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            // queue info
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(24.dp, 12.dp)
-            ) {
-                // handle selection mode
-                if (inSelectMode && !isSearching) {
-                    SelectHeader(
-                        navController = navController,
-                        selectedItems = selectedItems.mapNotNull { key ->
-                            mutableSongs.find { it.key == key }?.song
-                        },
-                        totalItemCount = mutableSongs.size,
-                        onSelectAll = {
-                            selectedItems.clear()
-                            selectedItems.addAll(mutableSongs.map { it.key })
-                        },
-                        onDeselectAll = { selectedItems.clear() },
-                        menuState = menuState,
-                        onDismiss = onExitSelectionMode
-                    )
-                } else {
-                    // queue title and show multiqueue button
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .border(1.dp, MaterialTheme.colorScheme.secondary, RoundedCornerShape(12.dp))
-                            .padding(2.dp)
-                            .weight(1f)
-                            .clickable(enabled = !landscape && !queueWindows.isEmpty()) {
-                                mqExpand = !mqExpand
-                                if (mqExpand) {
-                                    exitDetachHead()
-                                }
-                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                            }
-                    ) {
-                        Text(
-                            text = detachedQueue?.title ?: mutableQueues.getOrNull(playingQueue)?.title ?: "",
-                            style = MaterialTheme.typography.titleMedium,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 8.dp)
-                        )
-                        ResizableIconButton(
-                            icon = if (mqExpand) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            enabled = !landscape && !queueWindows.isEmpty(),
-                            onClick = {
-                                mqExpand = !mqExpand
-                                if (mqExpand) {
-                                    exitDetachHead()
-                                }
-                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                            },
-                            modifier = Modifier.padding(vertical = 6.dp)
-                        )
-                    }
-
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        horizontalAlignment = Alignment.End,
-                        modifier = Modifier.padding(horizontal = 8.dp)
-                    ) {
-                        fun getQueueLength(): Int {
-                            return if (!detachedHead) {
-                                queueWindows.sumOf { it.mediaItem.metadata!!.duration }
-                            } else detachedQueue?.queue?.sumOf { it.duration } ?: 0
-                        }
-
-                        fun getQueuePositionStr(): String {
-                            return if (!detachedHead) {
-                                "${currentWindowIndex + 1} / ${queueWindows.size}"
-                            } else {
-                                detachedQueue?.let {
-                                    "${it.getQueuePosShuffled() + 1} / ${it.getSize()}"
-                                } ?: "–/–"
-                            }
-                        }
-                        Text(
-                            text = getQueuePositionStr(),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-
-                        Text(
-                            text = makeTimeString(getQueueLength() * 1000L),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                }
+            Text(
+                text = song.title,
+                fontSize = 15.sp,
+                lineHeight = 20.sp,
+                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                color = titleColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle.isNotEmpty()) {
+                Text(
+                    text = subtitle,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = subtitleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
+        }
 
-            // player controls
-            if (queueState != null) {
-                val iconButtonColor = MaterialTheme.colorScheme.onSecondaryContainer
-                Row(
-                    horizontalArrangement = Arrangement.SpaceAround,
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = PlayerHorizontalPadding)
-                ) {
-                    Box(modifier = Modifier.weight(1f)) {
-                        ResizableIconButton(
-                            if (shuffleModeEnabled) R.drawable.shuffle_on else R.drawable.shuffle_off,
-                            modifier = Modifier
-                                .size(32.dp)
-                                .padding(4.dp)
-                                .align(Alignment.Center),
-                            color = iconButtonColor,
-                            enabled = !detachedHead,
-                            onClick = {
-                                playerConnection.triggerShuffle()
-                                haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
-                            }
-                        )
-                    }
-
-                    Box(modifier = Modifier.weight(1f)) {
-                        ResizableIconButton(
-                            icon = Icons.Rounded.SkipPrevious,
-                            modifier = Modifier
-                                .size(32.dp)
-                                .align(Alignment.Center),
-                            color = iconButtonColor,
-                            enabled = !detachedHead && canSkipPrevious,
-                            onClick = {
-                                playerConnection.player.seekToPrevious()
-                                haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
-                            }
-                        )
-                    }
-
-                    if (seekIncrement != SeekIncrement.OFF) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            ResizableIconButton(
-                                icon = Icons.Rounded.FastRewind,
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .align(Alignment.Center),
-                                onClick = {
-                                    playerConnection.player.seekTo(playerConnection.player.currentPosition - seekIncrement.millisec)
-                                }
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.width(8.dp))
-
-                    Box(modifier = Modifier.weight(1f)) {
-                        ResizableIconButton(
-                            icon = if (playbackState == STATE_ENDED) Icons.Rounded.Replay else if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .align(Alignment.Center),
-                            color = iconButtonColor,
-                            enabled = !detachedHead,
-                            onClick = {
-                                if (playbackState == STATE_ENDED) {
-                                    playerConnection.player.seekTo(0, 0)
-                                    playerConnection.player.playWhenReady = true
-                                } else {
-                                    playerConnection.player.togglePlayPause()
-                                }
-                                // play/pause is slightly harder haptic
-                                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                            }
-                        )
-                    }
-
-                    Spacer(Modifier.width(8.dp))
-
-                    if (seekIncrement != SeekIncrement.OFF) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            ResizableIconButton(
-                                icon = Icons.Rounded.FastForward,
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .align(Alignment.Center),
-                                onClick = {
-                                    playerConnection.player.seekTo(playerConnection.player.currentPosition + seekIncrement.millisec)
-                                }
-                            )
-                        }
-                    }
-
-                    Box(modifier = Modifier.weight(1f)) {
-                        ResizableIconButton(
-                            icon = Icons.Rounded.SkipNext,
-                            modifier = Modifier
-                                .size(32.dp)
-                                .align(Alignment.Center),
-                            color = iconButtonColor,
-                            enabled = !detachedHead && canSkipNext,
-                            onClick = {
-                                playerConnection.player.seekToNext()
-                                haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
-                            }
-                        )
-                    }
-
-                    Box(modifier = Modifier.weight(1f)) {
-                        ResizableIconButton(
-                            icon = when (repeatMode) {
-                                REPEAT_MODE_OFF -> R.drawable.repeat_off
-                                REPEAT_MODE_ALL -> R.drawable.repeat_on
-                                REPEAT_MODE_ONE -> R.drawable.repeat_one
-                                else -> throw IllegalStateException()
-                            },
-                            modifier = Modifier
-                                .size(32.dp)
-                                .padding(4.dp)
-                                .align(Alignment.Center),
-                            color = iconButtonColor,
-                            enabled = !detachedHead,
-                            onClick = {
-                                playerConnection.player.toggleRepeatMode()
-                                haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
-                            }
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(16.dp))
+        if (onRemove != null) {
+            Spacer(Modifier.width(4.dp))
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onRemove),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Remove,
+                    contentDescription = stringResource(R.string.remove_from_queue),
+                    tint = contentColor.copy(alpha = 0.52f),
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }
+}
 
-
-// finally render ui
-    if (landscape) {
-        Row {
-            // song header & song list
-            Column(
-                modifier = Modifier.fillMaxWidth(0.5f)
-            ) {
-                songHeader(Modifier.windowInsetsPadding(insetsSTE))
-                songList(insetsS.asPaddingValues())
-            }
-
-            Spacer(Modifier.width(8.dp))
-
-            // multiqueue list & navbar
-            Column(
-                verticalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxHeight()
-            ) {
-                Column(
-                    modifier = (if (queueState != null) Modifier.nestedScroll(queueState.preUpPostDownNestedScrollConnection) else Modifier)
-                        .fillMaxWidth()
-                        .weight(1f, false)
-                ) {
-                    if (isSearching) {
-                        Spacer(Modifier.windowInsetsPadding(InsetsSafeT))
-                        searchBar()
-                        if (inSelectMode) {
-                            Row {
-                                SelectHeader(
-                                    navController = navController,
-                                    selectedItems = selectedItems.mapNotNull { key ->
-                                        mutableSongs.find { it.key == key }?.song
-                                    },
-                                    totalItemCount = mutableSongs.size,
-                                    onSelectAll = {
-                                        selectedItems.clear()
-                                        selectedItems.addAll(mutableSongs.map { it.key })
-                                    },
-                                    onDeselectAll = { selectedItems.clear() },
-                                    menuState = menuState,
-                                    onDismiss = onExitSelectionMode
-                                )
-                            }
-                        }
-                    } else {
-                        queueHeader(Modifier.windowInsetsPadding(insetsSTE))
-                        queueList(insetsE.asPaddingValues())
-                    }
-                }
-
-                // nav bar
-                if (!isSearching) {
-                    bottomNav()
-                }
-            }
-        }
+@Composable
+private fun QueuePlayModePill(
+    playMode: PlayMode,
+    darkSurface: Boolean,
+    contentColor: Color,
+    onClick: () -> Unit,
+) {
+    val pillBg = if (darkSurface) {
+        Color.White.copy(alpha = 0.14f)
     } else {
-        Log.v("QueueContent", "QC-2.1")
-        // queue contents
-        Column(
-            verticalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxSize()
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val pillBorder = BorderStroke(
+        width = Dp.Hairline,
+        color = if (darkSurface) Color.White.copy(alpha = 0.18f) else AppStyle.surfaces.hairlineColor,
+    )
+
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = pillBg,
+        border = pillBorder,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
         ) {
-            Log.v("QueueContent", "QC-2.2")
-            Column(
-                modifier = Modifier.weight(1f, false)
-            ) {
-                Log.v("QueueContent", "QC-2.3")
-                // multiqueue list
-                AnimatedVisibility(
-                    visible = isSearching,
-                    modifier = Modifier
-                        .windowInsetsPadding(InsetsSafeT)
-                ) {
-                    Log.v("QueueContent", "QC-2.4a")
-                    Spacer(Modifier.windowInsetsPadding(InsetsSafeT))
-                    searchBar()
-                    if (inSelectMode) {
-                        Row {
-                            SelectHeader(
-                                navController = navController,
-                                selectedItems = selectedItems.mapNotNull { key ->
-                                    filteredSongs.find { it.key == key }?.song
-                                },
-                                totalItemCount = filteredSongs.size,
-                                onSelectAll = {
-                                    selectedItems.clear()
-                                    selectedItems.addAll(filteredSongs.map { it.key })
-                                },
-                                onDeselectAll = { selectedItems.clear() },
-                                menuState = menuState,
-                                onDismiss = onExitSelectionMode
-                            )
-                        }
-                    }
-                }
-
-                AnimatedVisibility(mqExpand && !isSearching) {
-                    Log.v("QueueContent", "QC-2.4b")
-                    // why cant i just put everything in one column???
-                    Column {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxHeight(0.4f)
-                        ) {
-                            queueHeader(Modifier.windowInsetsPadding(insetsSTE))
-                            queueList(insetsSE.asPaddingValues())
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        songHeader(Modifier.windowInsetsPadding(insetsSE)) // song header
-                    }
-                }
-
-                val songListInsets = if (mqExpand) {
-                    insetsSE
-                } else {
-                    insetsSTE
-                }
-                songList(songListInsets.asPaddingValues()) // song list
-            }
-
-            // nav bar
-            if (!isSearching) {
-                bottomNav()
-            }
+            Icon(
+                painter = painterResource(playMode.icon),
+                contentDescription = null,
+                tint = contentColor.copy(alpha = 0.90f),
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = stringResource(playMode.modeLabel),
+                fontSize = 14.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.Medium,
+                color = contentColor.copy(alpha = 0.92f),
+                maxLines = 1,
+            )
         }
     }
 }

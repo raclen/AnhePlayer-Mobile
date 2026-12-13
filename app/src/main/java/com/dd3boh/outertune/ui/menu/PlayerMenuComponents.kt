@@ -44,21 +44,25 @@ import java.time.LocalDateTime
 import kotlin.math.roundToInt
 
 @Composable
-internal fun PlayerMenuSongCard(mediaMetadata: MediaMetadata) {
-    val coverSize = 56.dp
+internal fun PlayerMenuSongCard(
+    mediaMetadata: MediaMetadata,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    val coverSize = if (compact) 48.dp else 56.dp
     val coverPixels = with(LocalDensity.current) { coverSize.toPx().roundToInt() }
-    SaltGroupedCard {
+    SaltGroupedCard(modifier = modifier) {
         Row(
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp),
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.padding(if (compact) 12.dp else 16.dp),
         ) {
             CoverImage(
                 model = mediaMetadata.getThumbnailModel(coverPixels, coverPixels),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.size(coverSize).clip(AppShapes.Small),
             )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp)) {
                 Text(
                     text = mediaMetadata.title,
                     style = MaterialTheme.typography.titleMedium,
@@ -74,7 +78,7 @@ internal fun PlayerMenuSongCard(mediaMetadata: MediaMetadata) {
                         text = subtitle,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
+                        maxLines = if (compact) 1 else 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -91,13 +95,15 @@ internal fun PlayerMenuAction(
     tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     subtitle: String? = null,
     enabled: Boolean = true,
+    compact: Boolean = false,
     onClick: () -> Unit,
 ) = PlayerMenuAction(
     title = stringResource(title),
     modifier = modifier,
     subtitle = subtitle,
     enabled = enabled,
-    icon = { Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp)) },
+    compact = compact,
+    icon = { Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(if (compact) 22.dp else 24.dp)) },
     onClick = onClick,
 )
 
@@ -105,18 +111,22 @@ internal fun PlayerMenuAction(
 internal fun PlayerMenuAction(
     @DrawableRes icon: Int,
     @StringRes title: Int,
+    modifier: Modifier = Modifier,
     subtitle: String? = null,
     tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    compact: Boolean = false,
     onClick: () -> Unit,
 ) = PlayerMenuAction(
     title = stringResource(title),
+    modifier = modifier,
     subtitle = subtitle,
+    compact = compact,
     icon = {
         Icon(
             painter = painterResource(icon),
             contentDescription = null,
             tint = tint,
-            modifier = Modifier.size(24.dp),
+            modifier = Modifier.size(if (compact) 22.dp else 24.dp),
         )
     },
     onClick = onClick,
@@ -128,19 +138,23 @@ private fun PlayerMenuAction(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     enabled: Boolean = true,
+    compact: Boolean = false,
     icon: @Composable () -> Unit,
     onClick: () -> Unit,
 ) {
     val isDismissing = LocalMenuState.current.isDismissing
     Row(
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 20.dp),
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = if (compact) 48.dp else 56.dp)
             .clickable(enabled = enabled && !isDismissing, onClick = onClick)
             .alpha(if (enabled) 1f else 0.5f)
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(
+                horizontal = if (compact) 14.dp else 20.dp,
+                vertical = if (compact) 10.dp else 14.dp,
+            ),
     ) {
         Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) { icon() }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -148,7 +162,7 @@ private fun PlayerMenuAction(
                 text = title,
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
+                maxLines = if (compact) 1 else 2,
                 overflow = TextOverflow.Ellipsis,
             )
             if (!subtitle.isNullOrBlank()) {
@@ -156,7 +170,7 @@ private fun PlayerMenuAction(
                     text = subtitle,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
+                    maxLines = if (compact) 1 else 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -167,7 +181,9 @@ private fun PlayerMenuAction(
 @Composable
 internal fun PlayerMenuDownloadAction(
     localDateTime: LocalDateTime?,
+    modifier: Modifier = Modifier,
     viaLx: Boolean = false,
+    compact: Boolean = false,
     onRemoveDownload: () -> Unit,
     onDownload: () -> Unit,
 ) {
@@ -183,15 +199,17 @@ internal fun PlayerMenuDownloadAction(
     }
     PlayerMenuAction(
         title = stringResource(title),
+        modifier = modifier,
+        compact = compact,
         icon = {
             if (downloading) {
-                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                CircularProgressIndicator(modifier = Modifier.size(if (compact) 22.dp else 24.dp), strokeWidth = 2.dp)
             } else {
                 Icon(
                     imageVector = if (downloaded) Icons.Rounded.OfflinePin else Icons.Rounded.Download,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(24.dp),
+                    modifier = Modifier.size(if (compact) 22.dp else 24.dp),
                 )
             }
         },

@@ -162,7 +162,11 @@ fun Lyrics(
 /**
  * 打开歌词菜单（编辑、刷新、搜索、删除），结果立即应用到当前播放歌词。
  */
-fun MenuState.showLyricsMenu(playerConnection: PlayerConnection, mediaMetadata: MediaMetadata) {
+fun MenuState.showLyricsMenu(
+    playerConnection: PlayerConnection,
+    mediaMetadata: MediaMetadata,
+    openSearch: Boolean = false,
+) {
     show {
         LyricsMenu(
             lyricsProvider = {
@@ -190,6 +194,7 @@ fun MenuState.showLyricsMenu(playerConnection: PlayerConnection, mediaMetadata: 
             mediaMetadataProvider = { mediaMetadata },
             onRefreshRequest = { playerConnection.overrideLyrics(mediaMetadata.id, it) },
             onDismiss = this@showLyricsMenu::dismiss,
+            openSearch = openSearch,
         )
     }
 }

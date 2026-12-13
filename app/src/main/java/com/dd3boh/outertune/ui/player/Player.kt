@@ -95,6 +95,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -200,6 +201,9 @@ import com.dd3boh.outertune.ui.component.showLyricsMenu
 import com.dd3boh.outertune.ui.component.toLyricsDisplay
 import com.dd3boh.outertune.ui.menu.PlayerMenu
 import com.dd3boh.outertune.ui.menu.SleepTimerDialog
+import androidx.compose.ui.graphics.luminance
+import com.dd3boh.outertune.ui.theme.AppShapes
+import com.dd3boh.outertune.ui.theme.AppStyle
 import com.dd3boh.outertune.ui.theme.extractGradientColors
 import com.dd3boh.outertune.ui.theme.rememberCoverVisualPalette
 import com.dd3boh.outertune.ui.utils.DEFAULT_LYRIC_FONT_SIZE
@@ -1016,21 +1020,31 @@ private fun LandscapeRightPane(
         }
     }
 
-    val dockContainerColor = if (useDarkTheme) {
+    // 浅色主题开启沉浸背景时前景色为纯白，面板底色需随前景亮度自适应，避免白字落浅底。
+    val onDarkSurface = useDarkTheme || onBackgroundColor.luminance() > 0.5f
+    val dockContainerColor = if (onDarkSurface) {
         Color.Black.copy(alpha = 0.42f)
     } else {
-        MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+        AppStyle.surfaces.cardBackground.copy(alpha = 0.92f)
     }
-    val dockBorder = BorderStroke(Dp.Hairline, onBackgroundColor.copy(alpha = if (useDarkTheme) 0.18f else 0.14f))
+    val dockBorder = BorderStroke(
+        Dp.Hairline,
+        if (onDarkSurface) onBackgroundColor.copy(alpha = 0.18f) else AppStyle.surfaces.hairlineColor,
+    )
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = if (useDarkTheme) {
+        shape = AppShapes.Medium,
+        color = if (onDarkSurface) {
             Color.Black.copy(alpha = 0.22f)
         } else {
-            MaterialTheme.colorScheme.surface.copy(alpha = 0.62f)
+            AppStyle.surfaces.cardBackground.copy(alpha = 0.72f)
         },
-        border = BorderStroke(Dp.Hairline, onBackgroundColor.copy(alpha = if (useDarkTheme) 0.14f else 0.12f)),
+        border = BorderStroke(
+            Dp.Hairline,
+            if (onDarkSurface) onBackgroundColor.copy(alpha = 0.14f) else AppStyle.surfaces.hairlineColor,
+        ),
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
         modifier = modifier
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -1072,7 +1086,7 @@ private fun LandscapeRightPane(
                     }
                 }
             } else {
-                val thumbnailSize = (ListThumbnailSize.value * density.density).roundToInt()
+                var showClearConfirm by remember { mutableStateOf(false) }
                 val queueItems = remember(queueWindows, fallbackQueue) {
                     if (queueWindows.isNotEmpty()) {
                         queueWindowRows.update(queueWindows).map { row ->
@@ -1085,80 +1099,121 @@ private fun LandscapeRightPane(
                     }
                 }
 
-                if (queueItems.isEmpty()) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (showClearConfirm) {
+                    com.dd3boh.outertune.ui.dialog.DefaultDialog(
+                        onDismiss = { showClearConfirm = false },
+                        title = { Text(stringResource(R.string.queue_clear_confirm_title)) },
+                        buttons = {
+                            TextButton(onClick = { showClearConfirm = false }) {
+                                Text(stringResource(android.R.string.cancel))
+                            }
+                            TextButton(
+                                onClick = {
+                                    showClearConfirm = false
+                                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                                    queueBoard.getAllQueues().forEach { queueBoard.deleteQueue(it) }
+                                    playerConnection.player.clearMediaItems()
+                                }
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.queue_clear),
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        },
+                    ) {
                         Text(
-                            text = stringResource(R.string.queues_empty),
+                            text = stringResource(R.string.queue_clear_confirm_message),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = onBackgroundColor.copy(alpha = 0.65f)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                } else {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        LazyColumn(
-                            state = queueListState,
-                            contentPadding = PaddingValues(top = 8.dp, bottom = 68.dp),
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .fadingEdge(bottom = 28.dp)
-                        ) {
-                            itemsIndexed(
-                                items = queueItems,
-                                key = { _, (key, _, _) -> key }
-                            ) { _, (_, queueIndex, itemMeta) ->
-                                val isCurrent = queueIndex == activeIndex
-                                Box(modifier = Modifier.fillMaxWidth()) {
-                                    MediaMetadataListItem(
-                                        mediaMetadata = itemMeta,
-                                        isActive = isCurrent,
-                                        isPlaying = isCurrent && isPlaying,
-                                        preferredSize = thumbnailSize,
-                                        trailingContent = {
-                                            if (isCurrent) {
-                                                Text(
-                                                    text = stringResource(
-                                                        if (isPlaying) R.string.tablet_player_now_playing
-                                                        else R.string.tablet_player_current_track
-                                                    ),
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.padding(end = 12.dp)
-                                                )
-                                            }
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable {
-                                                if (queueWindows.isNotEmpty()) {
-                                                    if (isCurrent) {
-                                                        playerConnection.player.togglePlayPause()
-                                                    } else {
-                                                        playerConnection.player.seekToDefaultPosition(queueIndex)
-                                                        playerConnection.player.play()
-                                                    }
-                                                } else if (fallbackQueue != null) {
-                                                    queueBoard.setCurrQueue(fallbackQueue, true)
-                                                    playerConnection.player.seekToDefaultPosition(queueIndex)
-                                                    playerConnection.player.prepare()
-                                                    playerConnection.player.playWhenReady = true
-                                                }
-                                            }
-                                    )
-                                    if (isCurrent) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.CenterStart)
-                                                .padding(start = 10.dp)
-                                                .width(3.dp)
-                                                .height(40.dp)
-                                                .clip(RoundedCornerShape(2.dp))
-                                                .background(MaterialTheme.colorScheme.primary)
-                                        )
-                                    }
+                }
+
+                Column(modifier = Modifier.fillMaxSize()) {
+                    QueueHeaderBar(
+                        activeIndex = activeIndex,
+                        totalCount = queueItems.size,
+                        contentColor = onBackgroundColor,
+                        onLocateActive = {
+                            if (activeIndex in queueItems.indices) {
+                                coroutineScope.launch {
+                                    queueListState.animateScrollToItem(activeIndex)
                                 }
                             }
+                        },
+                        onClearClick = { showClearConfirm = true },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    )
+
+                    if (queueItems.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.queues_empty),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = onBackgroundColor.copy(alpha = 0.65f)
+                            )
                         }
-                        LazyColumnScrollbar(state = queueListState)
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                        ) {
+                            LazyColumn(
+                                state = queueListState,
+                                contentPadding = PaddingValues(top = 4.dp, bottom = 68.dp),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .fadingEdge(top = 8.dp, bottom = 28.dp)
+                            ) {
+                                itemsIndexed(
+                                    items = queueItems,
+                                    key = { _, (key, _, _) -> key }
+                                ) { _, (_, queueIndex, itemMeta) ->
+                                    val isCurrent = queueIndex == activeIndex
+                                    QueueTrackRow(
+                                        song = itemMeta,
+                                        isActive = isCurrent,
+                                        darkSurface = useDarkTheme,
+                                        contentColor = onBackgroundColor,
+                                        onClick = {
+                                            if (queueWindows.isNotEmpty()) {
+                                                if (isCurrent) {
+                                                    playerConnection.player.togglePlayPause()
+                                                } else {
+                                                    playerConnection.player.seekToDefaultPosition(queueIndex)
+                                                    playerConnection.player.play()
+                                                }
+                                            } else if (fallbackQueue != null) {
+                                                queueBoard.setCurrQueue(fallbackQueue, true)
+                                                playerConnection.player.seekToDefaultPosition(queueIndex)
+                                                playerConnection.player.prepare()
+                                                playerConnection.player.playWhenReady = true
+                                            }
+                                        },
+                                        onRemove = {
+                                            if (queueWindows.isNotEmpty()) {
+                                                if (queueBoard.removeCurrentQueueSong(queueIndex)) {
+                                                    playerConnection.player.removeMediaItem(queueIndex)
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                }
+                                            } else if (fallbackQueue != null) {
+                                                if (queueBoard.removeSong(fallbackQueue, queueIndex)) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                            LazyColumnScrollbar(state = queueListState)
+                        }
                     }
                 }
             }
@@ -1633,11 +1688,28 @@ private fun LandscapePaneChip(
     onBackgroundColor: Color,
     onClick: () -> Unit,
 ) {
+    val onDarkSurface = onBackgroundColor.luminance() > 0.5f
+    val containerColor = when {
+        !selected -> Color.Transparent
+        onDarkSurface -> onBackgroundColor.copy(alpha = 0.18f)
+        else -> AppStyle.surfaces.activeRowBackground
+    }
+    val contentColor = when {
+        !selected -> onBackgroundColor.copy(alpha = 0.76f)
+        onDarkSurface -> onBackgroundColor
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val border = when {
+        !selected -> null
+        onDarkSurface -> BorderStroke(Dp.Hairline, onBackgroundColor.copy(alpha = 0.24f))
+        else -> BorderStroke(Dp.Hairline, AppStyle.surfaces.activeRowBorder)
+    }
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-        contentColor = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else onBackgroundColor.copy(alpha = 0.78f),
+        color = containerColor,
+        contentColor = contentColor,
+        border = border,
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1647,7 +1719,7 @@ private fun LandscapePaneChip(
             Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(15.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false,

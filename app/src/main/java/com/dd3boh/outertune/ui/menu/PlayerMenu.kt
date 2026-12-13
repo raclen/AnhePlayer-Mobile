@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreTime
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.RemoveCircleOutline
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SlowMotionVideo
 import androidx.compose.material.icons.rounded.Timer
@@ -69,6 +71,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -84,6 +87,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.navigation.NavController
 import com.dd3boh.outertune.LocalDatabase
 import com.dd3boh.outertune.LocalDownloadUtil
+import com.dd3boh.outertune.LocalMenuState
 import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.ShowLyricsKey
@@ -92,6 +96,7 @@ import com.dd3boh.outertune.playback.DownloadUtil
 import com.dd3boh.outertune.source.kugou.KugouLxDownloadAdapter
 import com.dd3boh.outertune.ui.component.BigSeekBar
 import com.dd3boh.outertune.ui.component.BottomSheetState
+import com.dd3boh.outertune.ui.component.showLyricsMenu
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
 import com.dd3boh.outertune.ui.dialog.AddToQueueDialog
@@ -141,6 +146,7 @@ fun PlayerMenu(
     val context = LocalContext.current
     val database = LocalDatabase.current
     val downloadUtil = LocalDownloadUtil.current
+    val menuState = LocalMenuState.current
     val clipboardManager = LocalClipboard.current
 
     var showLyrics by rememberPreference(ShowLyricsKey, defaultValue = false)
@@ -257,15 +263,232 @@ fun PlayerMenu(
         )
     }
 
+    val configuration = LocalConfiguration.current
+    val isWideLandscape = configuration.screenWidthDp >= 600 &&
+        configuration.screenWidthDp > configuration.screenHeightDp
+
+    val actionEntries = buildList<@Composable (Modifier) -> Unit> {
+        add { itemModifier ->
+            PlayerMenuAction(
+                icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                title = R.string.add_to_playlist,
+                modifier = itemModifier,
+                compact = isWideLandscape,
+            ) {
+                showChoosePlaylistDialog = true
+            }
+        }
+        add { itemModifier ->
+            PlayerMenuAction(
+                icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                title = R.string.add_to_queue,
+                modifier = itemModifier,
+                compact = isWideLandscape,
+            ) {
+                showChooseQueueDialog = true
+            }
+        }
+        if (KugouLxDownloadAdapter.isConceptSong(mediaMetadata)) {
+            add { itemModifier ->
+                PlayerMenuDownloadAction(
+                    localDateTime = lxDownload,
+                    modifier = itemModifier,
+                    viaLx = true,
+                    compact = isWideLandscape,
+                    onDownload = { downloadUtil.downloadViaLx(mediaMetadata) },
+                    onRemoveDownload = { lxDownloadId?.let(downloadUtil::delete) },
+                )
+            }
+        } else if (com.dd3boh.outertune.source.SourceCapabilities.canDownload(mediaMetadata)) {
+            add { itemModifier ->
+                PlayerMenuDownloadAction(
+                    localDateTime = download,
+                    modifier = itemModifier,
+                    compact = isWideLandscape,
+                    onDownload = {
+                        database.transaction { insert(mediaMetadata) }
+                        downloadUtil.download(mediaMetadata)
+                    },
+                    onRemoveDownload = { downloadUtil.delete(mediaMetadata.id) },
+                )
+            }
+        }
+        if (librarySong?.song?.inLibrary != null && !librarySong!!.song.isLocal) {
+            add { itemModifier ->
+                PlayerMenuAction(
+                    icon = Icons.Rounded.LibraryAddCheck,
+                    title = R.string.remove_from_library,
+                    modifier = itemModifier,
+                    compact = isWideLandscape,
+                ) {
+                    database.query { toggleInLibrary(mediaMetadata.id, null) }
+                }
+            }
+        } else if (!mediaMetadata.isLocal) {
+            add { itemModifier ->
+                PlayerMenuAction(
+                    icon = Icons.Rounded.LibraryAdd,
+                    title = R.string.add_to_library,
+                    modifier = itemModifier,
+                    compact = isWideLandscape,
+                ) {
+                    database.transaction {
+                        insert(mediaMetadata)
+                        toggleInLibrary(mediaMetadata.id, LocalDateTime.now())
+                    }
+                }
+            }
+        }
+        if (browseArtists.isNotEmpty()) {
+            add { itemModifier ->
+                PlayerMenuAction(
+                    icon = R.drawable.artist,
+                    title = R.string.view_artist,
+                    modifier = itemModifier,
+                    subtitle = browseArtists.joinToString { it.name },
+                    compact = isWideLandscape,
+                ) {
+                    if (browseArtists.size == 1) {
+                        mediaMetadata.artistBrowseRoute(browseArtists[0])?.let(navController::navigate)
+                        playerBottomSheetState.collapseSoft()
+                        onDismiss()
+                    } else {
+                        showSelectArtistDialog = true
+                    }
+                }
+            }
+        }
+        if (albumRoute != null) {
+            add { itemModifier ->
+                PlayerMenuAction(
+                    icon = R.drawable.album,
+                    title = R.string.view_album,
+                    modifier = itemModifier,
+                    subtitle = mediaMetadata.album?.title,
+                    compact = isWideLandscape,
+                ) {
+                    navController.navigate(albumRoute)
+                    playerBottomSheetState.collapseSoft()
+                    onDismiss()
+                }
+            }
+        }
+        add { itemModifier ->
+            PlayerMenuAction(
+                icon = Icons.Rounded.Lyrics,
+                title = R.string.toggle_lyrics,
+                modifier = itemModifier,
+                compact = isWideLandscape,
+            ) {
+                onDismiss()
+                showLyrics = !showLyrics
+            }
+        }
+        add { itemModifier ->
+            PlayerMenuAction(
+                icon = Icons.Rounded.Search,
+                title = R.string.search_lyrics,
+                modifier = itemModifier,
+                compact = isWideLandscape,
+            ) {
+                // 直接复用歌词菜单的搜索与匹配链，封面页也能手动关联歌词。
+                menuState.showLyricsMenu(playerConnection, mediaMetadata, openSearch = true)
+            }
+        }
+        add { itemModifier ->
+            PlayerMenuAction(
+                icon = Icons.Rounded.Info,
+                title = R.string.details,
+                modifier = itemModifier,
+                compact = isWideLandscape,
+            ) {
+                showDetailsDialog = true
+            }
+        }
+        add { itemModifier ->
+            PlayerMenuAction(
+                icon = Icons.Rounded.Route,
+                title = R.string.playback_path,
+                modifier = itemModifier,
+                compact = isWideLandscape,
+            ) {
+                showPlaybackPathDialog = true
+            }
+        }
+        if (mediaMetadata.localPath != null) {
+            add { itemModifier ->
+                PlayerMenuAction(
+                    icon = Icons.Rounded.Image,
+                    title = R.string.cover_manage,
+                    modifier = itemModifier,
+                    compact = isWideLandscape,
+                ) {
+                    showCoverDialog = true
+                }
+            }
+        }
+        add { itemModifier ->
+            PlayerMenuAction(
+                icon = Icons.Rounded.Bedtime,
+                title = R.string.sleep_timer,
+                modifier = itemModifier,
+                subtitle = if (sleepTimerEnabled) makeTimeString(sleepTimerTimeLeft.coerceAtLeast(0L)) else null,
+                tint = if (sleepTimerEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                compact = isWideLandscape,
+            ) {
+                if (sleepTimerEnabled) playerConnection.service.sleepTimer.clear()
+                else showSleepTimerDialog = true
+            }
+        }
+        add { itemModifier ->
+            PlayerMenuAction(
+                icon = Icons.Rounded.Equalizer,
+                title = R.string.sound_effects,
+                modifier = itemModifier,
+                compact = isWideLandscape,
+            ) {
+                onDismiss()
+                playerBottomSheetState.collapseSoft()
+                navController.navigate("settings/equalizer")
+            }
+        }
+        add { itemModifier ->
+            PlayerMenuAction(
+                icon = Icons.Rounded.Tune,
+                title = R.string.advanced,
+                modifier = itemModifier,
+                compact = isWideLandscape,
+            ) {
+                showPitchTempoDialog = true
+            }
+        }
+        if (mediaMetadata.isLocal) {
+            add { itemModifier ->
+                PlayerMenuAction(
+                    icon = Icons.Rounded.Delete,
+                    tint = MaterialTheme.colorScheme.error,
+                    title = R.string.delete,
+                    modifier = itemModifier,
+                    enabled = !localDeleter.isBusy,
+                    compact = isWideLandscape,
+                ) {
+                    showDeleteLocalDialog = true
+                }
+            }
+        }
+    }
+
     Column(Modifier.fillMaxWidth()) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, bottom = 20.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 24.dp, end = 16.dp, bottom = if (isWideLandscape) 10.dp else 20.dp),
         ) {
             Text(
                 text = mediaMetadata.title,
-                style = MaterialTheme.typography.headlineSmall,
+                style = if (isWideLandscape) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -275,7 +498,7 @@ fun PlayerMenu(
                 color = AppStyle.surfaces.cardBackground,
                 border = AppStyle.hairlineBorder,
             ) {
-                IconButton(onClick = onDismiss, modifier = Modifier.size(44.dp)) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(if (isWideLandscape) 40.dp else 44.dp)) {
                     Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.dismiss))
                 }
             }
@@ -284,146 +507,88 @@ fun PlayerMenu(
         LazyColumn(
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isWideLandscape) 10.dp else 12.dp),
         ) {
-            item { PlayerMenuSongCard(mediaMetadata) }
-            item {
-                SaltGroupedCard {
+            if (isWideLandscape) {
+                // 横屏车机 / 平板将歌曲信息与音量条并排，减少纵向占用。
+                item {
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-                            contentDescription = stringResource(R.string.volume),
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp),
+                        PlayerMenuSongCard(
+                            mediaMetadata = mediaMetadata,
+                            modifier = Modifier.weight(1.15f),
+                            compact = true,
                         )
-                        BigSeekBar(
-                            progressProvider = playerVolume::value,
-                            onProgressChange = { playerConnection.service.playerVolume.value = it },
-                            modifier = Modifier.weight(1f),
-                        )
+                        SaltGroupedCard(modifier = Modifier.weight(0.85f)) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                                    contentDescription = stringResource(R.string.volume),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                                BigSeekBar(
+                                    progressProvider = playerVolume::value,
+                                    onProgressChange = { playerConnection.service.playerVolume.value = it },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                item { PlayerMenuSongCard(mediaMetadata) }
+                item {
+                    SaltGroupedCard {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(20.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                                contentDescription = stringResource(R.string.volume),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp),
+                            )
+                            BigSeekBar(
+                                progressProvider = playerVolume::value,
+                                onProgressChange = { playerConnection.service.playerVolume.value = it },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
             }
             item {
                 SaltGroupedCard {
-                    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                        PlayerMenuAction(
-                            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                            title = R.string.add_to_playlist,
-                        ) {
-                            showChoosePlaylistDialog = true
-                        }
-                        PlayerMenuAction(
-                            icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                            title = R.string.add_to_queue,
-                        ) {
-                            showChooseQueueDialog = true
-                        }
-                        if (KugouLxDownloadAdapter.isConceptSong(mediaMetadata)) {
-                            PlayerMenuDownloadAction(
-                                localDateTime = lxDownload,
-                                viaLx = true,
-                                onDownload = { downloadUtil.downloadViaLx(mediaMetadata) },
-                                onRemoveDownload = { lxDownloadId?.let(downloadUtil::delete) },
-                            )
-                        } else if (com.dd3boh.outertune.source.SourceCapabilities.canDownload(mediaMetadata)) {
-                            PlayerMenuDownloadAction(
-                                localDateTime = download,
-                                onDownload = {
-                                    database.transaction { insert(mediaMetadata) }
-                                    downloadUtil.download(mediaMetadata)
-                                },
-                                onRemoveDownload = { downloadUtil.delete(mediaMetadata.id) },
-                            )
-                        }
-                        if (librarySong?.song?.inLibrary != null && !librarySong!!.song.isLocal) {
-                            PlayerMenuAction(icon = Icons.Rounded.LibraryAddCheck, title = R.string.remove_from_library) {
-                                database.query { toggleInLibrary(mediaMetadata.id, null) }
-                            }
-                        } else if (!mediaMetadata.isLocal) {
-                            PlayerMenuAction(icon = Icons.Rounded.LibraryAdd, title = R.string.add_to_library) {
-                                database.transaction {
-                                    insert(mediaMetadata)
-                                    toggleInLibrary(mediaMetadata.id, LocalDateTime.now())
+                    Column(Modifier.fillMaxWidth().padding(vertical = if (isWideLandscape) 4.dp else 6.dp)) {
+                        if (isWideLandscape) {
+                            actionEntries.chunked(2).forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    pair.forEach { entry ->
+                                        entry(Modifier.weight(1f))
+                                    }
+                                    if (pair.size == 1) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
                                 }
                             }
-                        }
-                        if (browseArtists.isNotEmpty()) {
-                            PlayerMenuAction(
-                                icon = R.drawable.artist,
-                                title = R.string.view_artist,
-                                subtitle = browseArtists.joinToString { it.name },
-                            ) {
-                                if (browseArtists.size == 1) {
-                                    mediaMetadata.artistBrowseRoute(browseArtists[0])?.let(navController::navigate)
-                                    playerBottomSheetState.collapseSoft()
-                                    onDismiss()
-                                } else {
-                                    showSelectArtistDialog = true
-                                }
-                            }
-                        }
-                        if (albumRoute != null) {
-                            PlayerMenuAction(
-                                icon = R.drawable.album,
-                                title = R.string.view_album,
-                                subtitle = mediaMetadata.album?.title,
-                            ) {
-                                navController.navigate(albumRoute)
-                                playerBottomSheetState.collapseSoft()
-                                onDismiss()
-                            }
-                        }
-                        PlayerMenuAction(icon = Icons.Rounded.Lyrics, title = R.string.toggle_lyrics) {
-                            onDismiss()
-                            showLyrics = !showLyrics
-                        }
-                        PlayerMenuAction(
-                            icon = Icons.Rounded.Info,
-                            title = R.string.details,
-                        ) {
-                            showDetailsDialog = true
-                        }
-                        PlayerMenuAction(
-                            icon = Icons.Rounded.Route,
-                            title = R.string.playback_path,
-                        ) {
-                            showPlaybackPathDialog = true
-                        }
-                        if (mediaMetadata.localPath != null) {
-                            PlayerMenuAction(icon = Icons.Rounded.Image, title = R.string.cover_manage) {
-                                showCoverDialog = true
-                            }
-                        }
-                        PlayerMenuAction(
-                            icon = Icons.Rounded.Bedtime,
-                            title = R.string.sleep_timer,
-                            subtitle = if (sleepTimerEnabled) makeTimeString(sleepTimerTimeLeft.coerceAtLeast(0L)) else null,
-                            tint = if (sleepTimerEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        ) {
-                            if (sleepTimerEnabled) playerConnection.service.sleepTimer.clear()
-                            else showSleepTimerDialog = true
-                        }
-                        PlayerMenuAction(icon = Icons.Rounded.Equalizer, title = R.string.sound_effects) {
-                            onDismiss()
-                            playerBottomSheetState.collapseSoft()
-                            navController.navigate("settings/equalizer")
-                        }
-                        PlayerMenuAction(icon = Icons.Rounded.Tune, title = R.string.advanced) {
-                            showPitchTempoDialog = true
-                        }
-                        if (mediaMetadata.isLocal) {
-                            PlayerMenuAction(
-                                icon = Icons.Rounded.Delete,
-                                tint = MaterialTheme.colorScheme.error,
-                                title = R.string.delete,
-                                enabled = !localDeleter.isBusy,
-                            ) {
-                                showDeleteLocalDialog = true
+                        } else {
+                            actionEntries.forEach { entry ->
+                                entry(Modifier.fillMaxWidth())
                             }
                         }
                     }

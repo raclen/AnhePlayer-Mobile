@@ -104,6 +104,8 @@ import com.dd3boh.outertune.ui.component.shimmer.ListItemPlaceHolder
 import com.dd3boh.outertune.ui.component.shimmer.ShimmerHost
 import com.dd3boh.outertune.ui.component.shimmer.TextPlaceholder
 import com.dd3boh.outertune.ui.menu.AlbumMenu
+import com.dd3boh.outertune.ui.theme.SaltPrimaryActionButton
+import com.dd3boh.outertune.ui.theme.SaltSecondaryActionButton
 import com.dd3boh.outertune.ui.utils.LandscapeDetailSplit
 import com.dd3boh.outertune.ui.utils.backToMain
 import com.dd3boh.outertune.ui.utils.getNSongsString
@@ -172,10 +174,13 @@ fun AlbumScreen(
 
     val albumHeaderBlock: @Composable (com.dd3boh.outertune.db.entities.AlbumWithSongs, androidx.compose.ui.unit.Dp) -> Unit = { albumWithSongsLocal, thumbSize ->
         Column(
-            modifier = Modifier.padding(12.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
         ) {
             Row(
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 val thumbnailUrl = albumWithSongsLocal.album.thumbnailUrl
                 val px = (thumbSize.value * density.density).roundToInt()
@@ -187,27 +192,26 @@ fun AlbumScreen(
                     },
                     modifier = Modifier
                         .size(thumbSize)
-                        .clip(RoundedCornerShape(ThumbnailCornerRadius))
+                        .clip(RoundedCornerShape(12.dp))
                 )
 
-                Spacer(Modifier.width(14.dp))
-
                 Column(
-                    verticalArrangement = Arrangement.Center,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f),
                 ) {
-                    AutoResizeText(
+                    Text(
                         text = albumWithSongsLocal.album.title,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                        lineHeight = 22.sp,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        fontSizeRange = FontSizeRange(15.sp, 22.sp)
                     )
 
                     val annotatedString = buildAnnotatedString {
                         withStyle(
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontWeight = FontWeight.Normal,
-                                color = MaterialTheme.colorScheme.onBackground
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             ).toSpanStyle()
                         ) {
                             albumWithSongsLocal.artists.fastForEachIndexed { index, artist ->
@@ -223,7 +227,7 @@ fun AlbumScreen(
                         }
                     }
 
-                    Text(annotatedString)
+                    Text(annotatedString, maxLines = 1, overflow = TextOverflow.Ellipsis)
 
                     // 摘要和曲目列表共用同一份关联结果，不读取可能滞后的专辑缓存计数。
                     val countLabel = getNSongsString(
@@ -232,11 +236,13 @@ fun AlbumScreen(
                     )
                     Text(
                         text = joinByBullet(countLabel, albumWithSongsLocal.album.year?.toString()),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Normal
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
 
-                    Row {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
                             onClick = {
                                 database.query {
@@ -247,7 +253,8 @@ fun AlbumScreen(
                             Icon(
                                 painter = painterResource(if (albumWithSongsLocal.album.bookmarkedAt != null) R.drawable.favorite else R.drawable.favorite_border),
                                 contentDescription = null,
-                                tint = if (albumWithSongsLocal.album.bookmarkedAt != null) MaterialTheme.colorScheme.error else LocalContentColor.current
+                                tint = if (albumWithSongsLocal.album.bookmarkedAt != null) MaterialTheme.colorScheme.error else LocalContentColor.current,
+                                modifier = Modifier.size(18.dp),
                             )
                         }
 
@@ -263,7 +270,8 @@ fun AlbumScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.OfflinePin,
-                                            contentDescription = null
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
                                         )
                                     }
                                 }
@@ -278,7 +286,7 @@ fun AlbumScreen(
                                     ) {
                                         CircularProgressIndicator(
                                             strokeWidth = 2.dp,
-                                            modifier = Modifier.size(24.dp)
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
@@ -304,17 +312,16 @@ fun AlbumScreen(
                         ) {
                             Icon(
                                 Icons.Rounded.MoreVert,
-                                contentDescription = null
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
-
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SaltPrimaryActionButton(
                     onClick = {
                         playerConnection.playQueue(
                             ListQueue(
@@ -325,21 +332,17 @@ fun AlbumScreen(
                             )
                         )
                     },
-                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.play),
                         contentDescription = null,
-                        modifier = Modifier.size(ButtonDefaults.IconSize)
+                        modifier = Modifier.size(18.dp)
                     )
-                    Spacer(Modifier.size(ButtonDefaults.IconSpacing))
-                    Text(
-                        text = stringResource(R.string.play)
-                    )
+                    Text("播放全部")
                 }
 
-                OutlinedButton(
+                SaltSecondaryActionButton(
                     onClick = {
                         playerConnection.playQueue(
                             ListQueue(
@@ -351,15 +354,13 @@ fun AlbumScreen(
                             )
                         )
                     },
-                    contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.shuffle_on),
                         contentDescription = null,
-                        modifier = Modifier.size(ButtonDefaults.IconSize)
+                        modifier = Modifier.size(17.dp)
                     )
-                    Spacer(Modifier.size(ButtonDefaults.IconSpacing))
                     Text(stringResource(R.string.shuffle))
                 }
             }
@@ -377,7 +378,7 @@ fun AlbumScreen(
                 if (albumWithSongsLocal != null && albumWithSongsLocal.songs.isNotEmpty()) {
                     if (includeHeader) {
                         item {
-                            albumHeaderBlock(albumWithSongsLocal, AlbumThumbnailSize)
+                            albumHeaderBlock(albumWithSongsLocal, 96.dp)
                         }
                     }
 

@@ -333,6 +333,14 @@
     <string name="play_mode_sequential">顺序播放</string>
     <string name="play_mode_repeat_all">列表循环</string>
     <string name="play_mode_repeat_one">单曲循环</string>
+    <string name="play_mode_sequential_full">顺序播放模式</string>
+    <string name="play_mode_repeat_all_full">列表循环播放模式</string>
+    <string name="play_mode_repeat_one_full">单曲循环播放模式</string>
+    <string name="play_mode_shuffle_full">随机播放模式</string>
+    <string name="queue_swipe_down_hint">此处向下轻扫以返回播放界面</string>
+    <string name="queue_clear">清除</string>
+    <string name="queue_clear_confirm_title">清空播放队列</string>
+    <string name="queue_clear_confirm_message">确定要清空当前播放队列并停止播放吗？</string>
     <string name="sleep_timer_cancelled">已取消睡眠定时</string>
     <string name="equalizer_unavailable">未找到可用的系统均衡器</string>
     <string name="player_previous">上一首</string>
