@@ -163,25 +163,27 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import kotlin.math.roundToInt
 
-private data class QueueSongRow(val key: String, val song: MediaMetadata)
+internal data class QueueSongRow(val key: String, val song: MediaMetadata, val windowIndex: Int = -1)
 
-private class QueueWindowRows {
+internal class QueueWindowRows {
     private var keys = emptyMap<Any, String>()
     private var nextKey = 0L
 
     fun update(windows: List<Timeline.Window>): List<QueueSongRow> {
         // 同一首歌多次入队也有不同的窗口 UID；Compose 需要可保存的 key，且拖动或删除相邻行不应改变它。
         val updatedKeys = HashMap<Any, String>(windows.size)
-        val rows = windows.mapNotNull { window ->
-            val song = window.mediaItem.metadata ?: return@mapNotNull null
+        val rows = windows.mapIndexedNotNull { index, window ->
+            val song = window.mediaItem.metadata ?: return@mapIndexedNotNull null
             val key = keys[window.uid] ?: "${QueueRowKind.WINDOW.prefix}${nextKey++}"
             updatedKeys[window.uid] = key
-            QueueSongRow(key, song)
+            QueueSongRow(key, song, index)
         }
         keys = updatedKeys
         return rows
@@ -461,7 +463,7 @@ fun BoxScope.QueueContent(
         onExitSelectionMode()
     }
 
-    LaunchedEffect(queueWindows, detachedQueue) { // add to songs list & scroll
+    LaunchedEffect(queueWindows, detachedQueue) { // 更新列表数据，不改变用户正在浏览的位置
         detachedQueue?.let { queue ->
             mutableSongs.apply {
                 clear()
@@ -470,7 +472,6 @@ fun BoxScope.QueueContent(
             }
             val index = queue.getQueuePosShuffled()
             AppLogManager.crashTrail.rows(QueueRowKind.SNAPSHOT, mutableSongs.size, index)
-            lazySongsListState.scrollToItem(index.coerceAtLeast(0))
             return@LaunchedEffect
         }
         // fallback queue, for before user plays any song
@@ -484,11 +485,17 @@ fun BoxScope.QueueContent(
         }
         AppLogManager.crashTrail.rows(QueueRowKind.WINDOW, mutableSongs.size, currentWindowIndex, queueWindows.size - mutableSongs.size)
 
-        if (currentWindowIndex != -1 && !isSearching) {
-            lazySongsListState.scrollToItem(currentWindowIndex)
-        }
-
         selectedItems.clear()
+    }
+
+    val currentQueueId = qb.getCurrentQueue()?.id
+    // 每次打开或切换队列只定位一次，等待列表就绪；删除、重排不重新启动定位。
+    LaunchedEffect(currentQueueId, detachedQueue?.id) {
+        val index = snapshotFlow {
+            val target = detachedQueue?.getQueuePosShuffled() ?: currentWindowIndex
+            target.takeIf { !isSearching && it in mutableSongs.indices }
+        }.filterNotNull().first()
+        lazySongsListState.scrollToItem(index)
     }
 
 
@@ -555,9 +562,6 @@ fun BoxScope.QueueContent(
         LaunchedEffect(mqExpand) { // scroll to queue
             if (mqExpand && playingQueue >= 0) {
                 lazyQueuesListState.animateScrollToItem(playingQueue)
-                if (currentWindowIndex != -1) {
-                    lazySongsListState.scrollToItem(currentWindowIndex)
-                }
             }
         }
 

@@ -103,6 +103,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -208,6 +209,8 @@ import com.dd3boh.outertune.utils.rememberPreference
 import android.widget.Toast
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.max
@@ -967,14 +970,21 @@ private fun LandscapeRightPane(
     }
 
     val queueListState = rememberLazyListState()
+    val queueWindowRows = remember { QueueWindowRows() }
     val fallbackQueue = if (queueWindows.isEmpty()) queueBoard.getCurrentQueue() else null
     val queueCount = if (queueWindows.isNotEmpty()) queueWindows.size else fallbackQueue?.getSize() ?: 0
     val activeIndex = if (queueWindows.isNotEmpty()) currentWindowIndex else fallbackQueue?.getQueuePosShuffled() ?: -1
 
-    // 切换到队列页或切歌时自动滚到当前播放位置
-    LaunchedEffect(rightTab, activeIndex, queueCount) {
-        if (rightTab == LANDSCAPE_TAB_QUEUE && activeIndex in 0 until queueCount) {
-            queueListState.scrollToItem(activeIndex)
+    val currentQueueId = queueBoard.getCurrentQueue()?.id
+    val currentQueuePosition by rememberUpdatedState(activeIndex to queueCount)
+    // 打开队列页或切换队列时定位；普通编辑和切歌不打断当前浏览位置。
+    LaunchedEffect(rightTab, currentQueueId) {
+        if (rightTab == LANDSCAPE_TAB_QUEUE) {
+            val index = snapshotFlow {
+                val (target, count) = currentQueuePosition
+                target.takeIf { it in 0 until count }
+            }.filterNotNull().first()
+            queueListState.scrollToItem(index)
         }
     }
 
@@ -1029,8 +1039,8 @@ private fun LandscapeRightPane(
                 val thumbnailSize = (ListThumbnailSize.value * density.density).roundToInt()
                 val queueItems = remember(queueWindows, fallbackQueue) {
                     if (queueWindows.isNotEmpty()) {
-                        queueWindows.mapIndexedNotNull { idx, w ->
-                            w.mediaItem.metadata?.let { meta -> Triple(w.uid, idx, meta) }
+                        queueWindowRows.update(queueWindows).map { row ->
+                            Triple(row.key, row.windowIndex, row.song)
                         }
                     } else {
                         fallbackQueue?.getCurrentQueueShuffled().orEmpty().mapIndexed { idx, meta ->
@@ -1058,7 +1068,7 @@ private fun LandscapeRightPane(
                         ) {
                             itemsIndexed(
                                 items = queueItems,
-                                key = { index, (uid, _, _) -> "${uid}_$index" }
+                                key = { _, (key, _, _) -> key }
                             ) { _, (_, queueIndex, itemMeta) ->
                                 val isCurrent = queueIndex == activeIndex
                                 Box(modifier = Modifier.fillMaxWidth()) {
