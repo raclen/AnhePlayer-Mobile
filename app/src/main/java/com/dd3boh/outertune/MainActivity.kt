@@ -795,6 +795,15 @@ class MainActivity : ComponentActivity() {
                                     )) {
                                         com.dd3boh.outertune.ui.screens.kugou.KugouCollectionScreen(navController, scrollBehavior)
                                     }
+                                    composable("kugou/my-playlists") {
+                                        com.dd3boh.outertune.ui.screens.kugou.KugouAccountPlaylistsScreen(navController, scrollBehavior)
+                                    }
+                                    composable("kugou/account-playlist/{listId}?accountScope={accountScope}", arguments = listOf(
+                                        navArgument("listId") { type = NavType.StringType },
+                                        navArgument("accountScope") { type = NavType.StringType; defaultValue = "" },
+                                    )) {
+                                        com.dd3boh.outertune.ui.screens.kugou.KugouAccountPlaylistScreen(navController, scrollBehavior)
+                                    }
                                     composable("settings/kugou") {
                                         com.dd3boh.outertune.ui.screens.kugou.KugouAccountScreen(navController, scrollBehavior)
                                     }

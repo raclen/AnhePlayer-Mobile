@@ -10,7 +10,6 @@ import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
 import io.ktor.http.isSuccess
-import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -22,7 +21,6 @@ object LxSearchClient {
     internal const val RESULT_LIMIT = 15
     private const val KUGOU_SEARCH_URL = "https://mobiles.kugou.com/api/v3/search/song"
     private const val NETEASE_SEARCH_URL = "https://music.163.com/api/search/get/web"
-    private const val QQ_SEARCH_URL = "https://c.y.qq.com/soso/fcgi-bin/client_search_cp"
 
     private val client = HttpClient(OkHttp) {
         install(HttpTimeout) { requestTimeoutMillis = 15_000 }
@@ -31,26 +29,23 @@ object LxSearchClient {
             headers.append("Referer", "https://y.qq.com/")
         }
     }
+    private val searchPages = LxSearchPages(load = ::loadPage)
 
     suspend fun search(query: String, source: LxSearchSource): Result<List<LxMusicInfo>> =
         searchPage(query, source).map { it.items }
 
-    suspend fun searchPage(query: String, source: LxSearchSource, page: Int = 1): Result<LxPage<LxMusicInfo>> = runCatching {
-        val normalizedQuery = query.trim()
-        check(normalizedQuery.isNotEmpty()) { "搜索关键词不能为空" }
-        require(page > 0) { "搜索页码无效" }
+    suspend fun searchPage(query: String, source: LxSearchSource, page: Int = 1): Result<LxPage<LxMusicInfo>> =
+        searchPages.searchPage(query, source, page)
+
+    private suspend fun loadPage(query: String, source: LxSearchSource, page: Int): LxPage<LxMusicInfo> =
         when (source) {
-            LxSearchSource.KUGOU -> searchKugou(normalizedQuery, page)
-            LxSearchSource.NETEASE -> searchNetease(normalizedQuery, page)
-            LxSearchSource.QQ -> searchQq(normalizedQuery, page)
-            LxSearchSource.KUWO -> KuwoSearchClient.searchPage(normalizedQuery, page, RESULT_LIMIT).getOrThrow()
+            LxSearchSource.KUGOU -> searchKugou(query, page)
+            LxSearchSource.NETEASE -> searchNetease(query, page)
+            LxSearchSource.QQ -> QqSearchClient.searchPage(query, page)
+            LxSearchSource.KUWO -> KuwoSearchClient.searchPage(query, page, RESULT_LIMIT).getOrThrow()
             // 公共 SDK 的现有目录协议只验证了首屏，不伪造后续分页请求。
-            LxSearchSource.QISHUI -> {
-                check(page == 1) { "汽水暂不支持加载更多" }
-                LxPage(QishuiSearchClient.search(normalizedQuery, RESULT_LIMIT).getOrThrow(), false)
-            }
+            LxSearchSource.QISHUI -> LxPage(QishuiSearchClient.search(query, RESULT_LIMIT).getOrThrow(), false)
         }
-    }.onFailure { if (it is CancellationException) throw it }
 
     suspend fun loadCover(item: LxMusicInfo): String? {
         item.meta.picUrl?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("http://") }?.let { return it }
@@ -126,21 +121,6 @@ object LxSearchClient {
                 qualitys = defaultQualities, _qualitys = defaultQualityMap,
             ),
         )
-    }
-
-    private suspend fun searchQq(query: String, page: Int): LxPage<LxMusicInfo> {
-        val response = client.get(QQ_SEARCH_URL) {
-            parameter("p", page)
-            parameter("n", RESULT_LIMIT)
-            parameter("w", query)
-            parameter("format", "json")
-        }
-        check(response.status.isSuccess()) { "QQ 音乐搜索请求失败：${response.status.value}" }
-        val root = lxJson.parseToJsonElement(response.body<String>()).jsonObjectOrError()
-        check(root.string("code") == "0") { "QQ 音乐搜索服务暂不可用" }
-        val data = root.getObject("data")?.getObject("song") ?: error("QQ 音乐搜索返回了无效数据")
-        val items = data.getArray("list") ?: error("QQ 音乐搜索缺少歌曲列表")
-        return songPage(items, page, data.string("totalnum").toLongOrNull(), ::parseQqMusicInfo)
     }
 
     internal fun parseQqMusicInfo(item: JsonObject): LxMusicInfo? {

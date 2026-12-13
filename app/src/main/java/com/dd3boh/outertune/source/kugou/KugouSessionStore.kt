@@ -24,9 +24,16 @@ internal data class KugouSession(
     val vipType: String = "0",
     val vipToken: String = "",
     val renewedAt: Long = 0,
+    val accountScope: String = "",
+    val accountExpired: Boolean = false,
 ) {
     val mid: String get() = KugouCrypto.mid(guid)
     val loggedIn: Boolean get() = userId != "0" && userId.isNotBlank() && token.isNotBlank()
+    // 旧会话恢复时补齐一次；续期通过 copy 保留，显式登录始终重新生成。
+    fun withAccountScope(): KugouSession = if (loggedIn && accountScope.isBlank())
+        copy(accountScope = UUID.randomUUID().toString()) else this
+    fun withNewLoginScope(): KugouSession = copy(accountScope = UUID.randomUUID().toString(), accountExpired = false)
+    fun withExpiredScope(): KugouSession = copy(accountScope = UUID.randomUUID().toString(), accountExpired = true)
 }
 
 internal class KugouSessionStore(context: Context) {
@@ -49,7 +56,7 @@ internal class KugouSessionStore(context: Context) {
             require(bytes.size > 12)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
-            json.decodeFromString<KugouSession>(cipher.doFinal(bytes.copyOfRange(12, bytes.size)).toString(Charsets.UTF_8))
+            json.decodeFromString<KugouSession>(cipher.doFinal(bytes.copyOfRange(12, bytes.size)).toString(Charsets.UTF_8)).withAccountScope()
         } catch (e: Exception) {
             // 换机或 Keystore 丢失时不能把不可解密的凭据当成有效会话。
             AppLogManager.w(TAG, "酷狗会话解密失败，已清除本地凭据（可能是换机或系统密钥库丢失）", e)

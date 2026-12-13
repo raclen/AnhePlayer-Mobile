@@ -62,6 +62,7 @@ import com.dd3boh.outertune.db.entities.Song
 import com.dd3boh.outertune.extensions.toMediaItem
 import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.DownloadUtil
+import com.dd3boh.outertune.source.kugou.KugouLxDownloadAdapter
 import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.component.button.IconButton
@@ -107,6 +108,8 @@ fun SongMenu(
     val browseArtists = mediaMetadata.artists.filter { mediaMetadata.artistBrowseRoute(it) != null }
     val albumRoute = mediaMetadata.albumBrowseRoute()
     val download by LocalDownloadUtil.current.getDownload(originalSong.id).collectAsState(initial = null)
+    val lxDownloadId = KugouLxDownloadAdapter.downloadId(mediaMetadata)
+    val lxDownload by downloadUtil.getDownload(lxDownloadId.orEmpty()).collectAsState(initial = null)
     val coroutineScope =
         CoroutineScope(syncCoroutine) // rememberCoroutineScope has exception "rememberCoroutineScope left the composition"
 
@@ -236,7 +239,13 @@ fun SongMenu(
             }
         }
 
-        if (com.dd3boh.outertune.source.SourceCapabilities.canDownload(song.song.source, song.song.isLocal))
+        if (KugouLxDownloadAdapter.isConceptSong(mediaMetadata)) {
+            LxDownloadGridMenu(
+                localDateTime = lxDownload,
+                onDownload = { downloadUtil.downloadViaLx(mediaMetadata) },
+                onRemoveDownload = { lxDownloadId?.let(downloadUtil::delete) },
+            )
+        } else if (com.dd3boh.outertune.source.SourceCapabilities.canDownload(mediaMetadata))
             DownloadGridMenu(
                 localDateTime = download,
                 onDownload = {

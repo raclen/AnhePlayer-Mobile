@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.media3.exoplayer.offline.Download
 import com.dd3boh.outertune.R
+import com.dd3boh.outertune.playback.DownloadUtil
 import com.dd3boh.outertune.utils.getDownloadState
 import com.dd3boh.outertune.utils.makeTimeString
 import java.time.LocalDateTime
@@ -188,6 +189,21 @@ fun LazyGridScope.DownloadGridMenu(
             title = R.string.action_download,
             onClick = onDownload
         )
+    }
+}
+
+internal fun LazyGridScope.LxDownloadGridMenu(
+    localDateTime: LocalDateTime?,
+    onRemoveDownload: () -> Unit,
+    onDownload: () -> Unit,
+) {
+    when (localDateTime) {
+        null -> GridMenuItem(icon = Icons.Rounded.Download, title = R.string.kugou_download_via_lx, onClick = onDownload)
+        DownloadUtil.STATE_DOWNLOADING -> GridMenuItem(
+            icon = { CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) },
+            title = R.string.kugou_downloading_via_lx, onClick = onRemoveDownload,
+        )
+        else -> GridMenuItem(icon = Icons.Rounded.OfflinePin, title = R.string.kugou_remove_lx_download, onClick = onRemoveDownload)
     }
 }
 

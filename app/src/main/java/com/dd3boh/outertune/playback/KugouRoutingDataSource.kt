@@ -17,7 +17,7 @@ internal class KugouRoutingDataSource(
         online.addTransferListener(transferListener)
     }
     override fun open(dataSpec: DataSpec): Long {
-        val selected = if (dataSpec.key?.startsWith(KUGOU_CONCEPT_ID_PREFIX) == true) online else cached
+        val selected = if (usesOnlineOnlyDataSource(dataSpec.key, dataSpec.customData)) online else cached
         active = selected
         return selected.open(dataSpec)
     }
@@ -26,3 +26,6 @@ internal class KugouRoutingDataSource(
     override fun getResponseHeaders(): Map<String, List<String>> = active?.responseHeaders.orEmpty()
     override fun close() { try { active?.close() } finally { active = null } }
 }
+
+internal fun usesOnlineOnlyDataSource(mediaId: String?, customData: Any?): Boolean =
+    mediaId?.startsWith(KUGOU_CONCEPT_ID_PREFIX) == true || customData === EphemeralOnlinePlayback

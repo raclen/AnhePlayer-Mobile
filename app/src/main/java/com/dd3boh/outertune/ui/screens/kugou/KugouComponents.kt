@@ -25,10 +25,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.SkipNext
@@ -69,6 +71,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.NavController
 import com.dd3boh.outertune.LocalDatabase
+import com.dd3boh.outertune.LocalDownloadUtil
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.LocalSnackbarHostState
@@ -76,10 +79,12 @@ import com.dd3boh.outertune.constants.TopBarInsets
 import com.dd3boh.outertune.extensions.toMediaItem
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
+import com.dd3boh.outertune.playback.DownloadUtil
 import com.dd3boh.outertune.source.kugou.KUGOU_CONCEPT_SOURCE
 import com.dd3boh.outertune.source.kugou.KugouAccountStatus
 import com.dd3boh.outertune.source.kugou.KugouCollection
 import com.dd3boh.outertune.source.kugou.KugouConcept
+import com.dd3boh.outertune.source.kugou.KugouLxDownloadAdapter
 import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
 import kotlinx.coroutines.CancellationException
@@ -386,6 +391,9 @@ private class KugouPlaybackPreparation(var job: Job? = null)
 @Composable
 internal fun KugouSongRow(song: MediaMetadata, navController: NavController, onPlay: () -> Unit, sourceLabel: String? = null, trackNumber: Int? = null) {
     val database = LocalDatabase.current
+    val downloadUtil = LocalDownloadUtil.current
+    val lxDownloadId = remember(song) { KugouLxDownloadAdapter.downloadId(song) }
+    val lxDownload by remember(lxDownloadId, downloadUtil) { downloadUtil.getDownload(lxDownloadId.orEmpty()) }.collectAsState(initial = null)
     val player = LocalPlayerConnection.current
     val snackbar = LocalSnackbarHostState.current
     val scope = rememberCoroutineScope()
@@ -460,6 +468,27 @@ internal fun KugouSongRow(song: MediaMetadata, navController: NavController, onP
                 else Icon(Icons.Rounded.MoreVert, "${song.title}的操作")
             }
             DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                if (KugouLxDownloadAdapter.isConceptSong(song)) {
+                    DropdownMenuItem(
+                        text = { Text(when (lxDownload) {
+                            null -> "使用洛雪下载"
+                            DownloadUtil.STATE_DOWNLOADING -> "洛雪下载中（点击取消）"
+                            else -> "移除洛雪下载"
+                        }) },
+                        leadingIcon = {
+                            when (lxDownload) {
+                                null -> Icon(Icons.Rounded.Download, null)
+                                DownloadUtil.STATE_DOWNLOADING -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                                else -> Icon(Icons.Rounded.OfflinePin, null)
+                            }
+                        },
+                        onClick = {
+                            expanded = false
+                            if (lxDownload == null) downloadUtil.downloadViaLx(song)
+                            else lxDownloadId?.let(downloadUtil::delete)
+                        },
+                    )
+                }
                 DropdownMenuItem(text = { Text("下一首播放") }, leadingIcon = { Icon(Icons.Rounded.SkipNext, null) }, onClick = { expanded = false; enqueue(true) })
                 DropdownMenuItem(text = { Text("加入播放队列") }, leadingIcon = { Icon(Icons.Rounded.QueueMusic, null) }, onClick = { expanded = false; enqueue(false) })
                 DropdownMenuItem(text = { Text(if (liked) "取消本地喜欢" else "喜欢（保存在本地）") },

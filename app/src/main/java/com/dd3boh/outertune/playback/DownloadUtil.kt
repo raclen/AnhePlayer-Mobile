@@ -24,6 +24,7 @@ import com.dd3boh.outertune.playback.downloadManager.StagedDownload
 import com.dd3boh.outertune.playback.downloadManager.canReconcileDownloadScan
 import com.dd3boh.outertune.playback.downloadManager.withDownloadStorageAccess
 import com.dd3boh.outertune.source.lx.LxSourceRuntime
+import com.dd3boh.outertune.source.kugou.KugouLxDownloadAdapter
 import com.dd3boh.outertune.utils.dataStore
 import com.dd3boh.outertune.utils.dlCoroutine
 import com.dd3boh.outertune.utils.get
@@ -33,9 +34,13 @@ import com.dd3boh.outertune.utils.scanners.uriListFromString
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,6 +58,7 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentHashMap
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -84,6 +90,8 @@ class DownloadUtil @Inject constructor(
     val downloads = MutableStateFlow<Map<String, LocalDateTime>>(emptyMap())
     var isProcessingDownloads = MutableStateFlow(false)
     private val pendingDownloadRequests = ConcurrentHashMap<String, PendingDownloadRequest>()
+    // 取消、替换与终态事件在同一锁内对账，避免已排队的旧事件恢复已删除的下载。
+    private val downloadStateLock = Any()
 
     /** 失败歌曲的歌信息缓存，供「重试」使用（不依赖数据库里一定存在） */
     private val failedDownloadRequests = ConcurrentHashMap<String, MediaMetadata>()
@@ -131,6 +139,17 @@ class DownloadUtil @Inject constructor(
         enqueueDownload(song)
     }
 
+    /** 生成独立 kg_ 下载任务，原 kgc_ 条目的播放、喜欢和歌单关联保持不变。 */
+    fun downloadViaLx(song: MediaMetadata) {
+        val target = try {
+            KugouLxDownloadAdapter.toDownloadSong(song)
+        } catch (error: IOException) {
+            reportDownloadFailure(song.id, song.title, error.message.orEmpty(), retryable = false)
+            return
+        }
+        enqueueDownload(target)
+    }
+
     fun download(song: SongEntity) {
         CoroutineScope(dlCoroutine).launch {
             database.song(song.id).first()?.toMediaMetadata()?.let(::enqueueDownload)
@@ -150,13 +169,20 @@ class DownloadUtil @Inject constructor(
 
     fun delete(songId: String) = deleteSong(songId)
 
-    fun clearDownloads() {
+    fun clearDownloads() = synchronized(downloadStateLock) {
+        val pending = pendingDownloadRequests.values.toList()
+        pendingDownloadRequests.clear()
+        pending.forEach { it.cancelResolution() }
+        failedDownloadRequests.clear()
         downloadMgr.cancelAll()
+        val cancelledIds = downloads.value.filterValues { it == STATE_DOWNLOADING }.keys
+        downloads.update(::completedDownloadStates)
+        database.transaction { cancelledIds.forEach { updateDownloadStatus(it, null) } }
         val files = try {
             localMgr.getAvailableFiles(false)
         } catch (error: DownloadStorageException) {
             Log.w(tag, error.message.orEmpty())
-            return
+            return@synchronized
         }
         files.keys.forEach(localMgr::deleteFile)
         downloads.value = emptyMap()
@@ -252,14 +278,14 @@ class DownloadUtil @Inject constructor(
         downloads.update { stored + it.filterValues { date -> date == STATE_DOWNLOADING } }
     }
 
-    private fun enqueueDownload(song: MediaMetadata) {
+    private fun enqueueDownload(song: MediaMetadata) = synchronized(downloadStateLock) {
         if (com.dd3boh.outertune.source.SourceCapabilities.isConcept(song.source) || song.id.startsWith(com.dd3boh.outertune.source.kugou.KUGOU_CONCEPT_ID_PREFIX)) {
             pendingDownloadRequests.remove(song.id)
             failedDownloadRequests.remove(song.id)
             reportDownloadFailure(song.id, song.title, "已跳过：酷狗概念版歌曲仅支持在线播放，不支持下载", retryable = false)
-            return
+            return@synchronized
         }
-        if (downloads.value.containsKey(song.id)) return
+        if (downloads.value.containsKey(song.id)) return@synchronized
         if (song.source == null) {
             // 没有可用的音源信息：以前这里是静默 return，用户点下载毫无反应
             failedDownloadRequests[song.id] = song
@@ -268,7 +294,7 @@ class DownloadUtil @Inject constructor(
                 title = song.title,
                 reason = context.getString(R.string.download_error_no_source),
             )
-            return
+            return@synchronized
         }
 
         val quality = context.dataStore.get(DownloadQualityKey, DEFAULT_DOWNLOAD_QUALITY)
@@ -279,41 +305,61 @@ class DownloadUtil @Inject constructor(
     }
 
     private fun startDownload(mediaId: String) {
-        val pending = pendingDownloadRequests[mediaId] ?: return
-        CoroutineScope(dlCoroutine).launch {
+        val pending = synchronized(downloadStateLock) { pendingDownloadRequests[mediaId] } ?: return
+        val requestId = UUID.randomUUID().toString()
+        val job = CoroutineScope(dlCoroutine).launch(start = CoroutineStart.LAZY) {
             try {
                 check(com.dd3boh.outertune.source.SourceCapabilities.canDownload(pending.song)) { "该来源不支持下载" }
                 // provider 可写性检查只在 IO 协程中执行，保存时仍再次检查拔盘/权限变化。
                 localMgr.ensureWritable()
+                currentCoroutineContext().ensureActive()
                 database.transaction { insert(pending.song) }
                 val quality = pending.currentQuality
                 val audio = LxSourceRuntime.resolveAudio(pending.song, qualityOverride = quality)
                 // 记录实际解析到的音质，成功后与请求音质对比，降档时提示用户
-                pending.actualQuality = audio.quality
-                downloadMgr.enqueue(
-                    mediaId = mediaId,
-                    url = audio.url,
-                    displayName = pending.song.title,
-                    fileExtension = downloadFileExtension(audio.quality),
-                )
+                synchronized(downloadStateLock) {
+                    // 用户可在脚本解析期间取消；旧解析不能重新启动已取消或替换的下载。
+                    if (pendingDownloadRequests[mediaId] === pending && pending.matchesRequest(requestId)) {
+                        ensureActive()
+                        pending.actualQuality = audio.quality
+                        downloadMgr.enqueue(
+                            mediaId = mediaId,
+                            url = audio.url,
+                            displayName = pending.song.title,
+                            fileExtension = downloadFileExtension(audio.quality),
+                            requestId = requestId,
+                        )
+                    }
+                }
             } catch (error: Throwable) {
                 if (error is CancellationException && error !is TimeoutCancellationException) throw error
-                // 存储异常的 cause 可能携带 provider 路径或私有 hints，不发往诊断日志。
-                if (error !is DownloadStorageException && error !is SecurityException) reportException(error)
-                if (!retryDownload(mediaId, error)) markDownloadFailed(mediaId, error)
+                synchronized(downloadStateLock) {
+                    if (pendingDownloadRequests[mediaId] === pending && pending.matchesRequest(requestId)) {
+                        // 存储异常的 cause 可能携带 provider 路径或私有 hints，不发往诊断日志。
+                        if (error !is DownloadStorageException && error !is SecurityException) reportException(error)
+                        if (!retryDownload(mediaId, error)) markDownloadFailed(mediaId, error)
+                    }
+                }
+            }
+        }
+        synchronized(downloadStateLock) {
+            if (pendingDownloadRequests[mediaId] !== pending) job.cancel()
+            else {
+                pending.startResolution(job, requestId)
             }
         }
     }
 
-    private fun deleteSong(id: String): Boolean {
+    private fun deleteSong(id: String): Boolean = synchronized(downloadStateLock) {
         val wasPending = downloads.value[id] == STATE_DOWNLOADING
-        pendingDownloadRequests.remove(id)
+        val pending = pendingDownloadRequests.remove(id)
         failedDownloadRequests.remove(id)
+        pending?.cancelResolution()
         downloadMgr.cancel(id)
         val deleted = localMgr.deleteFile(id)
         downloads.update { it - id }
         database.transaction { removeDownloadSong(id) }
-        return deleted || wasPending
+        deleted || wasPending
     }
 
     private suspend fun prepareDownloadedFile(mediaId: String, file: File): StagedDownload {
@@ -323,18 +369,18 @@ class DownloadUtil @Inject constructor(
         return metadataWriter.write(file, song)
     }
 
-    private suspend fun handleDownloadSuccess(event: DownloadEvent.Success) {
+    private fun handleDownloadSuccess(event: DownloadEvent.Success) {
         val (mediaId, uri, metadataWarning) = event
         val downloadedAt = LocalDateTime.now()
         // 保存已经成功，物理路径还原失败不能让事件收集协程退出。
         val localPath = runCatching { fileFromUri(context, uri)?.absolutePath }.getOrNull() ?: uri.toString()
-        val pending = pendingDownloadRequests.remove(mediaId)
+        val pending = checkNotNull(pendingDownloadRequests.remove(mediaId))
         database.transaction {
             registerDownloadSong(mediaId, downloadedAt, localPath)
         }
         downloads.update { it + (mediaId to downloadedAt) }
         // 实际音质与请求不一致（降档回退）时如实告知，避免用户误以为拿到了所选音质
-        pending?.let { request ->
+        pending.let { request ->
             val actual = request.actualQuality
             if (actual != null && actual != request.requestedQuality) {
                 _downloadQualityNotices.tryEmit(
@@ -348,8 +394,7 @@ class DownloadUtil @Inject constructor(
         }
         // 只有实际保存成功，才反馈「音频已保存但附加信息未写入」。
         if (metadataWarning != null) {
-            val title = pending?.song?.title ?: database.song(mediaId).first()?.song?.title.orEmpty()
-            _downloadMetadataNotices.tryEmit(DownloadMetadataNotice(title, metadataWarning))
+            _downloadMetadataNotices.tryEmit(DownloadMetadataNotice(pending.song.title, metadataWarning))
         }
     }
 
@@ -393,6 +438,10 @@ class DownloadUtil @Inject constructor(
         error == null -> context.getString(R.string.download_error_unknown)
         error is DownloadStorageException -> error.message.orEmpty()
         error is SecurityException -> DownloadStorageException.PERMISSION_MESSAGE
+        error.message?.contains("Source not supported: kg") == true ->
+            "当前洛雪音源不支持酷狗，请在设置中切换支持酷狗的音源"
+        error.message?.contains("Action not supported: musicUrl") == true ->
+            "当前洛雪音源不支持音频解析，请切换可用的音源"
         error is DownloadHttpException ->
             if (error.responseCode == HTTP_NOT_FOUND) {
                 // 已经把所有音质都试过了
@@ -453,7 +502,8 @@ class DownloadUtil @Inject constructor(
     private fun isRetryableDownloadError(error: Throwable): Boolean {
         // 配置类错误重试多少次都没用
         val message = error.message.orEmpty()
-        if (message.contains("尚未初始化") || message.contains("缺少洛雪")) return false
+        if (message.contains("尚未初始化") || message.contains("缺少洛雪") || message.contains("尚未导入洛雪") ||
+            message.contains("Source not supported") || message.contains("Action not supported")) return false
 
         return when (error) {
             is SocketTimeoutException -> false
@@ -467,16 +517,19 @@ class DownloadUtil @Inject constructor(
     init {
         CoroutineScope(dlCoroutine).launch {
             downloadMgr.events.collect { event ->
-                when (event) {
-                    is DownloadEvent.Progress -> {
-                        downloads.update { current ->
-                            if (current[event.mediaId] == null) current + (event.mediaId to STATE_DOWNLOADING) else current
+                synchronized(downloadStateLock) {
+                    if (pendingDownloadRequests[event.mediaId]?.matchesRequest(event.requestId) != true) return@synchronized
+                    when (event) {
+                        is DownloadEvent.Progress -> {
+                            downloads.update { current ->
+                                if (current[event.mediaId] == null) current + (event.mediaId to STATE_DOWNLOADING) else current
+                            }
                         }
-                    }
-                    is DownloadEvent.Success -> handleDownloadSuccess(event)
-                    is DownloadEvent.Failure -> {
-                        if (!retryDownload(event.mediaId, event.error)) {
-                            markDownloadFailed(event.mediaId, event.error)
+                        is DownloadEvent.Success -> handleDownloadSuccess(event)
+                        is DownloadEvent.Failure -> {
+                            if (!retryDownload(event.mediaId, event.error)) {
+                                markDownloadFailed(event.mediaId, event.error)
+                            }
                         }
                     }
                 }
@@ -509,10 +562,26 @@ internal fun downloadQualityDisplayName(quality: String): String = when (quality
     else -> quality
 }
 
-private class PendingDownloadRequest(
+internal class PendingDownloadRequest(
     val song: MediaMetadata,
     private val qualities: List<String>,
 ) {
+    private var resolutionJob: Job? = null
+    private var resolutionRequestId: String? = null
+
+    @Synchronized fun startResolution(job: Job, requestId: String = UUID.randomUUID().toString()) {
+        resolutionJob?.cancel()
+        resolutionJob = job
+        resolutionRequestId = requestId
+        job.start()
+    }
+
+    @Synchronized fun cancelResolution() {
+        resolutionRequestId = null
+        resolutionJob?.cancel()
+    }
+
+    @Synchronized fun matchesRequest(requestId: String): Boolean = requestId.isNotBlank() && resolutionRequestId == requestId
     private var qualityIndex = 0
     private var directLinkRetries = 0
 
@@ -542,6 +611,10 @@ private class PendingDownloadRequest(
         directLinkRetries++
     }
 }
+
+/** 存储扫描失败也必须移除已取消的下载中状态，完成文件的记录仍保留。 */
+internal fun completedDownloadStates(states: Map<String, LocalDateTime>): Map<String, LocalDateTime> =
+    states.filterValues { it != DownloadUtil.STATE_DOWNLOADING }
 
 private fun downloadQualityFallbacks(quality: String): List<String> = when (quality) {
     "flac24bit" -> listOf("flac24bit", "flac", "320k", "128k")

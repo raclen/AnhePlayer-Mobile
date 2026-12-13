@@ -1,0 +1,207 @@
+package com.dd3boh.outertune.source.kugou
+
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okio.Buffer
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.IOException
+
+class KugouAccountPlaylistTest {
+    private val session = KugouSession(guid = "test-device-a", dfid = "test-dfid-a", userId = "9007199254740993001",
+        token = "test-token-a", accountScope = "test-scope-a")
+    private val songHash = "0123456789abcdef0123456789abcdef"
+
+    @Test fun `cloudlist requests use one snapshot for body query headers and exact signature`() {
+        val newSession = session.copy(userId = "test-user-b", token = "test-token-b", guid = "test-device-b", dfid = "test-dfid-b")
+        val api = KugouApi { newSession }
+        listOf(
+            Triple(KugouAccountPlaylistProtocol.LIST_PATH, KugouAccountPlaylistProtocol.listBody(session, 1), KugouAccountPlaylistProtocol.accountQuery),
+            Triple(KugouAccountPlaylistProtocol.SONGS_PATH, KugouAccountPlaylistProtocol.songsBody(session, "9007199254740993002", 2), KugouAccountPlaylistProtocol.accountQuery),
+        ).forEach { (path, body, query) ->
+            val serialized = body.toString()
+            val request = api.buildRequest(path, query, serialized, post = true,
+                router = KugouAccountPlaylistProtocol.ROUTER, sessionOverride = session)
+            assertEquals("https", request.url.scheme)
+            assertEquals("gateway.kugou.com", request.url.host)
+            assertEquals(path, request.url.encodedPath)
+            assertEquals("cloudlist.service.kugou.com", request.header("x-router"))
+            assertEquals("POST", request.method)
+            assertEquals(serialized, Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+            assertEquals(session.userId, request.url.queryParameter("userid"))
+            assertEquals(session.token, request.url.queryParameter("token"))
+            assertEquals(session.dfid, request.header("dfid"))
+            assertEquals(session.mid, request.header("mid"))
+            assertEquals("30", body.text("pagesize"))
+            assertEquals("1", request.url.queryParameter("plat"))
+            assertEquals(session.userId, body.text("userid"))
+            assertEquals(session.token, body.text("token"))
+            val params = request.url.queryParameterNames.filter { it != "signature" }.associateWith { request.url.queryParameter(it)!! }
+            assertEquals(KugouCrypto.signature(params, serialized), request.url.queryParameter("signature"))
+            assertFalse(serialized.contains(newSession.token))
+        }
+        assertEquals("9007199254740993002", KugouAccountPlaylistProtocol.songsBody(session, "9007199254740993002", 2).text("listid"))
+        assertEquals("0", KugouAccountPlaylistProtocol.listBody(session, 1).text("total_ver"))
+        assertEquals("2", KugouAccountPlaylistProtocol.listBody(session, 1).text("type"))
+    }
+
+    @Test fun `account list keeps all playlist kinds with string ids and excludes collected albums`() {
+        val body = response(buildJsonObject {
+            put("userid", session.userId); put("list_count", 4)
+            put("info", buildJsonArray {
+                add(buildJsonObject {
+                    put("listid", 9007199254740993002L); put("list_create_gid", "gid-created")
+                    put("name", "自建"); put("count", 2); put("list_create_userid", session.userId)
+                    put("pic", "http://example.test/{size}/cover.jpg")
+                })
+                add(buildJsonObject { put("listid", "2"); put("global_collection_id", "gid-collected"); put("name", "收藏"); put("list_create_userid", "other-user") })
+                add(buildJsonObject { put("listid", "3"); put("name", "默认"); put("is_def", 2) })
+                add(buildJsonObject { put("listid", "4"); put("name", "收藏专辑"); put("authors", buildJsonArray {}) })
+            })
+        })
+        val result = KugouAccountPlaylistProtocol.playlists(body, session.userId)
+        assertEquals(4, result.rawCount)
+        assertEquals(4L, result.total)
+        assertEquals(listOf("9007199254740993002", "2", "3"), result.items.map { it.listId })
+        assertEquals("gid-created", result.items[0].globalId)
+        assertEquals("https://example.test/480/cover.jpg", result.items[0].coverUrl)
+        assertEquals("gid-collected", result.items[1].globalId)
+        assertTrue(result.items[2].isDefault)
+    }
+
+    @Test fun `valid empty list differs from malformed list and wrong account`() {
+        val empty = response(buildJsonObject { put("userid", session.userId); put("list_count", 0); put("info", buildJsonArray {}) })
+        assertTrue(KugouAccountPlaylistProtocol.playlists(empty, session.userId).items.isEmpty())
+        listOf(
+            """{"status":1,"data":{"userid":"${session.userId}","list_count":0}}""",
+            """{"status":1,"data":{"userid":"${session.userId}","info":[]}}""",
+            """{"status":0,"data":{"list_count":0,"info":[]}}""",
+            """{"status":1,"data":{"userid":"other-user","list_count":0,"info":[]}}""",
+            """{"status":1,"data":{"userid":"${session.userId}","list_count":1,"info":[{}]}}""",
+        ).forEach { raw ->
+            expectIOException { KugouAccountPlaylistProtocol.playlists(kugouJson.parseToJsonElement(raw) as JsonObject, session.userId) }
+        }
+    }
+
+    @Test fun `songs keep repeated entries and sequence without credentials in metadata`() {
+        val body = response(buildJsonObject {
+            put("count", 3)
+            put("songs", buildJsonArray {
+                add(song("1", songHash)); add(song("2", "abcdef0123456789abcdef0123456789")); add(song("3", songHash))
+            })
+        })
+        val result = KugouAccountPlaylistProtocol.songs(body)
+        assertEquals(3, result.items.size)
+        assertEquals(listOf("kgc_$songHash", "kgc_abcdef0123456789abcdef0123456789", "kgc_$songHash"), result.items.map { it.id })
+        result.items.forEach {
+            assertEquals("kg_concept", it.source)
+            assertEquals(180, it.duration)
+            assertFalse(it.sourceData.orEmpty().contains(session.userId))
+            assertFalse(it.sourceData.orEmpty().contains(session.token))
+            assertFalse(it.sourceData.orEmpty().contains("https://private.test"))
+        }
+        expectIOException {
+            KugouAccountPlaylistProtocol.songs(kugouJson.parseToJsonElement("""{"status":1,"data":{"count":1,"songs":[{}]}}""") as JsonObject)
+        }
+        expectIOException {
+            KugouAccountPlaylistProtocol.songs(kugouJson.parseToJsonElement("""{"status":1,"data":{"count":0}}""") as JsonObject)
+        }
+    }
+
+    @Test fun `tracks support documented info count and other array aliases without soft empty fallback`() {
+        // 依据 kugou_sdk 0.2.9 src/playlist/types.rs 的数组键契约构造测试，不是真实账号响应样本。
+        listOf("info", "list", "lists", "data").forEach { key ->
+            val body = response(buildJsonObject {
+                put("count", 2)
+                put(key, buildJsonArray { add(song("1", songHash)); add(song("2", songHash)) })
+            })
+            val result = KugouAccountPlaylistProtocol.songs(body)
+            assertEquals(2L, result.total)
+            assertEquals(2, result.rawCount)
+            assertEquals(listOf("kgc_$songHash", "kgc_$songHash"), result.items.map { it.id })
+            val empty = response(buildJsonObject { put("count", 0); put(key, buildJsonArray {}) })
+            assertTrue(KugouAccountPlaylistProtocol.songs(empty).items.isEmpty())
+        }
+        listOf(
+            """{"status":1,"data":{"count":0,"info":null}}""",
+            """{"status":1,"data":{"count":0,"info":{}}}""",
+            """{"status":1,"data":{"count":1,"info":[null]}}""",
+            """{"status":1,"data":{"info":[]}}""",
+            """{"status":1,"data":{"count":0,"songs":{},"info":[]}}""",
+        ).forEach { raw -> expectIOException { KugouAccountPlaylistProtocol.songs(kugouJson.parseToJsonElement(raw) as JsonObject) } }
+    }
+
+    @Test fun `pagination advances through filtered empty page using raw count and retries unchanged page`() {
+        val emptyFilteredPage = KugouAccountPage<KugouAccountPlaylist>(emptyList(), 30, 31, "page-1")
+        val first = KugouAccountPagination().advance(emptyFilteredPage)
+        assertEquals(1, first.page)
+        assertEquals(30L, first.rawCount)
+        assertTrue(first.hasMore)
+        assertEquals(2, first.requireNextPage())
+        // 失败不更新原状态；重试仍请求第 2 页。
+        assertEquals(2, first.requireNextPage())
+        val second = first.advance(KugouAccountPage<KugouAccountPlaylist>(emptyList(), 1, 31, "page-2"))
+        assertEquals(31L, second.rawCount)
+        assertFalse(second.hasMore)
+    }
+
+    @Test fun `pagination rejects stalled short and unbounded pages instead of claiming complete`() {
+        val page = KugouAccountPage<String>(emptyList(), 30, 6001, "repeated")
+        val first = KugouAccountPagination().advance(page)
+        expectIllegalState { first.advance(page) }
+        expectIllegalState { first.advance(KugouAccountPage<String>(emptyList(), 0, 40, "empty")) }
+        expectIllegalState { KugouAccountPagination().advance(KugouAccountPage<String>(emptyList(), 1, 31, "short")) }
+        var pagination = KugouAccountPagination()
+        repeat(200) { index -> pagination = pagination.advance(KugouAccountPage<String>(emptyList(), 30, 6001, "page-$index")) }
+        assertTrue(pagination.hasMore)
+        expectIllegalState { pagination.requireNextPage() }
+    }
+
+    @Test fun `scope migrates once survives serialization and renewal but explicit login can replace it`() {
+        val legacy = kugouJson.decodeFromString<KugouSession>("""{"userId":"test-user","token":"test-token"}""")
+        assertEquals("", legacy.accountScope)
+        val migrated = legacy.withAccountScope()
+        assertTrue(migrated.accountScope.isNotBlank())
+        assertEquals(migrated.accountScope, migrated.withAccountScope().accountScope)
+        assertEquals(migrated.accountScope, migrated.copy(token = "test-renewed-token").accountScope)
+        val restored = kugouJson.decodeFromString<KugouSession>(kugouJson.encodeToString(KugouSession.serializer(), migrated)).withAccountScope()
+        assertEquals(migrated.accountScope, restored.accountScope)
+        val relogin = migrated.withNewLoginScope()
+        assertNotEquals(migrated.accountScope, relogin.accountScope)
+        assertEquals("", KugouSession().withAccountScope().accountScope)
+    }
+
+    @Test fun `expired scope stays invalid after process restore and A B A logins use distinct scopes`() {
+        val a = session.withNewLoginScope()
+        val state = KugouAccountState(status = KugouAccountStatus.SIGNED_IN, userId = a.userId, accountScope = a.accountScope)
+        assertTrue(state.matchesAccountScope(a.accountScope))
+        assertFalse(state.copy(status = KugouAccountStatus.SIGNED_OUT).matchesAccountScope(a.accountScope))
+        assertFalse(state.copy(status = KugouAccountStatus.EXPIRED).matchesAccountScope(a.accountScope))
+        val expired = a.withExpiredScope()
+        assertNotEquals(a.accountScope, expired.accountScope)
+        val restored = kugouJson.decodeFromString<KugouSession>(kugouJson.encodeToString(KugouSession.serializer(), expired))
+        assertTrue(restored.accountExpired)
+        assertFalse(state.copy(accountScope = restored.accountScope).matchesAccountScope(a.accountScope))
+        val b = a.copy(userId = "other-user").withNewLoginScope()
+        val aAgain = b.copy(userId = a.userId).withNewLoginScope()
+        assertNotEquals(a.accountScope, aAgain.accountScope)
+        assertNotEquals(b.accountScope, aAgain.accountScope)
+        assertFalse(state.copy(accountScope = aAgain.accountScope).matchesAccountScope(a.accountScope))
+        val renewed = a.copy(token = "test-renewed-token")
+        assertTrue(state.copy(accountScope = renewed.accountScope).matchesAccountScope(a.accountScope))
+    }
+
+    private fun song(fileId: String, hash: String): JsonObject = buildJsonObject {
+        put("fileid", fileId); put("hash", hash); put("name", "歌手 - 歌名"); put("timelen", 180000)
+        put("userid", session.userId); put("token", session.token); put("url", "https://private.test/audio")
+    }
+    private fun response(data: JsonObject) = buildJsonObject { put("status", 1); put("data", data) }
+    private fun expectIOException(action: () -> Unit) {
+        try { action(); fail("异常响应不能作为空歌单成功返回") } catch (_: IOException) { }
+    }
+    private fun expectIllegalState(action: () -> Unit) {
+        try { action(); fail("异常分页必须停止") } catch (_: IllegalStateException) { }
+    }
+}

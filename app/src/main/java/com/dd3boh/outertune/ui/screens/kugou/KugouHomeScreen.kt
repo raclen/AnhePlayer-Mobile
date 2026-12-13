@@ -91,6 +91,8 @@ fun KugouHomeScreen(
 ) {
     val state by viewModel.state.collectAsState()
     val account by viewModel.accountState.collectAsState()
+    val myPlaylists by viewModel.myPlaylists.collectAsState()
+    val myPlaylistsCurrent = myPlaylists.accountScope == account.accountScope
     val needsLogin = account.status == KugouAccountStatus.SIGNED_OUT || account.status == KugouAccountStatus.EXPIRED
     val playback = rememberKugouPlayback(navController)
     val scope = rememberCoroutineScope()
@@ -283,6 +285,29 @@ fun KugouHomeScreen(
                         item("radio") { radioSection() }
                         item("daily_title") { dailyHeader() }
                         item("daily") { dailyRow(contentWidth) }
+                    }
+                    item("my_playlists_title") {
+                        KugouSectionTitle("我的歌单", "查看全部", subtitle = "创建、收藏及默认歌单") { navController.navigate("kugou/my-playlists") }
+                        when (account.status) {
+                            KugouAccountStatus.RESTORING -> KugouMessage("正在恢复酷狗账号…")
+                            KugouAccountStatus.SIGNED_OUT, KugouAccountStatus.EXPIRED -> KugouAuthNotice(
+                                if (account.status == KugouAccountStatus.EXPIRED) "酷狗授权已过期，请重新登录查看我的歌单。" else "登录酷狗账号，查看我的歌单。",
+                                onOpenSettings = { navController.navigate("settings/kugou") },
+                            )
+                            KugouAccountStatus.SIGNED_IN -> {
+                                if (!myPlaylistsCurrent || myPlaylists.loading) KugouLoadingStatus("正在加载我的歌单…", Modifier.padding(horizontal = 16.dp))
+                                if (myPlaylistsCurrent) {
+                                    myPlaylists.error?.let { KugouMessage(it, viewModel::refreshMyPlaylists, isError = true) }
+                                    if (!myPlaylists.loading && myPlaylists.error == null && myPlaylists.playlists.isEmpty()) KugouMessage("此账号暂无歌单。")
+                                }
+                            }
+                        }
+                    }
+                    if (account.status == KugouAccountStatus.SIGNED_IN && myPlaylistsCurrent) items(myPlaylists.playlists.chunked(columns), key = { row -> "my_${row.first().listId}" }) { row ->
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            row.forEach { KugouAccountPlaylistTile(it, account.accountScope.orEmpty(), navController, Modifier.weight(1f)) }
+                            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
                     }
                     item("playlists_title") {
                         KugouSectionTitle("推荐歌单", "更多", subtitle = "此刻大家都在收藏") { navController.navigate("kugou/browse/playlists") }

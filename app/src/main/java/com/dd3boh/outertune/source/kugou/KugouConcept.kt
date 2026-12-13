@@ -54,6 +54,8 @@ object KugouConcept {
     private val api = KugouApi { session }
     private val preferences get() = context.getSharedPreferences("kugou_concept_state", Context.MODE_PRIVATE)
     private val qrVersions = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    // 只缓存当前授权会话的目录摘要，不落盘；上限与账号列表分页上限一致。
+    private val accountPlaylists = linkedMapOf<String, KugouAccountPlaylist>()
 
     @Synchronized fun initialize(context: Context) {
         if (::store.isInitialized) return
@@ -93,8 +95,14 @@ object KugouConcept {
     private suspend fun <T> optional(action: suspend () -> T): T? = try { action() }
         catch (e: CancellationException) { throw e } catch (_: Exception) { null }
     private fun publishSession() {
-        mutableState.update { it.copy(status = if (session.loggedIn) KugouAccountStatus.SIGNED_IN else KugouAccountStatus.SIGNED_OUT,
+        if (mutableState.value.accountScope != session.accountScope || !session.loggedIn) accountPlaylists.clear()
+        mutableState.update { it.copy(status = when {
+            !session.loggedIn -> KugouAccountStatus.SIGNED_OUT
+            session.accountExpired -> KugouAccountStatus.EXPIRED
+            else -> KugouAccountStatus.SIGNED_IN
+        },
             userId = session.userId.takeIf { session.loggedIn }, nickname = session.nickname,
+            accountScope = session.accountScope.takeIf { session.loggedIn },
             autoClaimVip = preferences.getBoolean("auto_claim", true), error = null) }
     }
     private suspend fun save(next: KugouSession) = withContext(Dispatchers.IO) {
@@ -202,7 +210,7 @@ object KugouConcept {
             val userId = data.text("userid", "kugouid")
             val token = data.text("token")
             check(userId.isNotBlank() && userId != "0" && token.isNotBlank()) { "酷狗登录响应缺少有效账号信息" }
-            save(session.copy(userId = userId, token = token, t1 = data.text("t1"), nickname = data.text("nickname", "nick_name"), vipType = data.text("vip_type"), vipToken = data.text("vip_token"), renewedAt = api.serverNow))
+            save(session.copy(userId = userId, token = token, t1 = data.text("t1"), nickname = data.text("nickname", "nick_name"), vipType = data.text("vip_type"), vipToken = data.text("vip_token"), renewedAt = api.serverNow).withNewLoginScope())
             mutableState.update { it.copy(claimStatus = KugouClaimStatus.IDLE, claimMessage = "", vipDescription = "") }
         }
         // 日志只记脱敏账号状态，不记录 userId、token 等凭据内容。
@@ -246,9 +254,17 @@ object KugouConcept {
         }
     }
     private fun markExpired() {
+        accountPlaylists.clear()
+        // 过期也撤销 scope 并持久化，防止进程重建或 StateFlow 合并瞬时状态后旧详情重新生效。
+        session = session.withExpiredScope()
+        version.update { it + 1 }
         AppLogManager.w(TAG, "酷狗登录已失效，标记账号过期并取消自动领取")
-        mutableState.update { it.copy(status = KugouAccountStatus.EXPIRED, claimStatus = KugouClaimStatus.NEED_LOGIN, error = "酷狗登录已失效，请重新登录") }
+        mutableState.update { it.copy(status = KugouAccountStatus.EXPIRED, accountScope = session.accountScope,
+            claimStatus = KugouClaimStatus.NEED_LOGIN, error = "酷狗登录已失效，请重新登录") }
         KugouVipClaimWorker.cancel(context)
+        try { store.write(session) } catch (_: Exception) {
+            AppLogManager.w(TAG, "酷狗账号过期状态保存失败，请重新登录")
+        }
     }
     suspend fun refreshAccount() {
         requireAccount()
@@ -295,7 +311,7 @@ object KugouConcept {
     suspend fun logout() {
         awaitRestored()
         accountMutex.withLock {
-            save(session.copy(userId = "0", token = "", t1 = "", nickname = "", vipType = "0", vipToken = "", renewedAt = 0))
+            save(session.copy(userId = "0", token = "", t1 = "", nickname = "", vipType = "0", vipToken = "", renewedAt = 0, accountScope = "", accountExpired = false))
             mutableState.value = KugouAccountState(autoClaimVip = preferences.getBoolean("auto_claim", true))
             qrVersions.clear()
             KugouVipClaimWorker.cancel(context)
@@ -403,6 +419,89 @@ object KugouConcept {
         }
     }
     private fun claimDay(): String = Instant.ofEpochMilli(api.serverNow).atZone(ZoneId.of("Asia/Shanghai")).toLocalDate().toString()
+
+    fun isAccountScopeActive(expectedScope: String): Boolean = accountState.value.matchesAccountScope(expectedScope)
+
+    private fun checkAccountScope(expectedScope: String) {
+        check(isAccountScopeActive(expectedScope)) { "酷狗账号授权已变化，请返回我的歌单重新打开" }
+    }
+
+    private suspend fun accountSnapshot(expectedScope: String): KugouSession {
+        awaitRestored()
+        checkAccountScope(expectedScope)
+        requireAccount(); ensureDevice()
+        return accountMutex.withLock {
+            checkAccountScope(expectedScope)
+            check(session.accountScope == expectedScope && session.loggedIn) { "酷狗账号授权已变化" }
+            session
+        }
+    }
+
+    private suspend fun accountPlaylistRequest(path: String, current: KugouSession, body: JsonObject, query: Map<String, String> = emptyMap()): JsonObject {
+        try {
+            val response = api.request(path, query = query, body = body, router = KugouAccountPlaylistProtocol.ROUTER, sessionOverride = current)
+            checkAccountScope(current.accountScope)
+            return response
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            accountMutex.withLock {
+                checkAccountScope(current.accountScope)
+                // 续期中的旧 token 失败不能让新 token 失效，但该响应也不能当成有效数据。
+                if (e is KugouApiException && e.authenticationExpired && session.token == current.token) markExpired()
+            }
+            throw e
+        }
+    }
+
+    suspend fun getAccountPlaylists(accountScope: String, page: Int = 1): KugouAccountPage<KugouAccountPlaylist> {
+        val current = accountSnapshot(accountScope)
+        val body = KugouAccountPlaylistProtocol.listBody(current, page)
+        val result = KugouAccountPlaylistProtocol.playlists(
+            accountPlaylistRequest(KugouAccountPlaylistProtocol.LIST_PATH, current, body, KugouAccountPlaylistProtocol.accountQuery), current.userId)
+        accountMutex.withLock {
+            checkAccountScope(accountScope)
+            result.items.forEach { accountPlaylists[it.listId] = it }
+            while (accountPlaylists.size > KugouAccountPagination.MAX_PAGES * KugouAccountPlaylistProtocol.PAGE_SIZE) {
+                accountPlaylists.remove(accountPlaylists.keys.first())
+            }
+        }
+        return result
+    }
+
+    suspend fun getAccountPlaylist(accountScope: String, listId: String): KugouAccountPlaylist {
+        awaitRestored()
+        accountMutex.withLock { checkAccountScope(accountScope); accountPlaylists[listId] }?.let { return it }
+        // 导航恢复后从本人的账号列表重建摘要，不从公共目录补标题或借用他人权限。
+        var pagination = KugouAccountPagination()
+        while (pagination.hasMore) {
+            val result = getAccountPlaylists(accountScope, pagination.requireNextPage())
+            pagination = pagination.advance(result)
+            result.items.firstOrNull { it.listId == listId }?.let { return it }
+        }
+        throw IOException("当前账号列表中没有此歌单，请返回列表刷新")
+    }
+
+    suspend fun getAccountPlaylistSongs(accountScope: String, listId: String, page: Int = 1): KugouAccountPage<MediaMetadata> {
+        // 只允许读取已经由本人列表确认的账号内 listid，不把全局 GID 当 listid 使用。
+        getAccountPlaylist(accountScope, listId)
+        val current = accountSnapshot(accountScope)
+        val body = KugouAccountPlaylistProtocol.songsBody(current, listId, page)
+        val result = KugouAccountPlaylistProtocol.songs(accountPlaylistRequest(KugouAccountPlaylistProtocol.SONGS_PATH, current, body, KugouAccountPlaylistProtocol.accountQuery))
+        checkAccountScope(accountScope)
+        return result
+    }
+
+    suspend fun getAllAccountPlaylistSongs(accountScope: String, listId: String): List<MediaMetadata> {
+        var pagination = KugouAccountPagination()
+        val songs = mutableListOf<MediaMetadata>()
+        while (pagination.hasMore) {
+            currentCoroutineContext().ensureActive()
+            val result = getAccountPlaylistSongs(accountScope, listId, pagination.requireNextPage())
+            pagination = pagination.advance(result)
+            songs.addAll(result.items)
+        }
+        checkAccountScope(accountScope)
+        return songs
+    }
 
     suspend fun loadHome(mode: KugouRadioMode = KugouRadioMode.HEART): KugouHomeData = coroutineScope {
         ensureDevice()

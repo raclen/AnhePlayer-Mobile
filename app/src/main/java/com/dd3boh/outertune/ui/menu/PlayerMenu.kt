@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.LibraryAddCheck
 import androidx.compose.material.icons.rounded.Lyrics
@@ -86,6 +87,7 @@ import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.ShowLyricsKey
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.playback.DownloadUtil
+import com.dd3boh.outertune.source.kugou.KugouLxDownloadAdapter
 import com.dd3boh.outertune.ui.component.BigSeekBar
 import com.dd3boh.outertune.ui.component.BottomSheetState
 import com.dd3boh.outertune.ui.component.button.IconButton
@@ -94,6 +96,7 @@ import com.dd3boh.outertune.ui.dialog.AddToQueueDialog
 import com.dd3boh.outertune.ui.dialog.ArtistDialog
 import com.dd3boh.outertune.ui.dialog.CoverMenuDialog
 import com.dd3boh.outertune.ui.dialog.DetailsDialog
+import com.dd3boh.outertune.ui.dialog.PlaybackPathDialog
 import com.dd3boh.outertune.ui.utils.DeleteLocalSongsConfirmDialog
 import com.dd3boh.outertune.ui.utils.albumBrowseRoute
 import com.dd3boh.outertune.ui.utils.artistBrowseRoute
@@ -135,6 +138,10 @@ fun PlayerMenu(
     var showLyrics by rememberPreference(ShowLyricsKey, defaultValue = false)
 
     val playerConnection = LocalPlayerConnection.current ?: return
+    val playbackPath by playerConnection.playbackPath.collectAsState()
+    val isPlaying by playerConnection.isActuallyPlaying.collectAsState()
+    val nativePlaybackState by playerConnection.playbackState.collectAsState()
+    var showPlaybackPathDialog by rememberSaveable(mediaMetadata.id) { mutableStateOf(false) }
     val playerVolume = playerConnection.service.playerVolume.collectAsState()
     val queueBoard by playerConnection.queueBoard.collectAsState()
     val currentFormatState = database.format(mediaMetadata.id).collectAsState(initial = null)
@@ -143,6 +150,8 @@ fun PlayerMenu(
     val coroutineScope = rememberCoroutineScope()
 
     val download by LocalDownloadUtil.current.getDownload(mediaMetadata.id).collectAsState(initial = null)
+    val lxDownloadId = KugouLxDownloadAdapter.downloadId(mediaMetadata)
+    val lxDownload by downloadUtil.getDownload(lxDownloadId.orEmpty()).collectAsState(initial = null)
 
     var showChooseQueueDialog by rememberSaveable {
         mutableStateOf(false)
@@ -230,6 +239,16 @@ fun PlayerMenu(
         )
     }
 
+    if (showPlaybackPathDialog) {
+        PlaybackPathDialog(
+            state = playbackPath,
+            mediaId = mediaMetadata.id,
+            isPlaying = isPlaying,
+            playbackState = nativePlaybackState,
+            onDismiss = { showPlaybackPathDialog = false },
+        )
+    }
+
     Row(
         horizontalArrangement = Arrangement.spacedBy(24.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -271,7 +290,13 @@ fun PlayerMenu(
         ) {
             showChoosePlaylistDialog = true
         }
-        if (com.dd3boh.outertune.source.SourceCapabilities.canDownload(mediaMetadata))
+        if (KugouLxDownloadAdapter.isConceptSong(mediaMetadata)) {
+            LxDownloadGridMenu(
+                localDateTime = lxDownload,
+                onDownload = { downloadUtil.downloadViaLx(mediaMetadata) },
+                onRemoveDownload = { lxDownloadId?.let(downloadUtil::delete) },
+            )
+        } else if (com.dd3boh.outertune.source.SourceCapabilities.canDownload(mediaMetadata))
             DownloadGridMenu(
                 localDateTime = download,
                 onDownload = {
@@ -341,6 +366,12 @@ fun PlayerMenu(
             title = R.string.details
         ) {
             showDetailsDialog = true
+        }
+        GridMenuItem(
+            icon = Icons.Rounded.Route,
+            title = R.string.playback_path,
+        ) {
+            showPlaybackPathDialog = true
         }
         if (mediaMetadata.localPath != null) {
             GridMenuItem(

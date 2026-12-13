@@ -13,7 +13,7 @@ internal class MusicLoadErrorPolicy : DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorInfo): Long {
         val error = loadErrorInfo.exception
         if (error is WmaException || error is PlaybackUrlResolutionException || error is InvalidResponseCodeException &&
-            isExpiredLxLink(error.responseCode, error.dataSpec.key)
+            isRecoverableLxHttpFailure(error.responseCode, error.dataSpec.key)
         ) return C.TIME_UNSET
         return super.getRetryDelayMsFor(loadErrorInfo)
     }
@@ -22,3 +22,11 @@ internal class MusicLoadErrorPolicy : DefaultLoadErrorHandlingPolicy() {
 internal fun isExpiredLxLink(status: Int, mediaId: String?): Boolean =
     (status == 401 || status == 403 || status == 404 || status == 410) &&
         SourceCapabilities.isLx(mediaId?.substringBefore('_', ""))
+
+/** 服务端限流和错误也交给有界恢复，避免先在同一个地址反复加载。 */
+internal fun isRecoverableLxHttpFailure(status: Int, mediaId: String?): Boolean =
+    SourceCapabilities.isLx(mediaId?.substringBefore('_', "")) &&
+        (isExpiredLxLink(status, mediaId) || status == 429 || status in 500..599)
+
+/** 输出设备、系统音频轨道和 DRM 错误不应靠换平台掩盖。 */
+internal fun isPlaybackSourceFailure(errorCode: Int): Boolean = errorCode == 1003 || errorCode in 2000..4999

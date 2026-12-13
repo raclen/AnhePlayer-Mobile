@@ -18,7 +18,11 @@ data class KugouAccountState(
     val claimMessage: String = "",
     val lastClaimCheck: Long? = null,
     val error: String? = null,
+    val accountScope: String? = null,
 )
+
+internal fun KugouAccountState.matchesAccountScope(expectedScope: String): Boolean =
+    expectedScope.isNotBlank() && status == KugouAccountStatus.SIGNED_IN && accountScope == expectedScope
 
 data class KugouQrLogin(val key: String, val url: String)
 data class KugouQrStatus(val status: Int, val message: String = "")

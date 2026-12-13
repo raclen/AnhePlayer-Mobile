@@ -111,6 +111,9 @@ import com.dd3boh.outertune.extensions.setOffloadEnabled
 import com.dd3boh.outertune.lyrics.LyricsHelper
 import com.dd3boh.outertune.models.HybridCacheDataSinkFactory
 import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.models.PlaybackPathFailure
+import com.dd3boh.outertune.models.PlaybackPathStatus
+import com.dd3boh.outertune.models.PlaybackPlatform
 import com.dd3boh.outertune.models.MultiQueueObject
 import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
@@ -124,6 +127,10 @@ import com.dd3boh.outertune.playback.wma.isWmaName
 import com.dd3boh.outertune.source.PlaybackUrlResolutionException
 import com.dd3boh.outertune.source.SourceCapabilities
 import com.dd3boh.outertune.source.SourceResolver
+import com.dd3boh.outertune.source.lx.LxPlaybackFallbackClient
+import com.dd3boh.outertune.source.lx.LxPlaybackFallbackResult
+import com.dd3boh.outertune.source.lx.LxPlaybackFallbackStage
+import com.dd3boh.outertune.source.lx.LxSearchClient
 import com.dd3boh.outertune.utils.AppLogManager
 import com.dd3boh.outertune.utils.CoilBitmapLoader
 import com.dd3boh.outertune.utils.NetworkConnectivityObserver
@@ -259,12 +266,30 @@ class MusicService : MediaLibraryService(),
     private val songUrlCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
     // 路由由加载线程实际选出，不在主线程或看门狗里额外扫描下载目录。
     private val onlinePlaybackRoutes = LruCache<Uri, Boolean>(64)
+    // 替代平台只改变加载路由，不替换队列、数据库或系统通知里的原曲身份。
+    private val fallbackPlaybackRoutes = java.util.concurrent.ConcurrentHashMap<Uri, LxPlaybackFallbackResult>()
 
     // 歌曲可以重复入队；恢复只认当前原生队列窗口，不能用歌曲 ID 代替条目身份。
     private data class MusicTarget(val windowUid: Any, val mediaId: String, val locator: Uri?)
-    private class OnlineAttempt(val target: MusicTarget, now: Long, position: Long) {
-        val progress = OnlinePlaybackProgress(now, position)
+    private class OnlineAttempt(val target: MusicTarget, now: Long, position: Long, fallback: Boolean = false) {
+        val progress = OnlinePlaybackProgress(now, position, if (fallback) 8_000L else OnlinePlaybackProgress.STARTUP_TIMEOUT_MS)
     }
+
+    private class SourceRecoveryAttempt(
+        val token: PlaybackRecoveryGuard.Token<MusicTarget>,
+        val client: LxPlaybackFallbackClient,
+        val error: PlaybackException,
+    ) {
+        var confirmedPlayback = false
+    }
+    private val sourceRecoveryGuard = PlaybackRecoveryGuard<MusicTarget>()
+    private var sourceRecovery: SourceRecoveryAttempt? = null
+    private var sourceRecoveryJob: Job? = null
+    private var sourceRecoveryDeadlineJob: Job? = null
+    private val playbackPathTracker = PlaybackPathTracker<MusicTarget>()
+    val playbackPath = playbackPathTracker.state
+    private var refreshedLxTarget: MusicTarget? = null
+    private var suppressedRecoveryTarget: MusicTarget? = null
 
     private data class KugouRadioLoadKey(
         val queueId: Long,
@@ -843,17 +868,27 @@ class MusicService : MediaLibraryService(),
                     ConceptStreamCache(stream.sessionVersion, stream)
                 }.also { conceptStreams[mediaId] = it }
                 check(cached.version == com.dd3boh.outertune.source.kugou.KugouConcept.sessionVersion.value) { "酷狗账号已变化，请重新播放" }
+                reportPlaybackPathLoad(dataSpec.uri, PlaybackPlatform.CONCEPT)
                 return@Factory dataSpec.buildUpon().setUri(cached.stream.urls[cached.candidate])
                     .setHttpRequestHeaders(cached.stream.headers).build()
+            }
+            fallbackPlaybackRoutes[dataSpec.uri]?.let { route ->
+                // 已建立的备用 MediaPeriod 固定使用这一份音频，下载完成也不改变其字节路由。
+                onlinePlaybackRoutes.put(dataSpec.uri, true)
+                reportPlaybackPathLoad(dataSpec.uri, PlaybackPlatform.fromSource(route.song.source))
+                return@Factory dataSpec.buildUpon().setUri(route.url.toUri())
+                    .setCustomData(EphemeralOnlinePlayback).build()
             }
             downloadUtil.localMgr.getFilePathIfExists(mediaId)?.let { downloadedFile ->
                 Log.d(TAG, "PLAYING: downloaded file")
                 if (SourceCapabilities.isLx(song?.source)) onlinePlaybackRoutes.put(dataSpec.uri, false)
+                reportPlaybackPathLoad(dataSpec.uri, PlaybackPlatform.DOWNLOADED)
                 return@Factory dataSpec.withUri(downloadedFile)
             }
             // local song
             if (song?.localPath != null) {
                 if (song.isLocal) {
+                    reportPlaybackPathLoad(dataSpec.uri, PlaybackPlatform.LOCAL)
                     Log.d(TAG, "PLAYING: local song")
                     val file = File(song.localPath)
                     if (isWmaName(file.name)) {
@@ -878,6 +913,7 @@ class MusicService : MediaLibraryService(),
             }
 
             if (SourceCapabilities.isLx(song?.source)) onlinePlaybackRoutes.put(dataSpec.uri, true)
+            reportPlaybackPathLoad(dataSpec.uri, PlaybackPlatform.fromSource(song?.source))
             val isCache = playerCache.isCached(mediaId, dataSpec.position, CHUNK_LENGTH)
             if (isCache) {
                 Log.d(TAG, "PLAYING: remote song (cache = true)")
@@ -1026,6 +1062,60 @@ class MusicService : MediaLibraryService(),
 
     private fun MusicTarget.usesOnlineStream(): Boolean = locator?.let { onlinePlaybackRoutes.get(it) } == true
 
+    private fun ensurePlaybackPath(target: MusicTarget) {
+        val song = player.currentMetadata ?: return
+        playbackPathTracker.begin(target, target.mediaId, PlaybackPlatform.fromSource(song.source, song.isLocal))
+    }
+
+    /** 加载线程只发布平台类别，主线程核对当前窗口后接收；不发布地址或账号数据。 */
+    private fun reportPlaybackPathLoad(locator: Uri, platform: PlaybackPlatform) {
+        scope.launch {
+            val target = currentMusicTarget()?.takeIf { it.locator == locator } ?: return@launch
+            if (playbackHandoff.isRadioSelected || isShuttingDownForExit) return@launch
+            ensurePlaybackPath(target)
+            val previous = playbackPath.value.steps.firstOrNull { it.platform == platform }
+            if (player.isPlaying && platform in setOf(PlaybackPlatform.LOCAL, PlaybackPlatform.DOWNLOADED, PlaybackPlatform.CONCEPT)) {
+                playbackPathTracker.step(target, platform, PlaybackPathStatus.PLAYING)
+                return@launch
+            }
+            if (previous?.status !in setOf(PlaybackPathStatus.PLAYING, PlaybackPathStatus.PAUSED)) {
+                playbackPathTracker.step(target, platform, PlaybackPathStatus.LOADING)
+            }
+        }
+    }
+
+    private fun playbackPlatform(target: MusicTarget): PlaybackPlatform =
+        target.locator?.let { fallbackPlaybackRoutes[it]?.song?.source }?.let { PlaybackPlatform.fromSource(it) }
+            ?: playbackPath.value.currentPlatform
+            ?: playbackPath.value.steps.lastOrNull { it.status in setOf(PlaybackPathStatus.LOADING, PlaybackPathStatus.PAUSED) }?.platform
+            ?: PlaybackPlatform.fromSource(player.currentMetadata?.source, player.currentMetadata?.isLocal == true)
+
+    private fun recordPlaybackPathFailure(target: MusicTarget, failure: PlaybackPathFailure) {
+        ensurePlaybackPath(target)
+        playbackPathTracker.step(target, playbackPlatform(target), PlaybackPathStatus.FAILED, failure)
+    }
+
+    private suspend fun reportFallbackPathStage(target: MusicTarget, source: String, stage: LxPlaybackFallbackStage) {
+        withContext(Dispatchers.Main) {
+            val recovery = sourceRecovery ?: return@withContext
+            if (recovery.token.target != target || !recovery.ownsCurrentPlayback()) return@withContext
+            ensurePlaybackPath(target)
+            val status = when (stage) {
+                LxPlaybackFallbackStage.SEARCHING -> PlaybackPathStatus.SEARCHING
+                LxPlaybackFallbackStage.RESOLVING -> PlaybackPathStatus.RESOLVING
+                LxPlaybackFallbackStage.READY -> PlaybackPathStatus.LOADING
+                LxPlaybackFallbackStage.NO_MATCH -> PlaybackPathStatus.NO_MATCH
+                else -> PlaybackPathStatus.FAILED
+            }
+            val failure = when (stage) {
+                LxPlaybackFallbackStage.SEARCH_FAILED -> PlaybackPathFailure.SEARCH
+                LxPlaybackFallbackStage.RESOLVE_FAILED -> PlaybackPathFailure.RESOLVE
+                else -> null
+            }
+            playbackPathTracker.step(target, PlaybackPlatform.fromSource(source), status, failure)
+        }
+    }
+
     private fun hasNetwork(): Boolean = connectivityManager.getNetworkCapabilities(connectivityManager.activeNetwork)
         ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
 
@@ -1039,6 +1129,167 @@ class MusicService : MediaLibraryService(),
     private fun clearNetworkWait() {
         waitingNetworkTarget = null
         waitingForNetworkConnection.value = false
+    }
+
+    private fun cancelSourceRecovery(clearRoutes: Boolean = false) {
+        sourceRecoveryGuard.invalidate()
+        sourceRecovery = null
+        sourceRecoveryJob?.cancel()
+        sourceRecoveryJob = null
+        sourceRecoveryDeadlineJob?.cancel()
+        sourceRecoveryDeadlineJob = null
+        if (clearRoutes) fallbackPlaybackRoutes.clear()
+    }
+
+    private fun SourceRecoveryAttempt.ownsCurrentPlayback(): Boolean = !isShuttingDownForExit &&
+        sourceRecovery === this && sourceRecoveryGuard.owns(
+            token, currentMusicTarget(), player.playWhenReady, playbackHandoff.isRadioSelected,
+        )
+
+    private fun suspendSourceRecoveryForFocus(target: MusicTarget) {
+        playbackPathTracker.pause(target)
+        // 不 stop：Media3 需要保留焦点监听以接收 GAIN；也不能更换现有 MediaPeriod 的路由。
+        if (sourceRecovery?.confirmedPlayback != true) cancelSourceRecovery()
+        cancelMusicWatchdog()
+        suppressedRecoveryTarget = target
+    }
+
+    /** 原曲取流或原生加载失败后，有限地搜索同曲的其他平台，不改原队列条目。 */
+    private fun startSourceRecovery(target: MusicTarget, error: PlaybackException): Boolean {
+        val song = player.currentMetadata ?: return false
+        if (song.isLocal || song.localPath != null || !SourceCapabilities.isLx(song.source) ||
+            !target.usesOnlineStream() || !player.playWhenReady || playbackHandoff.isRadioSelected ||
+            player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE ||
+            !hasNetwork() || isShuttingDownForExit
+        ) return false
+
+        var recovery = sourceRecovery?.takeIf { it.token.target == target }
+        if (recovery == null) {
+            val excluded = target.locator?.let { fallbackPlaybackRoutes[it]?.song?.source }?.let(::setOf).orEmpty()
+            cancelSourceRecovery()
+            recovery = SourceRecoveryAttempt(
+                sourceRecoveryGuard.begin(target, SystemClock.elapsedRealtime()),
+                LxPlaybackFallbackClient(
+                    original = song,
+                    searchSongs = { query, source -> LxSearchClient.search(query, source).getOrThrow() },
+                    resolveSong = { candidate -> SourceResolver.resolve(candidate) },
+                    initiallyExcluded = excluded,
+                    onStage = { source, stage -> reportFallbackPathStage(target, source, stage) },
+                ),
+                error,
+            ).also { sourceRecovery = it }
+        }
+        val active = recovery
+        if (sourceRecoveryJob?.isActive == true) return true
+        if (!sourceRecoveryGuard.canApply(active.token, currentMusicTarget(), player.playWhenReady,
+                playbackHandoff.isRadioSelected, SystemClock.elapsedRealtime())) {
+            if (active.ownsCurrentPlayback()) finishSourceRecovery(active)
+            return true
+        }
+
+        cancelMusicWatchdog()
+        active.confirmedPlayback = false
+        scheduleSourceRecoveryDeadline(active)
+        // stop 释放失败的加载和旧音频缓冲，但不清空队列或改变 playWhenReady。
+        player.stop()
+        if (!active.ownsCurrentPlayback()) {
+            cancelSourceRecovery(clearRoutes = true)
+            return true
+        }
+        AppLogManager.i(TAG, "在线播放失败，尝试匹配备用平台")
+        sourceRecoveryJob = scope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    // 一轮目录/取流超时可能仍有未试平台；同实例会记住已尝试的平台。
+                    var candidate: LxPlaybackFallbackResult? = null
+                    repeat(3) {
+                        ensureActive()
+                        if (candidate == null && SystemClock.elapsedRealtime() < active.token.deadlineMs) {
+                            candidate = active.client.next()
+                            if (candidate == null) withContext(Dispatchers.Main) {
+                                if (active.ownsCurrentPlayback()) playbackPathTracker.failPending(target)
+                            }
+                        }
+                    }
+                    candidate
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                null
+            }
+            ensureActive()
+            if (!active.ownsCurrentPlayback()) return@launch
+            sourceRecoveryJob = null
+            if (player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                suspendSourceRecoveryForFocus(target)
+                return@launch
+            }
+            if (!hasNetwork()) {
+                cancelSourceRecovery(clearRoutes = true)
+                waitOnNetworkError(target)
+                return@launch
+            }
+            if (result == null || !sourceRecoveryGuard.canApply(active.token, currentMusicTarget(),
+                    player.playWhenReady, playbackHandoff.isRadioSelected, SystemClock.elapsedRealtime())) {
+                finishSourceRecovery(active)
+                return@launch
+            }
+            val locator = target.locator ?: run { finishSourceRecovery(active); return@launch }
+            fallbackPlaybackRoutes[locator] = result
+            onlineAttempt = OnlineAttempt(target, SystemClock.elapsedRealtime(), player.currentPosition, fallback = true)
+            // 仅 prepare，不调用 play；暂停、切歌和切电台均会作废这个结果。
+            player.prepare()
+        }
+        return true
+    }
+
+    private fun scheduleSourceRecoveryDeadline(recovery: SourceRecoveryAttempt) {
+        if (sourceRecoveryDeadlineJob?.isActive == true) return
+        sourceRecoveryDeadlineJob = scope.launch {
+            delay((recovery.token.deadlineMs - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+            if (recovery.ownsCurrentPlayback()) {
+                // deadline 与定期采样之间可能已真正起播，终止前补采一次。
+                val attempt = onlineAttempt?.takeIf { it.target == recovery.token.target }
+                if (player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                    attempt?.progress?.sample(SystemClock.elapsedRealtime(), player.currentPosition, player.isPlaying)
+                }
+                if (attempt?.progress?.hasPlayed == true) confirmSourceRecovery(recovery)
+                else finishSourceRecovery(recovery)
+            } else if (sourceRecovery === recovery) cancelSourceRecovery(clearRoutes = true)
+        }
+    }
+
+    private fun finishSourceRecovery(recovery: SourceRecoveryAttempt) {
+        if (!recovery.ownsCurrentPlayback()) return
+        val target = recovery.token.target
+        if (player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+            suspendSourceRecoveryForFocus(target)
+            return
+        }
+        playbackPathTracker.failPending(target)
+        cancelSourceRecovery()
+        cancelMusicWatchdog()
+        player.stop()
+        fallbackPlaybackRoutes.clear()
+        if (currentMusicTarget() != target || !player.playWhenReady || playbackHandoff.isRadioSelected) return
+        if (!hasNetwork()) {
+            waitOnNetworkError(target)
+            return
+        }
+        handlePlaybackFailure(recovery.error, "原平台与备用平台均无法播放，请稍后重试或检查音源。")
+    }
+
+    private fun confirmSourceRecovery(recovery: SourceRecoveryAttempt) {
+        if (!recovery.ownsCurrentPlayback()) return
+        recovery.confirmedPlayback = true
+        ensurePlaybackPath(recovery.token.target)
+        playbackPathTracker.step(recovery.token.target, playbackPlatform(recovery.token.target), PlaybackPathStatus.PLAYING)
+        // 起播后不强行截断有效音频；仍保留本条目的已尝试平台和原 deadline，禁止 A/B 无限互换。
+        sourceRecoveryDeadlineJob?.cancel()
+        sourceRecoveryDeadlineJob = null
+        consecutivePlaybackErr = 0
+        playbackErrorDialogInfo.value = null
     }
 
     private fun cancelMusicWatchdog() {
@@ -1059,7 +1310,8 @@ class MusicService : MediaLibraryService(),
         }
         if (onlineAttempt?.target != target) cancelMusicWatchdog()
         val now = SystemClock.elapsedRealtime()
-        val attempt = onlineAttempt ?: OnlineAttempt(target, now, player.currentPosition).also { onlineAttempt = it }
+        val attempt = onlineAttempt ?: OnlineAttempt(target, now, player.currentPosition,
+            fallback = target.locator?.let(fallbackPlaybackRoutes::containsKey) == true).also { onlineAttempt = it }
         if (player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
             attempt.progress.suspendClock(now)
         } else {
@@ -1077,8 +1329,15 @@ class MusicService : MediaLibraryService(),
                     val hadProgress = attempt.progress.hasPlayed
                     val timeout = attempt.progress.sample(SystemClock.elapsedRealtime(), player.currentPosition, player.isPlaying)
                     if (!hadProgress && attempt.progress.hasPlayed) {
+                        ensurePlaybackPath(target)
+                        playbackPathTracker.step(target, playbackPlatform(target), PlaybackPathStatus.PLAYING)
                         consecutivePlaybackErr = 0
                         playbackErrorDialogInfo.value = null
+                        // 原生时间轴真正推进后才算换源成功，保留当前内存路由。
+                        sourceRecovery?.takeIf { it.token.target == target }?.let(::confirmSourceRecovery)
+                    }
+                    if (sourceRecovery?.confirmedPlayback == true && attempt.progress.hasStablePlayback(SystemClock.elapsedRealtime())) {
+                        cancelSourceRecovery()
                     }
                     if (timeout != null) {
                         onMusicTimeout(attempt, timeout)
@@ -1098,6 +1357,12 @@ class MusicService : MediaLibraryService(),
         }
         AppLogManager.w(TAG, "在线歌曲播放超时 stage=${timeout.name}")
         songUrlCache.remove(attempt.target.mediaId)
+        val error = PlaybackException(detail, null, PlaybackException.ERROR_CODE_TIMEOUT)
+        recordPlaybackPathFailure(attempt.target, when (timeout) {
+            OnlinePlaybackProgress.Timeout.STARTUP -> PlaybackPathFailure.STARTUP_TIMEOUT
+            OnlinePlaybackProgress.Timeout.STALL -> PlaybackPathFailure.STALL_TIMEOUT
+        })
+        if (startSourceRecovery(attempt.target, error)) return
         // 停止当前加载但保留原生队列和断点；仅 pause 不会释放卡住的加载任务。
         player.stop()
         if (currentMusicTarget() != attempt.target || !player.playWhenReady || playbackHandoff.isRadioSelected) return
@@ -1105,7 +1370,7 @@ class MusicService : MediaLibraryService(),
             waitOnNetworkError(attempt.target)
             return
         }
-        handlePlaybackFailure(PlaybackException(detail, null, PlaybackException.ERROR_CODE_TIMEOUT), detail)
+        handlePlaybackFailure(error, detail)
     }
 
     private fun handlePlaybackFailure(error: PlaybackException, detail: String? = null) {
@@ -1158,6 +1423,8 @@ class MusicService : MediaLibraryService(),
         }
 
         val metadata = player.currentMetadata
+        recordPlaybackPathFailure(target, if (generateSequence(error.cause) { it.cause }
+                .any { it is PlaybackUrlResolutionException }) PlaybackPathFailure.RESOLVE else PlaybackPathFailure.MEDIA)
         val wmaError = generateSequence(error.cause) { it.cause }.filterIsInstance<WmaException>().firstOrNull()
         if (wmaError != null) {
             if (player.playWhenReady && wmaError.failure != WmaFailure.CANCELLED) {
@@ -1214,12 +1481,18 @@ class MusicService : MediaLibraryService(),
             waitOnNetworkError(target)
             return
         }
+        if (usesOnlineStream && player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+            suspendSourceRecoveryForFocus(target)
+            return
+        }
 
-        if (expiredLink != null && player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+        if (expiredLink != null && refreshedLxTarget != target && target.locator?.let(fallbackPlaybackRoutes::containsKey) != true &&
+            player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
             val now = SystemClock.elapsedRealtime()
             val position = player.currentPosition
             val active = attempt ?: OnlineAttempt(target, now, position).also { onlineAttempt = it }
             if (active.progress.tryRefresh(now, position)) {
+                refreshedLxTarget = target
                 AppLogManager.w(TAG, "在线播放直链失效，重新取流 http=${expiredLink.responseCode}")
                 // 准备同一原生条目会保留当前断点；不要再次调用 play 覆盖用户意图。
                 player.prepare()
@@ -1236,10 +1509,23 @@ class MusicService : MediaLibraryService(),
             else -> null
         }
         AppLogManager.e(TAG, "播放器错误 code=${error.errorCode} stage=${if (resolveError != null) "resolve" else "media"}")
+        if (usesOnlineStream && (resolveError != null || isPlaybackSourceFailure(error.errorCode))) {
+            songUrlCache[target.mediaId]?.takeIf { httpError == null || it.first == httpError.dataSpec.uri.toString() }?.let {
+                songUrlCache.remove(target.mediaId, it)
+            }
+            if (startSourceRecovery(target, error)) return
+        }
         handlePlaybackFailure(error, detail)
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
+        val pathTarget = currentMusicTarget()
+        if (pathTarget != null && !playbackHandoff.isRadioSelected) {
+            ensurePlaybackPath(pathTarget)
+            if (isPlaying && pathTarget.usesOnlineStream() != true) {
+                playbackPathTracker.step(pathTarget, playbackPlatform(pathTarget), PlaybackPathStatus.PLAYING)
+            } else if (!isPlaying && !player.playWhenReady) playbackPathTracker.pause(pathTarget)
+        }
         // 普通在线项等时间轴推进后再清除失败状态。
         if (isPlaying && currentMusicTarget()?.usesOnlineStream() != true) {
             playbackErrorDialogInfo.value = null
@@ -1254,15 +1540,21 @@ class MusicService : MediaLibraryService(),
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
         if (!playWhenReady && !player.playWhenReady) {
-            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) queueLoadJob?.cancel()
+            currentMusicTarget()?.let { playbackPathTracker.pause(it) }
+            val wasRecovering = sourceRecovery?.confirmedPlayback == false
             val attempt = onlineAttempt
             val target = currentMusicTarget()
-            clearNetworkWait()
-            cancelMusicWatchdog()
-            if (target?.usesOnlineStream() == true &&
+            if (wasRecovering || target?.usesOnlineStream() == true &&
                 player.playbackState == Player.STATE_BUFFERING &&
                 (attempt?.progress?.hasPlayed != true || attempt.progress.refreshing)
             ) player.stop()
+            // 已起播的路由没有在途匹配任务，暂停保留其已尝试平台，避免短播/暂停反复重置预算。
+            if (sourceRecovery?.confirmedPlayback != true) cancelSourceRecovery(clearRoutes = wasRecovering)
+            refreshedLxTarget = null
+            suppressedRecoveryTarget = null
+            if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) queueLoadJob?.cancel()
+            clearNetworkWait()
+            cancelMusicWatchdog()
         }
         if (playWhenReady && player.playWhenReady &&
             player.currentMediaItem != null
@@ -1272,6 +1564,9 @@ class MusicService : MediaLibraryService(),
             }
             if (!playbackHandoff.isRadioSelected) {
                 maybeAutoLoadKugouRadio()
+                if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST && player.playbackState == STATE_IDLE) {
+                    player.prepare()
+                }
             }
         }
     }
@@ -1382,15 +1677,29 @@ class MusicService : MediaLibraryService(),
     }
 
     private fun pauseForRadio() {
+        currentMusicTarget()?.let { playbackPathTracker.pause(it) }
+        val hadFallback = fallbackPlaybackRoutes.isNotEmpty()
+        // 保留已建 MediaPeriod 的路由；若要清除路由必须先释放这个加载。
+        cancelSourceRecovery()
+        suppressedRecoveryTarget = null
         queueLoadJob?.cancel()
         kugouRadioAutoLoadJob?.cancel()
         player.pause()
+        if (hadFallback) player.stop()
         clearNetworkWait()
         cancelMusicWatchdog()
     }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         super.onMediaItemTransition(mediaItem, reason)
+        playbackPathTracker.clear()
+        currentMusicTarget()?.let(::ensurePlaybackPath)
+        cancelSourceRecovery()
+        // 单曲循环可能复用同一 MediaPeriod 和 seek map，保留当前 locator 已选的音频路由。
+        val currentLocator = currentMusicTarget()?.locator
+        fallbackPlaybackRoutes.keys.removeIf { it != currentLocator }
+        refreshedLxTarget = null
+        suppressedRecoveryTarget = null
         val wasWaitingForNetwork = waitingNetworkTarget != null
         clearNetworkWait()
         cancelMusicWatchdog()
@@ -1447,6 +1756,15 @@ class MusicService : MediaLibraryService(),
     }
 
     override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+        if (reason == Player.DISCONTINUITY_REASON_SEEK && sourceRecovery != null) {
+            val target = currentMusicTarget()
+            target?.let { playbackPathTracker.pause(it) }
+            // prepare 对 READY/BUFFERING 是 no-op；先释放旧 extractor，不能复用备用文件的字节偏移。
+            player.stop()
+            cancelSourceRecovery(clearRoutes = true)
+            cancelMusicWatchdog()
+            if (target != null && player.playWhenReady && !playbackHandoff.isRadioSelected) player.prepare()
+        }
         val attempt = onlineAttempt ?: return
         if (attempt.target == currentMusicTarget()) {
             attempt.progress.rebase(SystemClock.elapsedRealtime(), newPosition.positionMs, reason == Player.DISCONTINUITY_REASON_SEEK)
@@ -1454,6 +1772,20 @@ class MusicService : MediaLibraryService(),
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
+        currentMusicTarget()?.let(::ensurePlaybackPath)
+        if (sourceRecovery?.token?.target?.let { it != currentMusicTarget() } == true) {
+            cancelSourceRecovery(clearRoutes = true)
+        }
+        if (events.contains(Player.EVENT_PLAYBACK_SUPPRESSION_REASON_CHANGED)) {
+            if (player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE && sourceRecovery != null) {
+                currentMusicTarget()?.let(::suspendSourceRecoveryForFocus)
+            } else if (player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
+                val target = suppressedRecoveryTarget
+                suppressedRecoveryTarget = null
+                if (target != null && currentMusicTarget() == target && player.playWhenReady &&
+                    !playbackHandoff.isRadioSelected && player.playbackState == STATE_IDLE) player.prepare()
+            }
+        }
         if (events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED)) {
             val isBufferingOrReady =
                 player.playbackState == Player.STATE_BUFFERING || player.playbackState == Player.STATE_READY
@@ -1573,6 +1905,9 @@ class MusicService : MediaLibraryService(),
         isShuttingDownForExit = true
         Log.i(TAG, "shutdownForAppExit() called")
         playbackHandoff.onRadioSelected = null
+        playbackPathTracker.clear()
+        cancelSourceRecovery(clearRoutes = true)
+        suppressedRecoveryTarget = null
         cancelMusicWatchdog()
         clearNetworkWait()
         networkWatchJob?.cancel()
@@ -1600,6 +1935,9 @@ class MusicService : MediaLibraryService(),
     override fun onDestroy() {
         Log.i(TAG, "Terminating MusicService.")
         playbackHandoff.onRadioSelected = null
+        playbackPathTracker.clear()
+        cancelSourceRecovery(clearRoutes = true)
+        suppressedRecoveryTarget = null
         cancelMusicWatchdog()
         clearNetworkWait()
         networkWatchJob?.cancel()

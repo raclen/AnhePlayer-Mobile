@@ -10,6 +10,7 @@ const key = 'test-runtime'
 const flush = () => new Promise(resolve => setImmediate(resolve))
 
 function createBridge(script) {
+  let initialized = false
   const http = []
   const timers = []
   const results = []
@@ -21,6 +22,7 @@ function createBridge(script) {
       if (event === 'request') http.push(JSON.parse(data))
       if (event === 'response') results.push(JSON.parse(data))
       if (event === 'cancelRequest') cancelled.push(JSON.parse(data))
+      if (event === 'init') initialized = true
     },
     __lx_native_call__set_timeout(id, delay, ownerKey) { timers.push({ id, ownerKey }) },
   }
@@ -31,6 +33,7 @@ function createBridge(script) {
   vm.runInContext(preload, context)
   vm.runInContext(`lx_setup('${key}', 'test-id', '测试音源', '', '1', '', '', '')`, context)
   vm.runInContext(script, context)
+  if (!initialized) vm.runInContext(`lx.send('inited', { sources: { kw: { type: 'music', actions: ['musicUrl', 'lyric', 'pic'], qualitys: ['128k', '320k'] } } })`, context)
 
   return {
     http, timers, results, cancelled,
@@ -49,6 +52,7 @@ function createBridge(script) {
     dispatch(action, data) {
       return sandbox.__lx_native__(key, action, data)
     },
+    getGlobal(name) { return sandbox[name] },
   }
 }
 
@@ -124,6 +128,37 @@ test('QQ 音质与当前音源取交集，平铺和 meta 中都保留文件 MID'
   bridge.request('no-common', 'musicUrl', 'tx', { type: 'flac', musicInfo: { ...musicInfo, meta: { qualitys: [{ type: 'flac' }] } } })
   await flush()
   assert.equal(bridge.results[1].status, false)
+})
+
+test('显式酷狗洛雪下载使用独立来源和下载音质，不向脚本传概念版凭据', async () => {
+  const hash = 'abcdef0123456789abcdef0123456789'
+  const bridge = createBridge(`
+    lx.send('inited', { sources: { kg: { type: 'music', actions: ['musicUrl'], qualitys: ['128k', '320k'] } } });
+    lx.on('request', ({ source, action, info: { type, musicInfo } }) => {
+      if (source !== 'kg' || action !== 'musicUrl' || type !== '320k' || musicInfo.hash !== '${hash}' ||
+          musicInfo.id !== '${hash}' || musicInfo.source !== 'kg' || JSON.stringify(musicInfo).includes('kgc_') ||
+          'token' in musicInfo || 'userid' in musicInfo || 'url' in musicInfo) throw Error('下载参数不正确');
+      return 'https://example.invalid/download.mp3';
+    });
+  `)
+  const musicInfo = {
+    id: hash, songmid: hash, hash, source: 'kg',
+    meta: { qualitys: [{ type: '128k' }, { type: '320k' }], _qualitys: { '128k': {}, '320k': {} } },
+  }
+  bridge.request('kg-download', 'musicUrl', 'kg', { type: '320k', musicInfo })
+  await flush()
+  assert.equal(bridge.results[0].status, true)
+  assert.equal(bridge.results[0].result.data.type, '320k')
+  const unsupported = createBridge(`
+    globalThis.unsupportedCalled = false;
+    lx.send('inited', { sources: { tx: { type: 'music', actions: ['musicUrl'], qualitys: ['128k'] } } });
+    lx.on('request', () => { globalThis.unsupportedCalled = true; return 'https://example.invalid/wrong-platform.mp3'; });
+  `)
+  unsupported.request('unsupported-kg', 'musicUrl', 'kg', { type: '320k', musicInfo })
+  await flush()
+  assert.equal(unsupported.results[0].status, false)
+  assert.equal(unsupported.results[0].errorMessage, 'Source not supported: kg')
+  assert.equal(unsupported.getGlobal('unsupportedCalled'), false)
 })
 
 test('HTTP 回调建立的定时器继承同一个请求归属', () => {

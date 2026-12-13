@@ -79,6 +79,9 @@ class PlayerConnection(
     }.stateIn(scope, SharingStarted.Lazily, player.playWhenReady && player.playbackState != STATE_ENDED)
     val waitingForNetworkConnection: StateFlow<Boolean> = service.waitingForNetworkConnection.asStateFlow()
     val playbackErrorDialogInfo = service.playbackErrorDialogInfo.asStateFlow()
+    val playbackPath = service.playbackPath
+    private val actualPlaying = MutableStateFlow(player.isPlaying)
+    val isActuallyPlaying = actualPlaying.asStateFlow()
 
     fun dismissPlaybackErrorDialog() {
         service.dismissPlaybackErrorDialog()
@@ -494,6 +497,10 @@ class PlayerConnection(
     override fun onPlaybackStateChanged(state: Int) {
         playbackState.value = state
         error.value = player.playerError
+    }
+
+    override fun onIsPlayingChanged(isPlaying: Boolean) {
+        actualPlaying.value = isPlaying
     }
 
     override fun onPlayWhenReadyChanged(newPlayWhenReady: Boolean, reason: Int) {
