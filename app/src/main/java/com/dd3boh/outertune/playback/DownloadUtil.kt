@@ -20,6 +20,7 @@ import com.dd3boh.outertune.playback.downloadManager.DownloadHttpException
 import com.dd3boh.outertune.playback.downloadManager.DownloadInvalidContentException
 import com.dd3boh.outertune.playback.downloadManager.DownloadManagerOt
 import com.dd3boh.outertune.playback.downloadManager.DownloadStorageException
+import com.dd3boh.outertune.playback.downloadManager.StagedDownload
 import com.dd3boh.outertune.playback.downloadManager.canReconcileDownloadScan
 import com.dd3boh.outertune.playback.downloadManager.withDownloadStorageAccess
 import com.dd3boh.outertune.source.lx.LxSourceRuntime
@@ -315,10 +316,10 @@ class DownloadUtil @Inject constructor(
         return deleted || wasPending
     }
 
-    private suspend fun prepareDownloadedFile(mediaId: String, file: File): DownloadMetadataWarning? {
+    private suspend fun prepareDownloadedFile(mediaId: String, file: File): StagedDownload {
         val song = pendingDownloadRequests[mediaId]?.song
             ?: database.song(mediaId).first()?.toMediaMetadata()
-            ?: return null
+            ?: return StagedDownload(file, DownloadMetadataWarning.PREPARATION)
         return metadataWriter.write(file, song)
     }
 

@@ -40,7 +40,7 @@ class DownloadInvalidContentException(message: String) : IOException(message)
 class DownloadManagerOt(
     private val local: DownloadDirectoryManagerOt,
     private val stagingDir: File,
-    private val prepareDownloadedFile: (suspend (mediaId: String, file: File) -> DownloadMetadataWarning?)? = null,
+    private val prepareDownloadedFile: (suspend (mediaId: String, file: File) -> StagedDownload)? = null,
     private val httpClient: OkHttpClient = OkHttpClient(),
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO)
 ) {
@@ -176,7 +176,13 @@ class DownloadManagerOt(
                 stagedFile = preparedFile
 
                 val (readyFile, metadataWarning) = prepareDownloadedFile?.let { prepare ->
-                    stageDownloadMetadata(preparedFile, realExtension) { prepare(mediaId, it) }
+                    try {
+                        prepare(mediaId, preparedFile)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        StagedDownload(preparedFile, DownloadMetadataWarning.PREPARATION)
+                    }
                 } ?: StagedDownload(preparedFile, null)
                 if (readyFile != preparedFile) taggedFile = readyFile
                 ensureActive()
@@ -294,7 +300,7 @@ class DownloadManagerOt(
     }
 }
 
-internal data class StagedDownload(val file: File, val warning: DownloadMetadataWarning?)
+data class StagedDownload(val file: File, val warning: DownloadMetadataWarning?)
 
 internal suspend fun stageDownloadMetadata(
     original: File,

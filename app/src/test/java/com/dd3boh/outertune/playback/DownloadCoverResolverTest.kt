@@ -68,7 +68,7 @@ class DownloadCoverResolverTest {
     }
 
     @Test
-    fun `no image is optional and never becomes a write error`() = runBlocking {
+    fun `no image remains absent so caller can report not found separately from write failure`() = runBlocking {
         assertNull(resolveDownloadCover<String>(listOf({ "file:///cover.jpg" }), { error("invalid URL") }, { null }))
     }
 

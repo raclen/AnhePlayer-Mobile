@@ -12,6 +12,62 @@ import org.junit.Test
 
 class LxLyricMatcherTest {
     @Test
+    fun `download rejects wrong versions and large duration differences before loading artwork`() = runBlocking {
+        val loaded = mutableListOf<String>()
+        val client = LxTrackMatcherClient(
+            sources = listOf(LxSearchSource.QQ),
+            searchSongs = { _, source ->
+                listOf(
+                    info(source, "live", "巷口 (Live)", "梓渝", "03:40"),
+                    info(source, "instrumental", "巷口 (伴奏)", "梓渝", "03:40"),
+                    info(source, "long", "巷口", "梓渝", "04:01"),
+                    info(source, "good", "巷口", "梓渝", "03:40"),
+                )
+            },
+        )
+        val original = song().copy(sourceId = "123", sourceData = "original route")
+        assertEquals("image", client.matchCoverAsset(original) {
+            loaded += it
+            "image"
+        })
+        assertEquals(listOf("https://example.com/good.jpg"), loaded)
+        assertEquals("qs", original.source)
+        assertEquals("123", original.sourceId)
+        assertEquals("original route", original.sourceData)
+    }
+
+    @Test
+    fun `download version rejection is symmetric and recognizes live aliases`() {
+        val client = LxTrackMatcherClient(searchSongs = { _, _ -> emptyList() })
+        fun candidate(title: String) = info(LxSearchSource.QQ, "1", title, "梓渝", "03:40")
+        assertFalse(client.isDownloadCoverCandidate("巷口 (Live)", 220, candidate("巷口")))
+        assertFalse(client.isDownloadCoverCandidate("巷口", 220, candidate("巷口 (演唱会)")))
+        assertFalse(client.isDownloadCoverCandidate("巷口 (伴奏)", 220, candidate("巷口")))
+        assertTrue(client.isDownloadCoverCandidate("巷口 (Live)", 220, candidate("巷口 (现场)")))
+        assertTrue(client.isDownloadCoverCandidate("Alive", 220, candidate("Alive")))
+    }
+
+    @Test
+    fun `download duration boundary and unknown durations remain explicit`() {
+        val client = LxTrackMatcherClient(searchSongs = { _, _ -> emptyList() })
+        fun candidate(duration: String?) = info(LxSearchSource.QQ, "1", "巷口", "梓渝", duration)
+        assertTrue(client.isDownloadCoverCandidate("巷口", 220, candidate("04:00")))
+        assertFalse(client.isDownloadCoverCandidate("巷口", 220, candidate("04:01")))
+        assertFalse(client.isDownloadCoverCandidate("巷口", 220, candidate("03:19")))
+        assertTrue(client.isDownloadCoverCandidate("巷口", 220, candidate(null)))
+        assertTrue(client.isDownloadCoverCandidate("巷口", 0, candidate("04:01")))
+    }
+
+    @Test
+    fun `download returns no artwork when every candidate conflicts`() = runBlocking {
+        val client = LxTrackMatcherClient(
+            sources = listOf(LxSearchSource.QQ),
+            searchSongs = { _, source -> listOf(info(source, "wrong", "巷口 (伴奏)", "梓渝")) },
+        )
+        assertNull(client.matchCoverAsset<String>(song()) { error("must not load rejected image") })
+    }
+
+    @Test
     fun `download cover matching continues after invalid images until netease succeeds`() = runBlocking {
         val loaded = mutableListOf<String>()
         val searched = mutableListOf<LxSearchSource>()

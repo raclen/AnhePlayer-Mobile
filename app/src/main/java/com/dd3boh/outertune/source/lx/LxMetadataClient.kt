@@ -112,18 +112,18 @@ internal object LxMetadataClient {
     }
 
     /** 根据歌曲来源查询公开封面地址，失败或无结果返回 null。 */
-    suspend fun fetchCover(song: MediaMetadata): String? {
+    suspend fun fetchCover(song: MediaMetadata, useCachedCover: Boolean = true): String? {
         val info = song.decodeMusicInfo()
         val source = song.source ?: info?.source ?: return null
-        return fetchCover(source, info, song.sourceId ?: song.id)
+        return fetchCover(source, info, song.sourceId ?: song.id, useCachedCover)
     }
 
     /** 根据 [LxMusicInfo] 查询公开封面地址，失败或无结果返回 null。 */
     suspend fun fetchCover(info: LxMusicInfo): String? =
         fetchCover(info.source, info, info.meta.songId.ifBlank { info.songmid })
 
-    private suspend fun fetchCover(source: String, info: LxMusicInfo?, rawId: String): String? {
-        info?.meta?.picUrl?.takeIf { it.isNotBlank() }?.let { return normalizeCoverUrl(it) }
+    private suspend fun fetchCover(source: String, info: LxMusicInfo?, rawId: String, useCachedCover: Boolean = true): String? {
+        if (useCachedCover) info?.meta?.picUrl?.let(::normalizeCoverUrl)?.let { return it }
         return try {
             when (source) {
                 LxSearchSource.KUWO.sourceId -> {

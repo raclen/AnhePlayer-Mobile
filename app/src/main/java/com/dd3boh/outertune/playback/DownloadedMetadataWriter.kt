@@ -8,6 +8,7 @@ import com.dd3boh.outertune.db.MusicDatabase
 import com.dd3boh.outertune.db.entities.LyricsEntity
 import com.dd3boh.outertune.lyrics.LrcLibLyricsProvider
 import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.playback.downloadManager.StagedDownload
 import com.dd3boh.outertune.source.SourceResolver
 import com.dd3boh.outertune.source.lx.LxLyricMatcher
 import com.dd3boh.outertune.source.lx.LxMetadataClient
@@ -46,13 +47,19 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 enum class DownloadMetadataWarning {
-    TAGS, COVER, TAGS_AND_COVER, PREPARATION;
+    TAGS, COVER, TAGS_AND_COVER, PREPARATION, COVER_NOT_FOUND, TAGS_AND_COVER_NOT_FOUND;
 
     internal companion object {
-        fun fromWriteResults(tagsWritten: Boolean, coverWrittenOrNotAvailable: Boolean): DownloadMetadataWarning? = when {
-            !tagsWritten && !coverWrittenOrNotAvailable -> TAGS_AND_COVER
+        fun fromWriteResults(
+            tagsWritten: Boolean,
+            coverWritten: Boolean,
+            coverAvailable: Boolean = true,
+        ): DownloadMetadataWarning? = when {
+            !coverWritten && !coverAvailable && !tagsWritten -> TAGS_AND_COVER_NOT_FOUND
+            !coverWritten && !coverAvailable -> COVER_NOT_FOUND
+            !tagsWritten && !coverWritten -> TAGS_AND_COVER
             !tagsWritten -> TAGS
-            !coverWrittenOrNotAvailable -> COVER
+            !coverWritten -> COVER
             else -> null
         }
     }
@@ -68,19 +75,40 @@ class DownloadedMetadataWriter @Inject constructor(
         .callTimeout(5, TimeUnit.SECONDS)
         .build()
 
-    /** 直接写入本地暂存文件（推荐路径：写入完成后再提交到 MediaStore / SAF）。 */
-    suspend fun write(file: File, song: MediaMetadata): DownloadMetadataWarning? = withContext(Dispatchers.IO) {
+    /** 每项写入独立副本；失败项回退，成功项保留，原始音频始终不变。 */
+    internal suspend fun write(file: File, song: MediaMetadata): StagedDownload = withContext(Dispatchers.IO) {
         val (cover, lyrics) = fetchCoverAndLyrics(song)
         currentCoroutineContext().ensureActive()
         // 每次独立打开暂存文件；dup 虽有独立描述符，却与原描述符共享读写偏移。
-        fun openFd() = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_WRITE).detachFd()
-        val tagsWritten = attemptWrite("文本标签") {
-            val propertyMap = TagLib.getMetadata(openFd(), readPictures = false)?.propertyMap ?: HashMap()
-            populateDownloadTags(propertyMap, song, lyrics)
-            TagLib.savePropertyMap(openFd(), propertyMap)
-        }
-        val coverWritten = cover == null || attemptWrite("封面") { TagLib.savePictures(openFd(), arrayOf(cover)) }
-        DownloadMetadataWarning.fromWriteResults(tagsWritten, coverWritten)
+        fun openFd(target: File) = ParcelFileDescriptor.open(target, ParcelFileDescriptor.MODE_READ_WRITE).detachFd()
+        stageDownloadMetadataParts(
+            original = file,
+            coverAvailable = cover != null,
+            hasEmbeddedCover = { target ->
+                attemptWrite("读取已有封面") {
+                    TagLib.getPictures(openFd(target)).any {
+                        it.pictureType == "Front Cover" && detectImageMimeType(it.data) != null
+                    }
+                }
+            },
+            writeTags = { target ->
+                attemptWrite("文本标签") {
+                    // 读取失败时不以空标签表覆盖原文件。
+                    val propertyMap = TagLib.getMetadata(openFd(target), readPictures = false)?.propertyMap
+                        ?: return@attemptWrite false
+                    populateDownloadTags(propertyMap, song, lyrics)
+                    TagLib.savePropertyMap(openFd(target), propertyMap)
+                }
+            },
+            writeCover = { target ->
+                attemptWrite("封面") {
+                    val picture = cover ?: return@attemptWrite false
+                    val pictures = mergeDownloadCover(TagLib.getPictures(openFd(target)), picture)
+                    TagLib.savePictures(openFd(target), pictures) &&
+                        containsDownloadCover(TagLib.getPictures(openFd(target)), picture)
+                }
+            },
+        )
     }
 
     private suspend fun fetchCoverAndLyrics(song: MediaMetadata): Pair<Picture?, String?> = coroutineScope {
@@ -119,7 +147,8 @@ class DownloadedMetadataWriter @Inject constructor(
                 { musicInfo?.meta?.picUrl },
                 { if (song.source != null) LxSourceRuntime.resolvePic(song) else null },
                 { musicInfo?.let { LxSearchClient.loadCover(it) } },
-                { if (song.source != null) LxMetadataClient.fetchCover(song) else null },
+                // 缓存地址已实际尝试过，必须允许按原 RID / ID 重新查询，而不是重复返回失效地址。
+                { if (song.source != null) LxMetadataClient.fetchCover(song, useCachedCover = false) else null },
             ),
             loadCover = { fetchCover(it) },
             // 不更换歌曲或下载音源，只从其它平台补充同曲封面。
@@ -256,6 +285,15 @@ class DownloadedMetadataWriter @Inject constructor(
             else -> null
         }
     }
+}
+
+internal fun mergeDownloadCover(existing: Array<Picture>, cover: Picture): Array<Picture> =
+    (existing.filter { it.pictureType != "Front Cover" } + cover).toTypedArray()
+
+/** 回读真正的内嵌图片，不能把 TagLib 的 save 返回值当作 APIC / PICTURE 已存在。 */
+internal fun containsDownloadCover(pictures: Array<Picture>, cover: Picture): Boolean = pictures.any {
+    it.pictureType == "Front Cover" && it.mimeType.equals(cover.mimeType, ignoreCase = true) &&
+        it.data.contentEquals(cover.data)
 }
 
 /** 仅覆盖有值的下载标签，保留原文件其它标签及已有内嵌歌词。 */

@@ -53,7 +53,7 @@ object LxSearchClient {
     }.onFailure { if (it is CancellationException) throw it }
 
     suspend fun loadCover(item: LxMusicInfo): String? {
-        item.meta.picUrl?.let { return it }
+        item.meta.picUrl?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("http://") }?.let { return it }
         return LxMetadataClient.fetchCover(item)
     }
 

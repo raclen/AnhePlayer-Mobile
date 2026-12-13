@@ -30,8 +30,8 @@ android {
         applicationId = "com.dd3boh.outertune"
         minSdk = 24
         targetSdk = 36
-        versionCode = 288
-        versionName = "2.0.88"
+        versionCode = 289
+        versionName = "2.0.89"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

@@ -123,8 +123,9 @@ object KuwoSearchClient {
             parameter("size", "500")
             parameter("rid", songId)
         }
+        if (!response.status.isSuccess()) return@runCatching null
         response.body<String>().trim().takeIf { it.startsWith("http") }?.let(::normalizeCoverUrl)
-    }.getOrNull()
+    }.onFailure { if (it is CancellationException) throw it }.getOrNull()
 
     private fun JsonObject.directCoverUrl(): String? {
         string("albumpic", "pic").takeIf { it.startsWith("http") }?.let { return normalizeCoverUrl(it) }

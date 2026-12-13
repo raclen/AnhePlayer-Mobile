@@ -2,6 +2,7 @@ package com.dd3boh.outertune.playback
 
 import com.dd3boh.outertune.db.entities.LyricsEntity
 import com.dd3boh.outertune.models.MediaMetadata
+import com.kyant.taglib.Picture
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
 import okhttp3.Request
@@ -9,7 +10,9 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DownloadedMetadataWriterHelperTest {
@@ -90,11 +93,26 @@ class DownloadedMetadataWriterHelperTest {
 
     @Test
     fun `metadata failures are reported independently of audio success`() {
-        val warning = DownloadMetadataWarning.Companion::fromWriteResults
+        val warning = { tags: Boolean, cover: Boolean -> DownloadMetadataWarning.fromWriteResults(tags, cover) }
         assertNull(warning(true, true))
         assertEquals(DownloadMetadataWarning.TAGS, warning(false, true))
         assertEquals(DownloadMetadataWarning.COVER, warning(true, false))
         assertEquals(DownloadMetadataWarning.TAGS_AND_COVER, warning(false, false))
+        assertEquals(DownloadMetadataWarning.COVER_NOT_FOUND, DownloadMetadataWarning.fromWriteResults(true, false, false))
+        assertEquals(DownloadMetadataWarning.TAGS_AND_COVER_NOT_FOUND, DownloadMetadataWarning.fromWriteResults(false, false, false))
+    }
+
+    @Test
+    fun `readback requires actual front cover bytes and preserves unrelated artwork`() {
+        val oldFront = Picture(byteArrayOf(1), "old", "Front Cover", "image/jpeg")
+        val back = Picture(byteArrayOf(2), "booklet", "Back Cover", "image/png")
+        val cover = Picture(byteArrayOf(3, 4), "new", "Front Cover", "image/jpeg")
+        val merged = mergeDownloadCover(arrayOf(oldFront, back), cover)
+        assertEquals(listOf(back, cover), merged.toList())
+        assertTrue(containsDownloadCover(merged, cover))
+        assertFalse(containsDownloadCover(emptyArray(), cover))
+        assertFalse(containsDownloadCover(arrayOf(oldFront), cover))
+        assertFalse(containsDownloadCover(arrayOf(cover.copy(pictureType = "Back Cover")), cover))
     }
 
     @Test

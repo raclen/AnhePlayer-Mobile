@@ -461,6 +461,8 @@ class MainActivity : ComponentActivity() {
                         DownloadMetadataWarning.COVER -> R.string.download_metadata_part_cover
                         DownloadMetadataWarning.TAGS_AND_COVER -> R.string.download_metadata_part_both
                         DownloadMetadataWarning.PREPARATION -> R.string.download_metadata_part_preparation
+                        DownloadMetadataWarning.COVER_NOT_FOUND -> R.string.download_metadata_part_cover_not_found
+                        DownloadMetadataWarning.TAGS_AND_COVER_NOT_FOUND -> R.string.download_metadata_part_tags_cover_not_found
                     }
                     snackbarHostState.showSnackbar(
                         message = getString(R.string.download_metadata_partial, notice.title, getString(part)),

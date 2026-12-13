@@ -71,13 +71,16 @@ internal class LxTrackMatcherClient(
             get() = if (artist.isNotBlank()) "$title $artist".trim() else title.trim()
     }
 
-    suspend fun matchCover(song: MediaMetadata): String? = matchCoverAsset(song) { it }
+    suspend fun matchCover(song: MediaMetadata): String? =
+        matchAcrossSources(song, tag = "封面", excludeOriginalSource = false) { candidate ->
+            fetchSongCover(candidate)?.takeIf { it.startsWith("https://") }
+        }
 
     suspend fun <T : Any> matchCoverAsset(
         song: MediaMetadata,
         loadCover: suspend (String) -> T?,
     ): T? =
-        matchAcrossSources(song, tag = "封面", excludeOriginalSource = false) { candidate ->
+        matchAcrossSources(song, tag = "封面", excludeOriginalSource = false, forDownload = true) { candidate ->
             fetchSongCover(candidate)?.takeIf { it.startsWith("https://") }?.let { loadCover(it) }
         }
 
@@ -204,6 +207,7 @@ internal class LxTrackMatcherClient(
         song: MediaMetadata,
         tag: String,
         excludeOriginalSource: Boolean,
+        forDownload: Boolean = false,
         extract: suspend (LxMusicInfo) -> T?,
     ): T? {
         val queries = buildQueryCandidates(
@@ -229,6 +233,7 @@ internal class LxTrackMatcherClient(
                             source = source,
                             query = query,
                             targetDurationSec = song.duration,
+                            forDownload = forDownload,
                             extract = extract,
                         )
                     }
@@ -298,6 +303,7 @@ internal class LxTrackMatcherClient(
         source: LxSearchSource,
         query: MatchQuery,
         targetDurationSec: Int,
+        forDownload: Boolean,
         extract: suspend (LxMusicInfo) -> T?,
     ): T? {
         val items = runCatching { searchSongs(query.searchKeyword, source) }
@@ -306,7 +312,9 @@ internal class LxTrackMatcherClient(
         if (items.isEmpty()) return null
 
         val ranked = rankCandidates(
-            items = items,
+            items = if (forDownload) items.filter {
+                isDownloadCoverCandidate(query.title, targetDurationSec, it)
+            } else items,
             targetTitle = query.title,
             targetArtist = query.artist,
             targetDurationSec = targetDurationSec,
@@ -320,6 +328,30 @@ internal class LxTrackMatcherClient(
             if (result != null) return result
         }
         return null
+    }
+
+    /** 下载封面不能靠歌手加分抵消版本冲突或明显时长差；未知时长仍可按标题、歌手匹配。 */
+    internal fun isDownloadCoverCandidate(
+        targetTitle: String,
+        targetDurationSec: Int,
+        candidate: LxMusicInfo,
+    ): Boolean {
+        fun variants(title: String): Set<Int> {
+            val normalized = normalize(title)
+            return DOWNLOAD_VARIANTS.mapIndexedNotNull { index, keywords ->
+                index.takeIf {
+                    keywords.any { keyword ->
+                        if (keyword.all { it in 'a'..'z' }) {
+                            Regex("(?<![a-z])$keyword(?![a-z])").containsMatchIn(normalized)
+                        } else normalized.contains(keyword)
+                    }
+                }
+            }.toSet()
+        }
+        if (variants(targetTitle) != variants(candidate.name)) return false
+        val duration = candidate.interval.toDurationSeconds()
+        return targetDurationSec <= 0 || duration <= 0 ||
+            kotlin.math.abs(targetDurationSec.toLong() - duration.toLong()) <= 20L
     }
 
     /**
@@ -516,6 +548,12 @@ internal class LxTrackMatcherClient(
         private val VARIANT_KEYWORDS = listOf(
             "伴奏", "instrumental", "karaoke", "dj", "remix", "纯音乐",
             "live", "现场", "翻唱", "cover", "acapella", "清唱", "片段", "试听", "铃声",
+        )
+        private val DOWNLOAD_VARIANTS = listOf(
+            listOf("live", "现场", "演唱会"),
+            listOf("伴奏", "instrumental", "karaoke", "纯音乐"),
+            listOf("dj"), listOf("remix"), listOf("翻唱", "cover"),
+            listOf("acapella", "清唱"), listOf("片段"), listOf("试听"), listOf("铃声"),
         )
         private val MULTI_SPACE_REGEX = Regex("\\s+")
         private val BRACKET_CONTENT_REGEX = Regex("[\\(（\\[【][^\\)）\\]】]*[\\)）\\]】]")
