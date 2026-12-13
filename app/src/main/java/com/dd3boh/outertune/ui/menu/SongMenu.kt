@@ -179,7 +179,10 @@ fun SongMenu(
         }
     )
 
-    HorizontalDivider()
+    HorizontalDivider(
+        thickness = androidx.compose.ui.unit.Dp.Hairline,
+        color = com.dd3boh.outertune.ui.theme.AppStyle.surfaces.hairlineColor,
+    )
 
     val canManageCover = song.song.localPath != null
     // 本地操作的数量会随专辑、音乐人以及入口变化；在线菜单沿用自适应列数。

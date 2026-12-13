@@ -9,7 +9,6 @@
 
 package com.dd3boh.outertune.ui.menu
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.WindowInsets
@@ -17,12 +16,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.ShapeDefaults
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -33,13 +30,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
-import com.dd3boh.outertune.ui.utils.top
+import com.dd3boh.outertune.ui.theme.AppShapes
+import com.dd3boh.outertune.ui.theme.AppStyle
 
 
 @Stable
@@ -92,13 +89,15 @@ fun BottomSheetMenu(
     val focusManager = LocalFocusManager.current
 
     if (state.isVisible) {
+        val density = LocalDensity.current
+        val windowHeight = with(density) { LocalWindowInfo.current.containerSize.height.toDp() }
+        val topInset = with(density) { WindowInsets.safeDrawing.getTop(this).toDp() }
+        val maxHeight = (windowHeight - topInset - 24.dp).coerceAtLeast(0.dp)
+        val sheetBg = if (background != Color.Transparent) background else AppStyle.surfaces.sheetBackground
+
         if (state.isPlayerMenu) {
             // 播放器菜单一次滑到限定高度，不停在半展开状态，也不能拖成全屏。
             val playerSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-            val density = LocalDensity.current
-            val windowHeight = with(density) { LocalWindowInfo.current.containerSize.height.toDp() }
-            val topInset = with(density) { WindowInsets.safeDrawing.getTop(this).toDp() }
-            val maxHeight = (windowHeight - topInset - 24.dp).coerceAtLeast(0.dp)
             val presentationId = state.presentationId
 
             LaunchedEffect(state.isDismissing, presentationId) {
@@ -115,11 +114,12 @@ fun BottomSheetMenu(
                     state.finishDismiss(presentationId)
                 },
                 sheetState = playerSheetState,
-                shape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp),
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                dragHandle = { BottomSheetDefaults.DragHandle(width = 44.dp, height = 4.dp) },
+                shape = AppShapes.BottomSheetTop,
+                containerColor = sheetBg,
+                dragHandle = { BottomSheetDefaults.DragHandle(width = 40.dp, height = 4.dp) },
                 contentWindowInsets = { WindowInsets.safeDrawing },
                 modifier = modifier
+                    .widthIn(max = 560.dp)
                     .heightIn(max = maxHeight)
                     .fillMaxHeight(),
             ) {
@@ -128,24 +128,22 @@ fun BottomSheetMenu(
             return
         }
 
+        // 所有非播放器菜单共享同一套 Salt 风格圆角、拖柄、底色与宽屏限宽容器。
         ModalBottomSheet(
             onDismissRequest = {
                 focusManager.clearFocus()
                 state.isVisible = false
             },
             sheetState = state.sheetState,
-            dragHandle = null,
+            shape = AppShapes.BottomSheetTop,
+            containerColor = sheetBg,
+            dragHandle = { BottomSheetDefaults.DragHandle(width = 40.dp, height = 4.dp) },
             contentWindowInsets = { WindowInsets.safeDrawing },
             modifier = modifier
-                .fillMaxHeight()
-
+                .widthIn(max = 560.dp)
+                .heightIn(max = maxHeight),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(ShapeDefaults.Large.top())
-                    .background(background)
-            ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 state.content(this)
             }
         }

@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.ui.dialog.StandardDialogProperties
 import com.dd3boh.outertune.ui.dialog.standardDialogModifier
+import com.dd3boh.outertune.ui.theme.AppShapes
+import com.dd3boh.outertune.ui.theme.AppStyle
 import com.dd3boh.outertune.updates.AppRelease
 import com.dd3boh.outertune.updates.AppUpdateState
 import com.dd3boh.outertune.viewmodels.AppUpdateViewModel
@@ -49,6 +51,9 @@ fun AppUpdatePrompt(
         AlertDialog(
             modifier = Modifier.standardDialogModifier(),
             properties = StandardDialogProperties,
+            shape = AppShapes.Large,
+            containerColor = AppStyle.surfaces.sheetBackground,
+            tonalElevation = 0.dp,
             onDismissRequest = { promptedRelease = null },
             title = { Text(stringResource(R.string.app_update_found, release.version)) },
             text = {

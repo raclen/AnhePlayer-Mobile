@@ -11,14 +11,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -39,6 +37,8 @@ import com.dd3boh.outertune.LocalMenuState
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.playback.DownloadUtil
 import com.dd3boh.outertune.ui.component.CoverImage
+import com.dd3boh.outertune.ui.theme.AppShapes
+import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import com.dd3boh.outertune.utils.getDownloadState
 import java.time.LocalDateTime
 import kotlin.math.roundToInt
@@ -47,11 +47,7 @@ import kotlin.math.roundToInt
 internal fun PlayerMenuSongCard(mediaMetadata: MediaMetadata) {
     val coverSize = 56.dp
     val coverPixels = with(LocalDensity.current) { coverSize.toPx().roundToInt() }
-    Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
+    SaltGroupedCard {
         Row(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -60,7 +56,7 @@ internal fun PlayerMenuSongCard(mediaMetadata: MediaMetadata) {
             CoverImage(
                 model = mediaMetadata.getThumbnailModel(coverPixels, coverPixels),
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.size(coverSize).clip(RoundedCornerShape(8.dp)),
+                modifier = Modifier.size(coverSize).clip(AppShapes.Small),
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
@@ -92,7 +88,7 @@ internal fun PlayerMenuAction(
     icon: ImageVector,
     @StringRes title: Int,
     modifier: Modifier = Modifier,
-    tint: Color = MaterialTheme.colorScheme.primary,
+    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     subtitle: String? = null,
     enabled: Boolean = true,
     onClick: () -> Unit,
@@ -110,6 +106,7 @@ internal fun PlayerMenuAction(
     @DrawableRes icon: Int,
     @StringRes title: Int,
     subtitle: String? = null,
+    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     onClick: () -> Unit,
 ) = PlayerMenuAction(
     title = stringResource(title),
@@ -118,7 +115,7 @@ internal fun PlayerMenuAction(
         Icon(
             painter = painterResource(icon),
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.tertiary,
+            tint = tint,
             modifier = Modifier.size(24.dp),
         )
     },

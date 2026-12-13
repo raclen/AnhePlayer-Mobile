@@ -16,8 +16,8 @@ import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -86,7 +86,7 @@ fun RadioSettingsScreen(
     ) {
         PreferenceGroupTitle(title = "电台偏好")
 
-        ElevatedCard(
+        SaltGroupedCard(
             modifier = Modifier.fillMaxWidth()
         ) {
             ListPreference(
@@ -141,7 +141,7 @@ fun RadioSettingsScreen(
         Spacer(modifier = Modifier.height(16.dp))
         PreferenceGroupTitle(title = "后台保活与稳定性")
 
-        ElevatedCard(
+        SaltGroupedCard(
             modifier = Modifier.fillMaxWidth()
         ) {
             PreferenceEntry(

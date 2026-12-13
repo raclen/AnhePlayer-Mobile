@@ -11,15 +11,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -31,6 +33,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dd3boh.outertune.ui.theme.AppShapes
+import com.dd3boh.outertune.ui.theme.AppStyle
 
 data class DropdownItem(
     val title: String,
@@ -72,7 +76,11 @@ fun ActionDropdown(
         DropdownMenu(
             expanded = menuExpanded,
             onDismissRequest = { menuExpanded = false },
-            modifier = Modifier.widthIn(min = 172.dp)
+            shape = AppShapes.Medium,
+            containerColor = AppStyle.surfaces.popupBackground,
+            border = AppStyle.hairlineBorder,
+            shadowElevation = 6.dp,
+            modifier = Modifier.widthIn(min = 180.dp)
         ) {
             actions.forEach { item ->
                 Column {
@@ -83,17 +91,24 @@ fun ActionDropdown(
                             modifier = Modifier
                         ) {
                             Row(
+                                verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier
-                                    .padding(12.dp)
+                                    .padding(horizontal = 12.dp, vertical = 12.dp)
                                     .fillMaxWidth()
                             ) {
-//                                item.leadingIcon?.invoke()
-                                Icon(Icons.Rounded.ChevronLeft, null)
+                                item.leadingIcon?.invoke()
                                 Text(
                                     text = item.title,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Normal
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Normal,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Spacer(Modifier.weight(1f))
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
@@ -103,8 +118,9 @@ fun ActionDropdown(
                             text = {
                                 Text(
                                     text = item.title,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Normal
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Normal,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                 )
                             },
                             onClick = {

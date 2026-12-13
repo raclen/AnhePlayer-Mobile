@@ -55,6 +55,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.dd3boh.outertune.ui.dialog.StandardDialogProperties
 import com.dd3boh.outertune.ui.dialog.standardDialogModifier
+import com.dd3boh.outertune.ui.theme.AppShapes
+import com.dd3boh.outertune.ui.theme.AppStyle
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -342,6 +344,9 @@ fun KugouAccountScreen(
     if (state.accounts.isNotEmpty()) AlertDialog(
         modifier = Modifier.standardDialogModifier(),
         properties = StandardDialogProperties,
+        shape = AppShapes.Large,
+        containerColor = AppStyle.surfaces.sheetBackground,
+        tonalElevation = 0.dp,
         onDismissRequest = { dismissSelection() },
         title = { Text("选择酷狗账号") },
         text = {
@@ -367,6 +372,9 @@ fun KugouAccountScreen(
     if (confirmLogout) AlertDialog(
         modifier = Modifier.standardDialogModifier(),
         properties = StandardDialogProperties,
+        shape = AppShapes.Large,
+        containerColor = AppStyle.surfaces.sheetBackground,
+        tonalElevation = 0.dp,
         onDismissRequest = { confirmLogout = false }, title = { Text("退出酷狗账号？") },
         text = { Text("停止此账号的自动领取任务。本地喜欢、歌单和历史会保留，概念版歌曲再次播放时需要重新登录。") },
         confirmButton = {

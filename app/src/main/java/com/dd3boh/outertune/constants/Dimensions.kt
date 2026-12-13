@@ -34,10 +34,10 @@ val ListThumbnailSize = 52.dp
 val GridThumbnailHeight = 96.dp
 val AlbumThumbnailSize = 144.dp
 
-val ThumbnailCornerRadius = 6.dp
+val ThumbnailCornerRadius = 8.dp
 val AlbumCornerRadius = 16.dp
 val MenuCornerRadius = 16.dp
-val DialogCornerRadius = 32.dp
+val DialogCornerRadius = 24.dp
 
 val PlayerHorizontalPadding = 32.dp
 

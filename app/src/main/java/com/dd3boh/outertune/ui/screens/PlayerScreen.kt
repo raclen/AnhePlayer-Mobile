@@ -76,7 +76,7 @@ fun PlayerScreen(
             playerBackground = playerBackground,
             showLyrics = showLyrics,
             useDarkTheme = useDarkTheme,
-            immersive = !useLandscapeLayout,
+            immersive = true,
         )
         Log.v(TAG, "PLR-3.0")
 

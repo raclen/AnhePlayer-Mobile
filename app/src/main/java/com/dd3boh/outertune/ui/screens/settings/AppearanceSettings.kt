@@ -18,7 +18,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -36,6 +35,7 @@ import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.screens.settings.fragments.AppearanceMiscFrag
 import com.dd3boh.outertune.ui.screens.settings.fragments.ThemeAppFrag
 import com.dd3boh.outertune.ui.screens.settings.fragments.ThemePlayerFrag
+import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import com.dd3boh.outertune.ui.utils.backToMain
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -53,7 +53,7 @@ fun AppearanceSettings(
         PreferenceGroupTitle(
             title = stringResource(R.string.theme)
         )
-        ElevatedCard(
+        SaltGroupedCard(
             modifier = Modifier.fillMaxWidth()
         ) {
             ThemeAppFrag()
@@ -62,7 +62,7 @@ fun AppearanceSettings(
 
         PreferenceGroupTitle(title = "播放器")
 
-        ElevatedCard(
+        SaltGroupedCard(
             modifier = Modifier.fillMaxWidth()
         ) {
             ThemePlayerFrag()
@@ -71,7 +71,7 @@ fun AppearanceSettings(
 
         PreferenceGroupTitle(title = "界面")
 
-        ElevatedCard(
+        SaltGroupedCard(
             modifier = Modifier.fillMaxWidth()
         ) {
             AppearanceMiscFrag()

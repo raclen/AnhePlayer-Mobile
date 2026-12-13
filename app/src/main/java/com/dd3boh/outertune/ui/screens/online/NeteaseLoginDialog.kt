@@ -58,6 +58,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.dd3boh.outertune.source.netease.neteaseWebLogin
+import com.dd3boh.outertune.ui.theme.AppShapes
+import com.dd3boh.outertune.ui.theme.AppStyle
 import com.dd3boh.outertune.viewmodels.QrUiState
 import kotlinx.coroutines.launch
 
@@ -99,7 +101,14 @@ internal fun NeteaseLoginDialog(
                     IconButton(onClick = { menuOpen = true }) {
                         Icon(Icons.Rounded.MoreVert, "更多登录选项")
                     }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                        shape = AppShapes.Medium,
+                        containerColor = AppStyle.surfaces.popupBackground,
+                        border = AppStyle.hairlineBorder,
+                        tonalElevation = 0.dp,
+                    ) {
                         if (method == LoginMethod.WEB) {
                             DropdownMenuItem(text = { Text("验证当前登录") }, onClick = { menuOpen = false; manualCheck++ })
                             DropdownMenuItem(text = { Text("重新加载网页") }, onClick = { menuOpen = false; reload++ })

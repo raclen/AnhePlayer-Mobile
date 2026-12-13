@@ -101,6 +101,9 @@ import com.dd3boh.outertune.ui.dialog.DetailsDialog
 import com.dd3boh.outertune.ui.dialog.PlaybackPathDialog
 import com.dd3boh.outertune.ui.dialog.StandardDialogProperties
 import com.dd3boh.outertune.ui.dialog.standardDialogModifier
+import com.dd3boh.outertune.ui.theme.AppShapes
+import com.dd3boh.outertune.ui.theme.AppStyle
+import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import com.dd3boh.outertune.ui.utils.DeleteLocalSongsConfirmDialog
 import com.dd3boh.outertune.ui.utils.albumBrowseRoute
 import com.dd3boh.outertune.ui.utils.artistBrowseRoute
@@ -269,9 +272,10 @@ fun PlayerMenu(
             )
             Surface(
                 shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                color = AppStyle.surfaces.cardBackground,
+                border = AppStyle.hairlineBorder,
             ) {
-                IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(44.dp)) {
                     Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.dismiss))
                 }
             }
@@ -280,14 +284,11 @@ fun PlayerMenu(
         LazyColumn(
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item { PlayerMenuSongCard(mediaMetadata) }
             item {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                ) {
+                SaltGroupedCard {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(20.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -308,11 +309,8 @@ fun PlayerMenu(
                 }
             }
             item {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                SaltGroupedCard {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                         PlayerMenuAction(
                             icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                             title = R.string.add_to_playlist,
@@ -387,14 +385,12 @@ fun PlayerMenu(
                         PlayerMenuAction(
                             icon = Icons.Rounded.Info,
                             title = R.string.details,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         ) {
                             showDetailsDialog = true
                         }
                         PlayerMenuAction(
                             icon = Icons.Rounded.Route,
                             title = R.string.playback_path,
-                            tint = MaterialTheme.colorScheme.tertiary,
                         ) {
                             showPlaybackPathDialog = true
                         }
@@ -407,7 +403,7 @@ fun PlayerMenu(
                             icon = Icons.Rounded.Bedtime,
                             title = R.string.sleep_timer,
                             subtitle = if (sleepTimerEnabled) makeTimeString(sleepTimerTimeLeft.coerceAtLeast(0L)) else null,
-                            tint = MaterialTheme.colorScheme.tertiary,
+                            tint = if (sleepTimerEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         ) {
                             if (sleepTimerEnabled) playerConnection.service.sleepTimer.clear()
                             else showSleepTimerDialog = true
@@ -541,6 +537,9 @@ fun PitchTempoDialog(
     AlertDialog(
         modifier = Modifier.standardDialogModifier(),
         properties = StandardDialogProperties,
+        shape = AppShapes.Large,
+        containerColor = AppStyle.surfaces.sheetBackground,
+        tonalElevation = 0.dp,
         onDismissRequest = onDismiss,
         dismissButton = {
             TextButton(
@@ -666,6 +665,9 @@ fun SleepTimerDialog(
             .standardDialogModifier()
             .fillMaxWidth(),
         properties = StandardDialogProperties,
+        shape = AppShapes.Large,
+        containerColor = AppStyle.surfaces.sheetBackground,
+        tonalElevation = 0.dp,
         onDismissRequest = onDismiss,
         icon = { Icon(imageVector = Icons.Rounded.Timer, contentDescription = null) },
         title = { Text(stringResource(R.string.sleep_timer)) },

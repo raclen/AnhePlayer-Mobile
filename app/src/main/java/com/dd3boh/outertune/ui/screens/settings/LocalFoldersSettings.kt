@@ -33,8 +33,10 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import com.dd3boh.outertune.ui.theme.AppShapes
+import com.dd3boh.outertune.ui.theme.AppStyle
+import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
@@ -216,7 +218,7 @@ fun LocalFoldersSettings(
             val lazyListState = rememberLazyListState()
             LazyColumn(state = lazyListState) {
                 itemsIndexed(folders) { _, folder ->
-                    ElevatedCard(
+                    SaltGroupedCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(vertical = 4.dp)
@@ -326,6 +328,10 @@ private fun FolderRow(
                 DropdownMenu(
                     expanded = menuExpanded,
                     onDismissRequest = { menuExpanded = false },
+                    shape = AppShapes.Medium,
+                    containerColor = AppStyle.surfaces.popupBackground,
+                    border = AppStyle.hairlineBorder,
+                    tonalElevation = 0.dp,
                 ) {
                     if (hidden) {
                         DropdownMenuItem(

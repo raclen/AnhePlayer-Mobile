@@ -11,7 +11,10 @@ package com.dd3boh.outertune.ui.menu
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -31,7 +34,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ShapeDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -47,23 +49,27 @@ import androidx.compose.ui.unit.dp
 import androidx.media3.exoplayer.offline.Download
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.playback.DownloadUtil
+import com.dd3boh.outertune.ui.theme.AppShapes
+import com.dd3boh.outertune.ui.theme.AppStyle
 import com.dd3boh.outertune.utils.getDownloadState
 import com.dd3boh.outertune.utils.makeTimeString
 import java.time.LocalDateTime
 
-val GridMenuItemHeight = 96.dp
+val GridMenuItemHeight = 92.dp
 
 @Composable
 fun GridMenu(
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(0.dp),
-    columns: GridCells = GridCells.Adaptive(minSize = 120.dp),
+    columns: GridCells = GridCells.Adaptive(minSize = 112.dp),
     content: LazyGridScope.() -> Unit,
 ) {
     LazyVerticalGrid(
         columns = columns,
         modifier = modifier,
         contentPadding = contentPadding,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
         content = content
     )
 }
@@ -97,14 +103,16 @@ fun LazyGridScope.GridMenuItem(
     item {
         Column(
             modifier = modifier
-                .clip(ShapeDefaults.Large)
+                .clip(AppShapes.Medium)
+                .background(AppStyle.surfaces.cardBackground)
+                .border(AppStyle.hairlineBorder, AppShapes.Medium)
                 .height(GridMenuItemHeight)
                 .clickable(
                     enabled = enabled,
                     onClick = onClick
                 )
                 .alpha(if (enabled) 1f else 0.5f)
-                .padding(12.dp)
+                .padding(10.dp)
         ) {
             Box(
                 modifier = Modifier
@@ -216,12 +224,14 @@ fun LazyGridScope.SleepTimerGridMenu(
     item {
         Column(
             modifier = modifier
-                .clip(ShapeDefaults.Large)
+                .clip(AppShapes.Medium)
+                .background(AppStyle.surfaces.cardBackground)
+                .border(AppStyle.hairlineBorder, AppShapes.Medium)
                 .height(GridMenuItemHeight)
                 .clickable(
                     onClick = onClick
                 )
-                .padding(12.dp)
+                .padding(10.dp)
         ) {
             Box(
                 modifier = Modifier

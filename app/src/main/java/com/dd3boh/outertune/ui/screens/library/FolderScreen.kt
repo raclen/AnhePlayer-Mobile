@@ -109,6 +109,7 @@ import com.dd3boh.outertune.ui.component.shimmer.ListItemPlaceHolder
 import com.dd3boh.outertune.ui.component.shimmer.ShimmerHost
 import com.dd3boh.outertune.ui.menu.FolderMenu
 import com.dd3boh.outertune.ui.screens.Screens
+import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import com.dd3boh.outertune.ui.utils.MEDIA_PERMISSION_LEVEL
 import com.dd3boh.outertune.ui.utils.STORAGE_ROOT
 import com.dd3boh.outertune.ui.utils.backToMain
@@ -391,57 +392,60 @@ fun FolderScreen(
                         }
                     }
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(start = 16.dp, end = 8.dp)
+                    SaltGroupedCard(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     ) {
-                        SortHeader(
-                            sortType = sortType,
-                            sortDescending = sortDescending,
-                            onSortTypeChange = onSortTypeChange,
-                            onSortDescendingChange = onSortDescendingChange,
-                            sortTypeText = { sortType ->
-                                when (sortType) {
-                                    FolderSongSortType.CREATE_DATE -> R.string.sort_by_create_date
-                                    FolderSongSortType.MODIFIED_DATE -> R.string.sort_by_date_modified
-                                    FolderSongSortType.RELEASE_DATE -> R.string.sort_by_date_released
-                                    FolderSongSortType.NAME -> R.string.sort_by_name
-                                    FolderSongSortType.ARTIST -> R.string.sort_by_artist
-                                    FolderSongSortType.PLAY_COUNT -> R.string.sort_by_play_count
-                                    FolderSongSortType.TRACK_NUMBER -> R.string.sort_by_track_number
-                                }
-                            }
-                        )
-
-                        Spacer(Modifier.weight(1f))
-
                         Row(
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                         ) {
-                            Text(
-                                text = pluralStringResource(R.plurals.n_song, subDirSongCount, subDirSongCount),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.padding(end = 8.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            IconButton(
-                                onClick = {
-                                    menuState.show {
-                                        FolderMenu(
-                                            folder = currDir,
-                                            coroutineScope = coroutineScope,
-                                            navController = navController,
-                                            onDismiss = menuState::dismiss
-                                        )
+                            SortHeader(
+                                sortType = sortType,
+                                sortDescending = sortDescending,
+                                onSortTypeChange = onSortTypeChange,
+                                onSortDescendingChange = onSortDescendingChange,
+                                sortTypeText = { sortType ->
+                                    when (sortType) {
+                                        FolderSongSortType.CREATE_DATE -> R.string.sort_by_create_date
+                                        FolderSongSortType.MODIFIED_DATE -> R.string.sort_by_date_modified
+                                        FolderSongSortType.RELEASE_DATE -> R.string.sort_by_date_released
+                                        FolderSongSortType.NAME -> R.string.sort_by_name
+                                        FolderSongSortType.ARTIST -> R.string.sort_by_artist
+                                        FolderSongSortType.PLAY_COUNT -> R.string.sort_by_play_count
+                                        FolderSongSortType.TRACK_NUMBER -> R.string.sort_by_track_number
                                     }
-                                    haptic.performHapticFeedback(HapticFeedbackType.Companion.ContextClick)
                                 }
+                            )
+
+                            Spacer(Modifier.weight(1f))
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    Icons.Rounded.MoreVert,
-                                    contentDescription = null
+                                Text(
+                                    text = pluralStringResource(R.plurals.n_song, subDirSongCount, subDirSongCount),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(end = 6.dp)
                                 )
+                                IconButton(
+                                    onClick = {
+                                        menuState.show {
+                                            FolderMenu(
+                                                folder = currDir,
+                                                coroutineScope = coroutineScope,
+                                                navController = navController,
+                                                onDismiss = menuState::dismiss
+                                            )
+                                        }
+                                        haptic.performHapticFeedback(HapticFeedbackType.Companion.ContextClick)
+                                    }
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.MoreVert,
+                                        contentDescription = null
+                                    )
+                                }
                             }
                         }
                     }

@@ -24,6 +24,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -31,8 +33,6 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.OfflinePin
-import androidx.compose.material.icons.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -87,6 +87,8 @@ import com.dd3boh.outertune.source.kugou.KugouConcept
 import com.dd3boh.outertune.source.kugou.KugouLxDownloadAdapter
 import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
+import com.dd3boh.outertune.ui.theme.AppShapes
+import com.dd3boh.outertune.ui.theme.AppStyle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -248,8 +250,13 @@ internal fun KugouPageFooter(loading: Boolean, hasMore: Boolean, error: String?,
 
 @Composable
 internal fun KugouCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Surface(modifier, shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant), content = content)
+    Surface(
+        modifier = modifier,
+        shape = com.dd3boh.outertune.ui.theme.AppShapes.Medium,
+        color = com.dd3boh.outertune.ui.theme.AppStyle.surfaces.cardBackground,
+        border = com.dd3boh.outertune.ui.theme.AppStyle.hairlineBorder,
+        content = content,
+    )
 }
 
 @Composable
@@ -289,7 +296,7 @@ internal fun KugouCollectionTile(collection: KugouCollection, navController: Nav
             .padding(bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        KugouCover(collection.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f), cornerRadius = 18.dp)
+        KugouCover(collection.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f), cornerRadius = 16.dp)
         Text(
             collection.title, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.titleSmall,
@@ -467,7 +474,14 @@ internal fun KugouSongRow(song: MediaMetadata, navController: NavController, onP
                 if (saving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 else Icon(Icons.Rounded.MoreVert, "${song.title}的操作")
             }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                shape = AppShapes.Medium,
+                containerColor = AppStyle.surfaces.popupBackground,
+                border = AppStyle.hairlineBorder,
+                tonalElevation = 0.dp,
+            ) {
                 if (KugouLxDownloadAdapter.isConceptSong(song)) {
                     DropdownMenuItem(
                         text = { Text(when (lxDownload) {
@@ -490,7 +504,7 @@ internal fun KugouSongRow(song: MediaMetadata, navController: NavController, onP
                     )
                 }
                 DropdownMenuItem(text = { Text("下一首播放") }, leadingIcon = { Icon(Icons.Rounded.SkipNext, null) }, onClick = { expanded = false; enqueue(true) })
-                DropdownMenuItem(text = { Text("加入播放队列") }, leadingIcon = { Icon(Icons.Rounded.QueueMusic, null) }, onClick = { expanded = false; enqueue(false) })
+                DropdownMenuItem(text = { Text("加入播放队列") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null) }, onClick = { expanded = false; enqueue(false) })
                 DropdownMenuItem(text = { Text(if (liked) "取消本地喜欢" else "喜欢（保存在本地）") },
                     leadingIcon = { Icon(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, null) }, onClick = {
                     expanded = false
@@ -501,7 +515,7 @@ internal fun KugouSongRow(song: MediaMetadata, navController: NavController, onP
                         }
                     }
                 })
-                DropdownMenuItem(text = { Text("加入本地歌单") }, leadingIcon = { Icon(Icons.Rounded.PlaylistAdd, null) }, onClick = { expanded = false; saveAndAct { showPlaylist = true } })
+                DropdownMenuItem(text = { Text("加入本地歌单") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null) }, onClick = { expanded = false; saveAndAct { showPlaylist = true } })
             }
         }
     }

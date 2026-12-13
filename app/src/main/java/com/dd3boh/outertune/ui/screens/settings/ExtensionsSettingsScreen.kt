@@ -10,7 +10,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +28,7 @@ import com.dd3boh.outertune.ui.component.PreferenceGroupTitle
 import com.dd3boh.outertune.ui.component.SwitchPreference
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.screens.Screens
+import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import com.dd3boh.outertune.ui.utils.backToMain
 import com.dd3boh.outertune.utils.rememberPreference
 
@@ -37,7 +37,7 @@ import com.dd3boh.outertune.utils.rememberPreference
 fun ExtensionsSettingsScreen(navController: NavController, scrollBehavior: TopAppBarScrollBehavior) {
     SettingsContentPane(columnModifier = Modifier.verticalScroll(rememberScrollState())) {
         PreferenceGroupTitle(title = stringResource(R.string.account))
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        SaltGroupedCard(modifier = Modifier.fillMaxWidth()) {
             SettingsNavPreference(
                 title = { Text(stringResource(R.string.kugou_account)) },
                 description = stringResource(R.string.kugou_account_summary),
@@ -48,7 +48,7 @@ fun ExtensionsSettingsScreen(navController: NavController, scrollBehavior: TopAp
         Spacer(modifier = Modifier.height(16.dp))
 
         PreferenceGroupTitle(title = stringResource(R.string.extension_visibility_group))
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        SaltGroupedCard(modifier = Modifier.fillMaxWidth()) {
             ExtensionVisibilityPreference(StartupPage.NETEASE, Screens.NeteaseRecommend, R.string.extension_netease_summary)
             ExtensionVisibilityPreference(StartupPage.KUGOU, Screens.Kugou, R.string.extension_kugou_summary)
             ExtensionVisibilityPreference(StartupPage.QQ, Screens.QqMusic, R.string.extension_qq_summary)

@@ -39,6 +39,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dd3boh.outertune.constants.PlaylistSongSortType
 import com.dd3boh.outertune.ui.component.button.ResizableIconButton
+import com.dd3boh.outertune.ui.theme.AppShapes
+import com.dd3boh.outertune.ui.theme.AppStyle
 
 @Composable
 inline fun <reified T : Enum<T>> SortHeader(
@@ -72,20 +74,27 @@ inline fun <reified T : Enum<T>> SortHeader(
         DropdownMenu(
             expanded = menuExpanded,
             onDismissRequest = { menuExpanded = false },
-            modifier = Modifier.widthIn(min = 172.dp)
+            shape = AppShapes.Medium,
+            containerColor = AppStyle.surfaces.popupBackground,
+            border = AppStyle.hairlineBorder,
+            shadowElevation = 6.dp,
+            modifier = Modifier.widthIn(min = 180.dp)
         ) {
             enumValues<T>().forEach { type ->
+                val isSelected = sortType == type
                 DropdownMenuItem(
                     text = {
                         Text(
                             text = stringResource(sortTypeText(type)),
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Normal
+                            fontSize = 15.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                         )
                     },
                     trailingIcon = {
                         Icon(
-                            imageVector = if (sortType == type) Icons.Rounded.RadioButtonChecked else Icons.Rounded.RadioButtonUnchecked,
+                            imageVector = if (isSelected) Icons.Rounded.RadioButtonChecked else Icons.Rounded.RadioButtonUnchecked,
+                            tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             contentDescription = null
                         )
                     },

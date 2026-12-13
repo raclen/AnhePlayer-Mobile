@@ -16,8 +16,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -55,7 +55,7 @@ fun AttributionScreen(
             style = MaterialTheme.typography.titleSmall,
             modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
         )
-        ElevatedCard(
+        SaltGroupedCard(
             modifier = Modifier.fillMaxWidth()
         ) {
             ContributorCard(
@@ -77,7 +77,7 @@ fun AttributionScreen(
         Spacer(modifier = Modifier.height(16.dp))
 
         PreferenceGroupTitle(title = stringResource(R.string.attribution_upstream_title))
-        ElevatedCard(
+        SaltGroupedCard(
             modifier = Modifier.fillMaxWidth()
         ) {
             upstreamContributors.forEach {

@@ -62,6 +62,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.dd3boh.outertune.ui.dialog.StandardDialogProperties
 import com.dd3boh.outertune.ui.dialog.standardDialogModifier
+import com.dd3boh.outertune.ui.theme.AppShapes
+import com.dd3boh.outertune.ui.theme.AppStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -300,6 +302,9 @@ fun NeteaseRecommendScreen(
             AlertDialog(
                 modifier = Modifier.standardDialogModifier(),
                 properties = StandardDialogProperties,
+                shape = AppShapes.Large,
+                containerColor = AppStyle.surfaces.sheetBackground,
+                tonalElevation = 0.dp,
                 onDismissRequest = { showLogoutConfirm = false },
                 title = { Text("退出登录") },
                 text = { Text("确定要退出当前网易云音乐账号吗？退出后将无法查看账号歌单和专属推荐。") },

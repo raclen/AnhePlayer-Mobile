@@ -43,14 +43,15 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Whatshot
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -76,6 +77,8 @@ import coil3.compose.AsyncImage
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.source.lx.LxPlaylistInfo
 import com.dd3boh.outertune.source.lx.LxRecommendTag
+import com.dd3boh.outertune.ui.theme.AppShapes
+import com.dd3boh.outertune.ui.theme.AppStyle
 import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
 import com.dd3boh.outertune.ui.utils.isLandscapeTwoPane
 import com.dd3boh.outertune.ui.utils.onlinePlaylistRoute
@@ -122,6 +125,11 @@ fun RecommendSheetsScreen(
         ModalBottomSheet(
             onDismissRequest = { showTagSheet = false },
             sheetState = sheetState,
+            sheetMaxWidth = 560.dp,
+            shape = AppShapes.BottomSheetTop,
+            containerColor = AppStyle.surfaces.sheetBackground,
+            tonalElevation = 0.dp,
+            dragHandle = { BottomSheetDefaults.DragHandle(width = 40.dp, height = 4.dp) },
         ) {
             LazyColumn(
                 modifier = Modifier
@@ -409,10 +417,14 @@ private fun RecommendSheetTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    ElevatedCard(
+    Surface(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = AppShapes.Medium,
+        color = AppStyle.surfaces.cardBackground,
+        border = AppStyle.hairlineBorder,
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Box(

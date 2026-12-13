@@ -88,6 +88,7 @@ import com.dd3boh.outertune.ui.component.items.AutoPlaylistGridItem
 import com.dd3boh.outertune.ui.component.items.AutoPlaylistListItem
 import com.dd3boh.outertune.ui.screens.Screens
 import com.dd3boh.outertune.ui.screens.Screens.LibraryFilter
+import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import com.dd3boh.outertune.ui.utils.MEDIA_PERMISSION_LEVEL
 import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.utils.rememberPreference
@@ -237,19 +238,27 @@ fun LibraryScreen(
     }
 
     val headerContent = @Composable {
-        SortHeader(
-            sortType = sortType,
-            sortDescending = sortDescending,
-            onSortTypeChange = onSortTypeChange,
-            onSortDescendingChange = onSortDescendingChange,
-            sortTypeText = { sortType ->
-                when (sortType) {
-                    LibrarySortType.CREATE_DATE -> R.string.sort_by_create_date
-                    LibrarySortType.NAME -> R.string.sort_by_name
-                }
-            },
-            modifier = Modifier.padding(start = 16.dp)
-        )
+        SaltGroupedCard(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                SortHeader(
+                    sortType = sortType,
+                    sortDescending = sortDescending,
+                    onSortTypeChange = onSortTypeChange,
+                    onSortDescendingChange = onSortDescendingChange,
+                    sortTypeText = { sortType ->
+                        when (sortType) {
+                            LibrarySortType.CREATE_DATE -> R.string.sort_by_create_date
+                            LibrarySortType.NAME -> R.string.sort_by_name
+                        }
+                    },
+                )
+            }
+        }
     }
 
     if (filter != LibraryFilter.ALL) {

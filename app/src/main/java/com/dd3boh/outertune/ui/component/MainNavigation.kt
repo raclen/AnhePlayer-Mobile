@@ -60,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -68,6 +69,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dd3boh.outertune.R
@@ -80,6 +82,9 @@ import com.dd3boh.outertune.constants.StartupPage
 import com.dd3boh.outertune.constants.TopBarInsets
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.screens.Screens
+import com.dd3boh.outertune.ui.theme.AppCornerRadius
+import com.dd3boh.outertune.ui.theme.AppShapes
+import com.dd3boh.outertune.ui.theme.AppStyle
 import com.dd3boh.outertune.utils.rememberPreference
 
 private data class MenuItem(
@@ -216,7 +221,20 @@ fun MainNavigationDrawer(
         }
     }
 
-    ModalDrawerSheet {
+    val drawerItemColors = NavigationDrawerItemDefaults.colors(
+        selectedContainerColor = AppStyle.surfaces.activeRowBackground,
+        selectedIconColor = MaterialTheme.colorScheme.primary,
+        selectedTextColor = MaterialTheme.colorScheme.primary,
+        unselectedContainerColor = Color.Transparent,
+        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        unselectedTextColor = MaterialTheme.colorScheme.onSurface,
+    )
+
+    ModalDrawerSheet(
+        drawerShape = RoundedCornerShape(topEnd = AppCornerRadius.Large, bottomEnd = AppCornerRadius.Large),
+        drawerContainerColor = AppStyle.surfaces.sheetBackground,
+        drawerTonalElevation = 0.dp,
+    ) {
         Column(
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
@@ -234,7 +252,9 @@ fun MainNavigationDrawer(
                 Image(
                     painter = painterResource(R.drawable.app_logo),
                     contentDescription = null,
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(AppShapes.Small)
                 )
                 Spacer(Modifier.width(12.dp))
                 Text(
@@ -274,7 +294,8 @@ fun MainNavigationDrawer(
             Spacer(Modifier.height(dividerSpacing))
             HorizontalDivider(
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = dividerSpacing),
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                thickness = Dp.Hairline,
+                color = AppStyle.surfaces.hairlineColor
             )
 
             // ── 本地分组 ──
@@ -305,7 +326,8 @@ fun MainNavigationDrawer(
             Spacer(Modifier.height(dividerSpacing))
             HorizontalDivider(
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = dividerSpacing),
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                thickness = Dp.Hairline,
+                color = AppStyle.surfaces.hairlineColor
             )
 
             // ── 歌单 ──
@@ -316,6 +338,8 @@ fun MainNavigationDrawer(
                 selected = isPlaylistsSelected,
                 icon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = null) },
                 onClick = { onNavigate(Screens.Playlists.route) },
+                shape = AppShapes.Medium,
+                colors = drawerItemColors,
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(itemHeight)
@@ -330,6 +354,8 @@ fun MainNavigationDrawer(
                 selected = isSettingsSelected,
                 icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
                 onClick = { onNavigate(Screens.Settings.route) },
+                shape = AppShapes.Medium,
+                colors = drawerItemColors,
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(itemHeight)
@@ -352,6 +378,8 @@ fun MainNavigationDrawer(
                     }
                 },
                 onClick = { onNavigate("settings/about") },
+                shape = AppShapes.Medium,
+                colors = drawerItemColors,
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(itemHeight)
@@ -361,7 +389,8 @@ fun MainNavigationDrawer(
             Spacer(Modifier.height(dividerSpacing))
             HorizontalDivider(
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = dividerSpacing),
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                thickness = Dp.Hairline,
+                color = AppStyle.surfaces.hairlineColor
             )
 
             // ── 退出应用 ──
@@ -369,7 +398,9 @@ fun MainNavigationDrawer(
                 label = { Text(stringResource(R.string.exit_app)) },
                 selected = false,
                 icon = { Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null) },
+                shape = AppShapes.Medium,
                 colors = NavigationDrawerItemDefaults.colors(
+                    unselectedContainerColor = Color.Transparent,
                     unselectedIconColor = MaterialTheme.colorScheme.error,
                     unselectedTextColor = MaterialTheme.colorScheme.error,
                 ),
@@ -402,9 +433,9 @@ private fun DrawerGroupHeader(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 2.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(AppShapes.Small)
             .clickable(onClick = onToggle),
-        color = androidx.compose.ui.graphics.Color.Transparent
+        color = Color.Transparent
     ) {
         Row(
             modifier = Modifier
@@ -453,6 +484,15 @@ private fun DrawerSubItem(
         selected = selected,
         icon = { Icon(item.icon, contentDescription = null) },
         onClick = onClick,
+        shape = AppShapes.Medium,
+        colors = NavigationDrawerItemDefaults.colors(
+            selectedContainerColor = AppStyle.surfaces.activeRowBackground,
+            selectedIconColor = MaterialTheme.colorScheme.primary,
+            selectedTextColor = MaterialTheme.colorScheme.primary,
+            unselectedContainerColor = Color.Transparent,
+            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            unselectedTextColor = MaterialTheme.colorScheme.onSurface,
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = 24.dp, end = 12.dp)

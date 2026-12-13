@@ -29,9 +29,8 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -84,10 +83,8 @@ fun LogSettingsScreen(
         // 1. 崩溃日志模块
         PreferenceGroupTitle(title = "闪退崩溃日志")
         if (!crashLog.isNullOrEmpty()) {
-            ElevatedCard(
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f)
-                ),
+            SaltGroupedCard(
+                containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.4f),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
@@ -180,7 +177,7 @@ fun LogSettingsScreen(
                 }
             }
         } else {
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            SaltGroupedCard(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.padding(16.dp)
@@ -212,7 +209,7 @@ fun LogSettingsScreen(
 
         // 2. 运行日志模块
         PreferenceGroupTitle(title = "近期运行日志")
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        SaltGroupedCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
@@ -306,7 +303,7 @@ fun LogSettingsScreen(
 
         // 3. 设备与诊断信息
         PreferenceGroupTitle(title = "设备与环境信息")
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        SaltGroupedCard(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(

@@ -29,8 +29,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.Text
@@ -160,7 +160,7 @@ fun AboutScreen(
         Spacer(Modifier.height(16.dp))
 
         Column {
-            ElevatedCard(
+            SaltGroupedCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 SettingsNavPreference(
@@ -184,7 +184,7 @@ fun AboutScreen(
             }
             Spacer(modifier = Modifier.height(16.dp))
 
-            ElevatedCard(
+            SaltGroupedCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 SettingsNavPreference(
@@ -196,7 +196,7 @@ fun AboutScreen(
             }
             Spacer(modifier = Modifier.height(16.dp))
 
-            ElevatedCard(
+            SaltGroupedCard(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 SettingsClickToReveal(stringResource(R.string.app_info_title)) {
@@ -227,7 +227,7 @@ fun AboutScreen(
                 }
 
                 SettingsClickToReveal(stringResource(R.string.device_info_title)) {
-                    ElevatedCard(
+                    SaltGroupedCard(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         val info = mutableListOf<String>(

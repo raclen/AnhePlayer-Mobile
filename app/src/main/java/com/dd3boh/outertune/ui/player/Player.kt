@@ -135,6 +135,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.fastForEachIndexed
@@ -279,7 +280,7 @@ fun BottomSheetPlayer(
                 playerBackground = playerBackground,
                 showLyrics = showLyrics,
                 useDarkTheme = useDarkTheme,
-                immersive = !useLandscapeLayout,
+                immersive = true,
             )
         },
         collapsedBackgroundColor = MaterialTheme.colorScheme.surfaceColorAtElevation(6.dp),
@@ -349,19 +350,11 @@ fun LandscapePlayer(
         key = PlayerBackgroundStyleKey,
         defaultValue = DEFAULT_PLAYER_BACKGROUND
     )
-    val onBackgroundColor = when (playerBackground) {
-        PlayerBackgroundStyle.FOLLOW_THEME -> MaterialTheme.colorScheme.secondary
-        else -> if (useDarkTheme) {
-            MaterialTheme.colorScheme.onSurface
-        } else {
-            val c = MaterialTheme.colorScheme.secondary
-            c.copy(
-                alpha = 1f,
-                red = (c.red - 0.2f).coerceAtLeast(0f),
-                green = (c.green - 0.2f).coerceAtLeast(0f),
-                blue = (c.blue - 0.2f).coerceAtLeast(0f),
-            )
-        }
+    val useImmersiveBackground = playerBackground != PlayerBackgroundStyle.FOLLOW_THEME
+    val onBackgroundColor = if (useImmersiveBackground) {
+        Color.White
+    } else {
+        MaterialTheme.colorScheme.onSurface
     }
 
     val seekIncrement by rememberEnumPreference(key = SeekIncrementKey, defaultValue = SeekIncrement.OFF)
@@ -705,7 +698,13 @@ fun LandscapePlayer(
                         track = { sliderState ->
                             PlayerSliderTrack(
                                 sliderState = sliderState,
-                                colors = SliderDefaults.colors()
+                                colors = SliderDefaults.colors(
+                                    activeTrackColor = onBackgroundColor,
+                                    inactiveTrackColor = onBackgroundColor.copy(alpha = 0.22f),
+                                ),
+                                trackHeight = 2.5.dp,
+                                showThumb = true,
+                                thumbRadius = if (sliderPosition != null) 5.5.dp else 4.dp,
                             )
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -716,15 +715,16 @@ fun LandscapePlayer(
                             .fillMaxWidth()
                             .padding(horizontal = 4.dp)
                     ) {
+                        val timeStyle = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
                         Text(
                             text = makeTimeString(sliderPosition ?: playerPosition.longValue),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = onBackgroundColor.copy(alpha = 0.75f),
+                            style = timeStyle,
+                            color = onBackgroundColor.copy(alpha = 0.72f),
                         )
                         Text(
                             text = if (duration != C.TIME_UNSET && duration > 0L) makeTimeString(duration) else "",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = onBackgroundColor.copy(alpha = 0.75f),
+                            style = timeStyle,
+                            color = onBackgroundColor.copy(alpha = 0.72f),
                         )
                     }
                 }
@@ -926,7 +926,7 @@ fun LandscapePlayer(
                 playerPosition.longValue = target
             },
             onBackgroundColor = onBackgroundColor,
-            useDarkTheme = useDarkTheme,
+            useDarkTheme = useDarkTheme || useImmersiveBackground,
             onEnterFullscreen = { fullscreenLyrics = true },
             modifier = Modifier
                 .weight(0.55f)
@@ -1016,13 +1016,21 @@ private fun LandscapeRightPane(
         }
     }
 
-    val dockContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (useDarkTheme) 0.72f else 0.88f)
-    val dockBorder = BorderStroke(0.5.dp, onBackgroundColor.copy(alpha = if (useDarkTheme) 0.16f else 0.12f))
+    val dockContainerColor = if (useDarkTheme) {
+        Color.Black.copy(alpha = 0.42f)
+    } else {
+        MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+    }
+    val dockBorder = BorderStroke(Dp.Hairline, onBackgroundColor.copy(alpha = if (useDarkTheme) 0.18f else 0.14f))
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = if (useDarkTheme) 0.36f else 0.58f),
-        border = BorderStroke(0.5.dp, onBackgroundColor.copy(alpha = 0.12f)),
+        shape = RoundedCornerShape(16.dp),
+        color = if (useDarkTheme) {
+            Color.Black.copy(alpha = 0.22f)
+        } else {
+            MaterialTheme.colorScheme.surface.copy(alpha = 0.62f)
+        },
+        border = BorderStroke(Dp.Hairline, onBackgroundColor.copy(alpha = if (useDarkTheme) 0.14f else 0.12f)),
         modifier = modifier
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -1507,7 +1515,16 @@ private fun FullscreenLyricsPlayer(
                 },
                 thumb = { Spacer(modifier = Modifier.size(0.dp)) },
                 track = { sliderState ->
-                    PlayerSliderTrack(sliderState = sliderState, colors = SliderDefaults.colors())
+                    PlayerSliderTrack(
+                        sliderState = sliderState,
+                        colors = SliderDefaults.colors(
+                            activeTrackColor = onBackgroundColor,
+                            inactiveTrackColor = onBackgroundColor.copy(alpha = 0.22f),
+                        ),
+                        trackHeight = 2.5.dp,
+                        showThumb = true,
+                        thumbRadius = if (sliderPosition != null) 5.5.dp else 4.dp,
+                    )
                 },
                 modifier = Modifier.fillMaxWidth()
             )
@@ -1517,14 +1534,15 @@ private fun FullscreenLyricsPlayer(
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp)
             ) {
+                val timeStyle = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
                 Text(
                     text = makeTimeString(sliderPosition ?: playerPosition.longValue),
-                    style = MaterialTheme.typography.labelMedium,
+                    style = timeStyle,
                     color = onBackgroundColor.copy(alpha = 0.72f),
                 )
                 Text(
                     text = if (duration != C.TIME_UNSET && duration > 0L) makeTimeString(duration) else "",
-                    style = MaterialTheme.typography.labelMedium,
+                    style = timeStyle,
                     color = onBackgroundColor.copy(alpha = 0.72f),
                 )
             }

@@ -29,8 +29,8 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton as M3IconButton
 import androidx.compose.material3.MaterialTheme
@@ -297,7 +297,7 @@ fun BackupSettingsScreen(
     ) {
         PreferenceGroupTitle(title = "WebDAV 服务器配置")
 
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        SaltGroupedCard(modifier = Modifier.fillMaxWidth()) {
             PreferenceEntry(
                 title = { Text("服务器地址") },
                 description = webdavUrl.ifBlank { "未设置（例如 https://dav.jianguoyun.com/dav）" },
@@ -334,7 +334,7 @@ fun BackupSettingsScreen(
         Spacer(modifier = Modifier.height(16.dp))
         PreferenceGroupTitle(title = "歌单自动同步")
 
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        SaltGroupedCard(modifier = Modifier.fillMaxWidth()) {
             SwitchPreference(
                 title = { Text("WebDAV 自动同步") },
                 description = "开启同步模式后，启动应用、回到前台及歌单变更时自动与桌面端同步",
@@ -368,7 +368,7 @@ fun BackupSettingsScreen(
         Spacer(modifier = Modifier.height(16.dp))
         PreferenceGroupTitle(title = "手动备份与恢复")
 
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        SaltGroupedCard(modifier = Modifier.fillMaxWidth()) {
             SettingsListPreference(
                 title = { Text("恢复方式") },
                 icon = { Icon(Icons.Rounded.Backup, null) },

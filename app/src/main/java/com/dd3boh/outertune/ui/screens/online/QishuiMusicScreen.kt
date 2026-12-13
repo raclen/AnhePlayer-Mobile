@@ -35,7 +35,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -53,6 +52,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.dd3boh.outertune.ui.dialog.StandardDialogProperties
 import com.dd3boh.outertune.ui.dialog.standardDialogModifier
+import com.dd3boh.outertune.ui.theme.AppShapes
+import com.dd3boh.outertune.ui.theme.AppStyle
+import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -196,6 +198,9 @@ internal fun QishuiMusicScreen(
     if (logoutOpen) AlertDialog(
         modifier = Modifier.standardDialogModifier(),
         properties = StandardDialogProperties,
+        shape = AppShapes.Large,
+        containerColor = AppStyle.surfaces.sheetBackground,
+        tonalElevation = 0.dp,
         onDismissRequest = { logoutOpen = false },
         title = { Text("退出汽水账号？") },
         text = { Text("退出后本机不再显示该账号的资料和歌单，汽水歌曲搜索不受影响。") },
@@ -211,7 +216,7 @@ internal fun QishuiMusicScreen(
 
 @Composable
 private fun QishuiRestoringCard() {
-    ElevatedCard(Modifier.fillMaxWidth()) {
+    SaltGroupedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("汽水音乐", style = MaterialTheme.typography.titleLarge)
             Text("正在读取本地加密会话…", style = MaterialTheme.typography.bodyMedium)
@@ -236,7 +241,7 @@ private fun QishuiLoginCard(
     onCancel: () -> Unit,
 ) {
     val smsMode = method == 1
-    ElevatedCard(Modifier.fillMaxWidth()) {
+    SaltGroupedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("登录汽水音乐", style = MaterialTheme.typography.titleLarge)
             Text(
@@ -387,7 +392,7 @@ private fun QishuiAccountCard(
     onLogout: () -> Unit,
 ) {
     val profile = state.profile ?: return
-    ElevatedCard(Modifier.fillMaxWidth()) {
+    SaltGroupedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (!profile.avatarUrl.isNullOrBlank()) {

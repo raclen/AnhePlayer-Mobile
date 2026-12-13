@@ -11,8 +11,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -642,8 +644,9 @@ private fun CoverPage(
                 Box(
                     modifier = Modifier
                         .size(coverSize)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(16.dp))
                         .background(contentColor.copy(alpha = 0.08f))
+                        .border(BorderStroke(Dp.Hairline, contentColor.copy(alpha = 0.14f)), RoundedCornerShape(16.dp))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -843,10 +846,10 @@ private fun PlayerProgress(
                     sliderState = sliderState,
                     colors = SliderDefaults.colors(
                         activeTrackColor = contentColor,
-                        inactiveTrackColor = contentColor.copy(alpha = if (immersiveLayout) 0.22f else 0.25f),
+                        inactiveTrackColor = contentColor.copy(alpha = 0.22f),
                     ),
-                    trackHeight = if (immersiveLayout) 2.5.dp else 3.dp,
-                    showThumb = immersiveLayout,
+                    trackHeight = 2.5.dp,
+                    showThumb = true,
                     thumbRadius = if (dragPosition.value != null) 5.5.dp else 4.dp,
                 )
             },
@@ -861,22 +864,18 @@ private fun PlayerProgress(
                 .fillMaxWidth()
                 .padding(horizontal = horizontalPadding)
         ) {
-            val timeColor = contentColor.copy(alpha = if (immersiveLayout) 0.62f else 0.6f)
-            val timeStyle = if (immersiveLayout) {
-                LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
-            } else {
-                LocalTextStyle.current
-            }
+            val timeColor = contentColor.copy(alpha = 0.62f)
+            val timeStyle = LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
             Text(
                 text = makeTimeString(positionSeconds * 1000L),
                 color = timeColor,
-                fontSize = if (immersiveLayout) 12.sp else 13.sp,
+                fontSize = 12.sp,
                 style = timeStyle,
             )
             Text(
                 text = makeTimeString(duration),
                 color = timeColor,
-                fontSize = if (immersiveLayout) 12.sp else 13.sp,
+                fontSize = 12.sp,
                 style = timeStyle,
             )
         }

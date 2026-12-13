@@ -27,8 +27,8 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -192,7 +192,7 @@ fun LxSourceSettings(
     ) {
         PreferenceGroupTitle(title = "导入音源")
 
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        SaltGroupedCard(modifier = Modifier.fillMaxWidth()) {
             PreferenceEntry(
                 title = { Text("导入本地音源脚本") },
                 description = "选择本地 .js 脚本，名称将自动与检测页面保持一致",
@@ -211,7 +211,7 @@ fun LxSourceSettings(
         PreferenceGroupTitle(title = "已导入音源 (${sourceList.size})")
 
         if (sourceList.isEmpty()) {
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            SaltGroupedCard(modifier = Modifier.fillMaxWidth()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -226,7 +226,7 @@ fun LxSourceSettings(
                 }
             }
         } else {
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            SaltGroupedCard(modifier = Modifier.fillMaxWidth()) {
                 sourceList.forEachIndexed { index, item ->
                     val isActive = item.id == activeSourceId || (activeSourceId.isBlank() && index == 0)
 
@@ -325,7 +325,7 @@ fun LxSourceSettings(
         Spacer(modifier = Modifier.height(16.dp))
         PreferenceGroupTitle(title = "音质偏好")
 
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        SaltGroupedCard(modifier = Modifier.fillMaxWidth()) {
             AudioQualityPreferences(includeKugou = false)
         }
     }

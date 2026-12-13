@@ -73,6 +73,7 @@ import com.dd3boh.outertune.ui.component.SortHeader
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.menu.ActionDropdown
 import com.dd3boh.outertune.ui.menu.DropdownItem
+import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import com.dd3boh.outertune.ui.utils.MEDIA_PERMISSION_LEVEL
 import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.utils.rememberPreference
@@ -162,60 +163,64 @@ fun LibraryArtistsScreen(
     }
 
     val headerContent = @Composable {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 16.dp)
+        SaltGroupedCard(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
-            SortHeader(
-                sortType = sortType,
-                sortDescending = sortDescending,
-                onSortTypeChange = onSortTypeChange,
-                onSortDescendingChange = onSortDescendingChange,
-                sortTypeText = { sortType ->
-                    when (sortType) {
-                        ArtistSortType.CREATE_DATE -> R.string.sort_by_create_date
-                        ArtistSortType.NAME -> R.string.sort_by_name
-                        ArtistSortType.SONG_COUNT -> R.string.sort_by_song_count
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                SortHeader(
+                    sortType = sortType,
+                    sortDescending = sortDescending,
+                    onSortTypeChange = onSortTypeChange,
+                    onSortDescendingChange = onSortDescendingChange,
+                    sortTypeText = { sortType ->
+                        when (sortType) {
+                            ArtistSortType.CREATE_DATE -> R.string.sort_by_create_date
+                            ArtistSortType.NAME -> R.string.sort_by_name
+                            ArtistSortType.SONG_COUNT -> R.string.sort_by_song_count
+                        }
                     }
-                }
-            )
-
-            Spacer(Modifier.weight(1f))
-
-            artists?.let { artists ->
-                Text(
-                    text = pluralStringResource(R.plurals.n_artist, artists.size, artists.size),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.secondary
                 )
-                Spacer(Modifier.width(4.dp))
-                ActionDropdown(
-                    actions = listOf(
-                        DropdownItem(
-                            title = stringResource(R.string.library_filter),
-                            leadingIcon = { Icon(Icons.Rounded.FilterAlt, null) },
-                            action = {},
-                            secondaryDropdown =
-                                listOf(
-                                    DropdownItem(
-                                        title = stringResource(R.string.filter_liked),
-                                        leadingIcon = null,
-                                        action = { filter = ArtistFilter.LIKED }
-                                    ),
-                                    DropdownItem(
-                                        title = stringResource(R.string.filter_library),
-                                        leadingIcon = null,
-                                        action = { filter = ArtistFilter.LIBRARY }
-                                    ),
-                                    DropdownItem(
-                                        title = stringResource(R.string.filter_downloaded),
-                                        leadingIcon = null,
-                                        action = { filter = ArtistFilter.DOWNLOADED }
-                                    ),
-                                )
+
+                Spacer(Modifier.weight(1f))
+
+                artists?.let { artists ->
+                    Text(
+                        text = pluralStringResource(R.plurals.n_artist, artists.size, artists.size),
+                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    ActionDropdown(
+                        actions = listOf(
+                            DropdownItem(
+                                title = stringResource(R.string.library_filter),
+                                leadingIcon = { Icon(Icons.Rounded.FilterAlt, null) },
+                                action = {},
+                                secondaryDropdown =
+                                    listOf(
+                                        DropdownItem(
+                                            title = stringResource(R.string.filter_liked),
+                                            leadingIcon = null,
+                                            action = { filter = ArtistFilter.LIKED }
+                                        ),
+                                        DropdownItem(
+                                            title = stringResource(R.string.filter_library),
+                                            leadingIcon = null,
+                                            action = { filter = ArtistFilter.LIBRARY }
+                                        ),
+                                        DropdownItem(
+                                            title = stringResource(R.string.filter_downloaded),
+                                            leadingIcon = null,
+                                            action = { filter = ArtistFilter.DOWNLOADED }
+                                        ),
+                                    )
+                            ),
                         ),
-                    ),
-                )
+                    )
+                }
             }
         }
     }

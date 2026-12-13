@@ -12,6 +12,7 @@ package com.dd3boh.outertune.ui.dialog
 import android.content.ClipData
 import android.text.format.Formatter
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -90,6 +91,8 @@ import com.dd3boh.outertune.db.entities.FormatEntity
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.playback.DownloadedAudioDetails
 import com.dd3boh.outertune.ui.component.button.IconButton
+import com.dd3boh.outertune.ui.theme.AppShapes
+import com.dd3boh.outertune.ui.theme.AppStyle
 import com.dd3boh.outertune.ui.utils.fadingEdge
 import com.dd3boh.outertune.utils.scanners.readableSizeBytes
 import kotlinx.coroutines.Dispatchers
@@ -121,14 +124,16 @@ fun DefaultDialog(
     ) {
         Surface(
             modifier = Modifier.standardDialogModifier(maxWidth = 520.dp),
-            shape = AlertDialogDefaults.shape,
-            color = AlertDialogDefaults.containerColor,
-            tonalElevation = AlertDialogDefaults.TonalElevation
+            shape = AppShapes.Large,
+            color = AppStyle.surfaces.sheetBackground,
+            border = AppStyle.hairlineBorder,
+            tonalElevation = 0.dp,
+            shadowElevation = 6.dp,
         ) {
             Column(
                 horizontalAlignment = horizontalAlignment,
                 modifier = modifier
-                    .padding(8.dp)
+                    .padding(20.dp)
                     .verticalScroll(rememberScrollState())
             ) {
                 if (icon != null) {
@@ -199,9 +204,11 @@ fun ListDialog(
                     if (!maxWidth.value.isNaN()) Modifier.widthIn(max = maxWidth)
                     else Modifier
                 ),
-            shape = AlertDialogDefaults.shape,
-            color = AlertDialogDefaults.containerColor,
-            tonalElevation = AlertDialogDefaults.TonalElevation
+            shape = AppShapes.Large,
+            color = AppStyle.surfaces.sheetBackground,
+            border = AppStyle.hairlineBorder,
+            tonalElevation = 0.dp,
+            shadowElevation = 6.dp,
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -347,9 +354,10 @@ fun ActionPromptDialog(
         Column(
             modifier = Modifier
                 .background(
-                    MaterialTheme.colorScheme.background,
-                    RoundedCornerShape(DialogCornerRadius)
+                    AppStyle.surfaces.sheetBackground,
+                    AppShapes.Large
                 )
+                .border(AppStyle.hairlineBorder, AppShapes.Large)
                 .fillMaxWidth()
                 .padding(16.dp)
         ) {
@@ -570,6 +578,9 @@ fun DetailsDialog(
     AlertDialog(
         modifier = Modifier.standardDialogModifier(maxWidth = 560.dp),
         properties = StandardDialogProperties,
+        shape = AppShapes.Large,
+        containerColor = AppStyle.surfaces.sheetBackground,
+        tonalElevation = 0.dp,
         onDismissRequest = { setVisibility(false) },
         icon = {
             Icon(
@@ -699,9 +710,7 @@ fun DetailsDialog(
                     }
                 }
             }
-        },
-        containerColor = MaterialTheme.colorScheme.background,
-        shape = RoundedCornerShape(DialogCornerRadius)
+        }
     )
 }
 

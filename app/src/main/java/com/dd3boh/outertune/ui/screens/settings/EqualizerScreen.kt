@@ -19,8 +19,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -92,7 +92,7 @@ fun EqualizerScreen(
             Spacer(Modifier.height(12.dp))
         }
 
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        SaltGroupedCard(modifier = Modifier.fillMaxWidth()) {
             SwitchPreference(
                 title = { Text("启用均衡器") },
                 description = "关闭后保留当前预设，播放时不再应用音效",
@@ -142,7 +142,7 @@ fun EqualizerScreen(
 
 @Composable
 private fun WarningCard(text: String) {
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+    SaltGroupedCard(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.padding(16.dp),
             verticalAlignment = Alignment.CenterVertically

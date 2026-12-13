@@ -133,12 +133,29 @@ private data class RadioPalette(val background: Color, val tile: Color, val ink:
 private data class RadioLayout(val isWide: Boolean, val contentMaxWidth: Dp)
 
 @Composable
-private fun radioPalette(): RadioPalette = if (MaterialTheme.colorScheme.surface.luminance() < 0.3f) {
-    RadioPalette(MaterialTheme.colorScheme.surface, Color(0xFF282428), Color(0xFFF6EDF0), Color(0xFFBDB0B5),
-        Color(0xFFFF8FA6), Color(0xFF412B34))
-} else {
-    RadioPalette(Color(0xFFFAF8F6), Color(0xFFF1EEEB), Color(0xFF251F22), Color(0xFF6B6265),
-        Color(0xFFBE2140), Color(0xFFF8E4E8))
+private fun radioPalette(): RadioPalette {
+    val colors = MaterialTheme.colorScheme
+    val surfaces = com.dd3boh.outertune.ui.theme.AppStyle.surfaces
+    val isDark = colors.surface.luminance() < 0.5f
+    return if (isDark) {
+        RadioPalette(
+            background = colors.background,
+            tile = surfaces.cardBackground,
+            ink = colors.onSurface,
+            muted = colors.onSurfaceVariant,
+            accent = Color(0xFFFF8FA6),
+            tint = Color(0xFF412B34),
+        )
+    } else {
+        RadioPalette(
+            background = colors.background,
+            tile = surfaces.cardBackground,
+            ink = colors.onSurface,
+            muted = colors.onSurfaceVariant,
+            accent = Color(0xFFBE2140),
+            tint = Color(0xFFF8E4E8),
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -887,7 +904,13 @@ private fun RadioRegionSheet(
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = palette.background) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = com.dd3boh.outertune.ui.theme.AppShapes.BottomSheetTop,
+        containerColor = com.dd3boh.outertune.ui.theme.AppStyle.surfaces.sheetBackground,
+        dragHandle = { androidx.compose.material3.BottomSheetDefaults.DragHandle(width = 40.dp, height = 4.dp) },
+        modifier = Modifier.widthIn(max = 560.dp),
+    ) {
         LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp)) {
             item { RadioHeading("选择地区", palette, Modifier.padding(bottom = 8.dp)) }
             items(DomesticRadioCatalog.regions, key = { it }) { selected ->
@@ -916,9 +939,11 @@ private fun RadioRegionDialog(
     ) {
         Surface(
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp).widthIn(max = 600.dp).fillMaxWidth().heightIn(max = 700.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = palette.background,
-            tonalElevation = 6.dp,
+            shape = com.dd3boh.outertune.ui.theme.AppShapes.Large,
+            color = com.dd3boh.outertune.ui.theme.AppStyle.surfaces.sheetBackground,
+            border = com.dd3boh.outertune.ui.theme.AppStyle.hairlineBorder,
+            tonalElevation = 0.dp,
+            shadowElevation = 6.dp,
         ) {
             Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp)) {
                 Row(

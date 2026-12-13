@@ -30,7 +30,6 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.SdCard
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -55,6 +54,7 @@ import com.dd3boh.outertune.constants.StartupPage
 import com.dd3boh.outertune.constants.StartupPageKey
 import com.dd3boh.outertune.ui.component.PreferenceGroupTitle
 import com.dd3boh.outertune.ui.component.SwitchPreference
+import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import com.dd3boh.outertune.utils.AppLogManager
 import com.dd3boh.outertune.utils.dataStore
 import com.dd3boh.outertune.utils.rememberPreference
@@ -96,7 +96,7 @@ fun SettingsScreen(
     ) {
         PreferenceGroupTitle(title = stringResource(R.string.grp_content_and_download))
 
-        ElevatedCard(
+        SaltGroupedCard(
             modifier = Modifier.fillMaxWidth()
         ) {
             SettingsNavPreference(
@@ -133,13 +133,13 @@ fun SettingsScreen(
         Spacer(modifier = Modifier.height(16.dp))
 
         PreferenceGroupTitle(title = "播放与下载音质")
-        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        SaltGroupedCard(modifier = Modifier.fillMaxWidth()) {
             AudioQualityPreferences()
         }
         Spacer(modifier = Modifier.height(16.dp))
 
         // 扩展功能是设置首页的独立入口，不归入「内容与下载」。
-        ElevatedCard(
+        SaltGroupedCard(
             modifier = Modifier.fillMaxWidth()
         ) {
             SettingsNavPreference(
@@ -153,7 +153,7 @@ fun SettingsScreen(
 
         PreferenceGroupTitle(title = stringResource(R.string.grp_display_and_behavior))
 
-        ElevatedCard(
+        SaltGroupedCard(
             modifier = Modifier.fillMaxWidth()
         ) {
             StartupPagePreference()
@@ -197,7 +197,7 @@ fun SettingsScreen(
 
         PreferenceGroupTitle(title = "诊断与支持")
 
-        ElevatedCard(
+        SaltGroupedCard(
             modifier = Modifier.fillMaxWidth()
         ) {
             val hasCrash = remember { AppLogManager.hasCrashLog() }

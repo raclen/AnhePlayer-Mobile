@@ -34,7 +34,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -85,6 +84,9 @@ import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.source.qq.qqWebLogin
 import com.dd3boh.outertune.ui.screens.search.OnlineSongRow
+import com.dd3boh.outertune.ui.theme.AppShapes
+import com.dd3boh.outertune.ui.theme.AppStyle
+import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import com.dd3boh.outertune.ui.utils.LandscapeDetailSplit
 import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
 import com.dd3boh.outertune.ui.utils.accountPlaylistRoute
@@ -126,7 +128,7 @@ internal fun QqMusicScreen(navController: NavController, viewModel: QqMusicViewM
     }
 
     val account: @Composable () -> Unit = {
-        ElevatedCard(Modifier.fillMaxWidth()) {
+        SaltGroupedCard(Modifier.fillMaxWidth()) {
             if (profile == null) {
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("你的 QQ 音乐", style = MaterialTheme.typography.titleLarge)
@@ -230,6 +232,9 @@ internal fun QqMusicScreen(navController: NavController, viewModel: QqMusicViewM
             AlertDialog(
                 modifier = Modifier.standardDialogModifier(),
                 properties = StandardDialogProperties,
+                shape = AppShapes.Large,
+                containerColor = AppStyle.surfaces.sheetBackground,
+                tonalElevation = 0.dp,
                 onDismissRequest = { logoutOpen = false },
                 title = { Text("退出 QQ 音乐") },
                 text = { Text("退出后，本机不再显示该账号的专属推荐和歌单。") },

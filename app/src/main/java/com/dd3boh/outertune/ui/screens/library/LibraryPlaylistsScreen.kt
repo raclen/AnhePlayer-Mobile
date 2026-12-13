@@ -86,6 +86,7 @@ import com.dd3boh.outertune.ui.dialog.ImportM3uDialog
 import com.dd3boh.outertune.ui.dialog.ImportPlaylistDialog
 import com.dd3boh.outertune.ui.menu.ActionDropdown
 import com.dd3boh.outertune.ui.menu.DropdownItem
+import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import com.dd3boh.outertune.ui.utils.MEDIA_PERMISSION_LEVEL
 import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.utils.rememberPreference
@@ -159,81 +160,84 @@ fun LibraryPlaylistsScreen(
         }
     }
 
-    // TODO: full migration to flow row?
     val headerContent = @Composable {
-        FlowRow(
-            horizontalArrangement = Arrangement.SpaceBetween,
-            itemVerticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, top = 16.dp, end = 8.dp, bottom = 16.dp)
+        SaltGroupedCard(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
         ) {
-            SortHeader(
-                sortType = sortType,
-                sortDescending = sortDescending,
-                onSortTypeChange = onSortTypeChange,
-                onSortDescendingChange = onSortDescendingChange,
-                sortTypeText = { sortType ->
-                    when (sortType) {
-                        PlaylistSortType.CREATE_DATE -> R.string.sort_by_create_date
-                        PlaylistSortType.NAME -> R.string.sort_by_name
-                        PlaylistSortType.SONG_COUNT -> R.string.sort_by_song_count
-                    }
-                }
-            )
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically
+            FlowRow(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                itemVerticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
             ) {
-                playlists?.let { playlists ->
-                    Text(
-                        text = if (showLikedAndDownloadedPlaylist) {
-                            stringResource(R.string.library_user_playlist_count, playlists.size)
-                        } else {
-                            pluralStringResource(R.plurals.n_playlist, playlists.size, playlists.size)
-                        },
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.secondary
+                SortHeader(
+                    sortType = sortType,
+                    sortDescending = sortDescending,
+                    onSortTypeChange = onSortTypeChange,
+                    onSortDescendingChange = onSortDescendingChange,
+                    sortTypeText = { sortType ->
+                        when (sortType) {
+                            PlaylistSortType.CREATE_DATE -> R.string.sort_by_create_date
+                            PlaylistSortType.NAME -> R.string.sort_by_name
+                            PlaylistSortType.SONG_COUNT -> R.string.sort_by_song_count
+                        }
+                    }
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    playlists?.let { playlists ->
+                        Text(
+                            text = if (showLikedAndDownloadedPlaylist) {
+                                stringResource(R.string.library_user_playlist_count, playlists.size)
+                            } else {
+                                pluralStringResource(R.plurals.n_playlist, playlists.size, playlists.size)
+                            },
+                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    ActionDropdown(
+                        actions = listOf(
+                            DropdownItem(
+                                title = stringResource(R.string.library_filter),
+                                leadingIcon = { Icon(Icons.Rounded.FilterAlt, null) },
+                                action = {},
+                                secondaryDropdown =
+                                    listOf(
+                                        DropdownItem(
+                                            title = stringResource(R.string.filter_library),
+                                            leadingIcon = null,
+                                            action = { filter = PlaylistFilter.LIBRARY }
+                                        ),
+                                        DropdownItem(
+                                            title = stringResource(R.string.filter_downloaded),
+                                            leadingIcon = null,
+                                            action = { filter = PlaylistFilter.DOWNLOADED }
+                                        ),
+                                    )
+                            ),
+                            DropdownItem(
+                                title = stringResource(R.string.create_playlist),
+                                leadingIcon = { Icon(Icons.Rounded.Add, null) },
+                                action = { showCreatePlaylistDialog = true }
+                            ),
+                            DropdownItem(
+                                title = stringResource(R.string.import_online_playlist),
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null) },
+                                action = { showImportPlaylistDialog = true }
+                            ),
+                            DropdownItem(
+                                title = stringResource(R.string.m3u_import_playlist),
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Input, null) },
+                                action = { showImportM3uDialog = true }
+                            ),
+                        ),
                     )
                 }
-                Spacer(Modifier.width(4.dp))
-                ActionDropdown(
-                    actions = listOf(
-                        DropdownItem(
-                            title = stringResource(R.string.library_filter),
-                            leadingIcon = { Icon(Icons.Rounded.FilterAlt, null) },
-                            action = {},
-                            secondaryDropdown =
-                                listOf(
-                                    DropdownItem(
-                                        title = stringResource(R.string.filter_library),
-                                        leadingIcon = null,
-                                        action = { filter = PlaylistFilter.LIBRARY }
-                                    ),
-                                    DropdownItem(
-                                        title = stringResource(R.string.filter_downloaded),
-                                        leadingIcon = null,
-                                        action = { filter = PlaylistFilter.DOWNLOADED }
-                                    ),
-                                )
-                        ),
-                        DropdownItem(
-                            title = stringResource(R.string.create_playlist),
-                            leadingIcon = { Icon(Icons.Rounded.Add, null) },
-                            action = { showCreatePlaylistDialog = true }
-                        ),
-                        DropdownItem(
-                            title = stringResource(R.string.import_online_playlist),
-                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null) },
-                            action = { showImportPlaylistDialog = true }
-                        ),
-                        DropdownItem(
-                            title = stringResource(R.string.m3u_import_playlist),
-                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Input, null) },
-                            action = { showImportM3uDialog = true }
-                        ),
-                    ),
-                )
             }
         }
     }

@@ -16,7 +16,9 @@ import androidx.compose.animation.expandIn
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -69,8 +71,10 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dd3boh.outertune.ui.theme.AppStyle
 import androidx.media3.exoplayer.offline.Download.STATE_COMPLETED
 import androidx.media3.exoplayer.offline.Download.STATE_DOWNLOADING
 import androidx.media3.exoplayer.offline.Download.STATE_QUEUED
@@ -117,31 +121,34 @@ inline fun ListItem(
     isActive: Boolean = false,
     isAvailable: Boolean = true,
 ) {
+    val surfaces = AppStyle.surfaces
+    val rowShape = RoundedCornerShape(14.dp)
+    val rowModifier = when {
+        isActive -> modifier
+            .heightIn(min = ListItemHeight)
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+            .clip(rowShape)
+            .background(
+                if (isSelected == true) surfaces.selectedRowBackground
+                else surfaces.activeRowBackground
+            )
+            .border(BorderStroke(Dp.Hairline, surfaces.activeRowBorder), rowShape)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+        isSelected == true -> modifier
+            .heightIn(min = ListItemHeight)
+            .padding(horizontal = 8.dp, vertical = 2.dp)
+            .clip(rowShape)
+            .background(surfaces.selectedRowBackground)
+            .border(BorderStroke(Dp.Hairline, surfaces.activeRowBorder), rowShape)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+        else -> modifier
+            .heightIn(min = ListItemHeight)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+    }
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = if (isActive) {
-            modifier // playing highlight
-                .heightIn(min = ListItemHeight)
-                .padding(horizontal = 8.dp, vertical = 2.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(
-                    color = // selected active
-                        if (isSelected == true) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
-                        else MaterialTheme.colorScheme.secondaryContainer
-                )
-                .padding(horizontal = 6.dp, vertical = 6.dp)
-        } else if (isSelected == true) {
-            modifier // inactive selected
-                .heightIn(min = ListItemHeight)
-                .padding(horizontal = 8.dp, vertical = 2.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(color = MaterialTheme.colorScheme.inversePrimary.copy(alpha = 0.4f))
-                .padding(horizontal = 6.dp, vertical = 6.dp)
-        } else {
-            modifier // default
-                .heightIn(min = ListItemHeight)
-                .padding(horizontal = 14.dp, vertical = 8.dp)
-        }
+        modifier = rowModifier
     ) {
         Box(
             modifier = Modifier.padding(end = 6.dp),
@@ -177,8 +184,9 @@ inline fun ListItem(
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 22.sp),
-                fontWeight = FontWeight.SemiBold,
+                color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.5.sp, lineHeight = 21.sp),
+                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -214,8 +222,8 @@ fun ListItem(
         if (!subtitle.isNullOrEmpty()) {
             Text(
                 text = subtitle,
-                color = MaterialTheme.colorScheme.secondary,
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp, lineHeight = 18.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 18.sp),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

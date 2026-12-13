@@ -33,8 +33,10 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -57,6 +59,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.PlaybackException
@@ -72,6 +75,7 @@ import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.component.button.IconButton
+import com.dd3boh.outertune.ui.theme.AppStyle
 import com.dd3boh.outertune.utils.makeTimeString
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -125,14 +129,20 @@ fun MiniPlayer(
             else -> stringResource(R.string.play)
         }
 
+        HorizontalDivider(
+            thickness = Dp.Hairline,
+            color = AppStyle.surfaces.hairlineColor,
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
+
         LinearProgressIndicator(
             progress = { if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f },
             color = MaterialTheme.colorScheme.primary,
-            trackColor = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.18f),
+            trackColor = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.14f),
             drawStopIndicator = { },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(3.dp)
+                .height(2.dp)
                 .align(Alignment.BottomCenter),
         )
         Row(
@@ -153,7 +163,7 @@ fun MiniPlayer(
             if (isWide && duration > 0L) {
                 Text(
                     text = "${makeTimeString(position)} / ${makeTimeString(duration)}",
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 8.dp),
                 )
@@ -208,7 +218,7 @@ fun MiniPlayer(
                 }
             ) {
                 Icon(
-                    painter = painterResource(R.drawable.skip_next),
+                    imageVector = Icons.Rounded.SkipNext,
                     tint = iconButtonColor.copy(alpha = (if (canSkipNext) 1f else 0.5f)),
                     contentDescription = stringResource(R.string.player_next)
                 )

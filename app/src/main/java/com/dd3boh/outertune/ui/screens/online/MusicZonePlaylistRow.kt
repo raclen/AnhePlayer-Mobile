@@ -26,19 +26,27 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.dd3boh.outertune.source.lx.LxPlaylistInfo
+import com.dd3boh.outertune.ui.theme.AppShapes
+import com.dd3boh.outertune.ui.theme.AppStyle
 
 @Composable
 internal fun MusicZonePlaylistRow(playlist: LxPlaylistInfo, onClick: () -> Unit) {
     val meta = listOfNotNull(playlist.creator.takeIf { it.isNotBlank() }, playlist.songCount?.let { "$it 首" })
         .joinToString(" · ")
-    Card(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = AppShapes.Medium,
+        color = AppStyle.surfaces.cardBackground,
+        border = AppStyle.hairlineBorder,
+    ) {
         ListItem(
             headlineContent = { Text(playlist.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             supportingContent = if (meta.isEmpty()) null else {
                 { Text(meta, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             },
             leadingContent = {
-                Surface(Modifier.size(52.dp), shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+                Surface(Modifier.size(52.dp), shape = AppShapes.Small, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
                     if (playlist.thumbnailUrl.isNullOrBlank()) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = null)
@@ -54,7 +62,7 @@ internal fun MusicZonePlaylistRow(playlist: LxPlaylistInfo, onClick: () -> Unit)
                 }
             },
             trailingContent = { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null) },
-            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
         )
     }
 }
@@ -63,7 +71,7 @@ internal fun MusicZonePlaylistRow(playlist: LxPlaylistInfo, onClick: () -> Unit)
 internal fun MusicZoneErrorRow(message: String, onRetry: () -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = AppShapes.Medium,
         color = MaterialTheme.colorScheme.errorContainer,
     ) {
         Row(Modifier.padding(start = 14.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {

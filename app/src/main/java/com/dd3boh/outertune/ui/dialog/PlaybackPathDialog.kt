@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
 import com.dd3boh.outertune.R
@@ -31,6 +32,8 @@ import com.dd3boh.outertune.models.PlaybackPathFailure
 import com.dd3boh.outertune.models.PlaybackPathState
 import com.dd3boh.outertune.models.PlaybackPathStatus
 import com.dd3boh.outertune.models.PlaybackPathStep
+import com.dd3boh.outertune.ui.theme.AppShapes
+import com.dd3boh.outertune.ui.theme.AppStyle
 
 @Composable
 fun PlaybackPathDialog(
@@ -43,6 +46,9 @@ fun PlaybackPathDialog(
     AlertDialog(
         modifier = Modifier.standardDialogModifier(),
         properties = StandardDialogProperties,
+        shape = AppShapes.Large,
+        containerColor = AppStyle.surfaces.sheetBackground,
+        tonalElevation = 0.dp,
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.playback_path)) },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.dismiss)) } },
@@ -62,7 +68,10 @@ fun PlaybackPathDialog(
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Text(stringResource(R.string.playback_path_original, state.originalPlatform.displayName))
-                    HorizontalDivider()
+                    HorizontalDivider(
+                        thickness = Dp.Hairline,
+                        color = AppStyle.surfaces.hairlineColor,
+                    )
                     Text(stringResource(R.string.playback_path_history), style = MaterialTheme.typography.labelLarge)
                     if (state.steps.isEmpty()) Text(stringResource(R.string.playback_path_empty))
                     state.steps.forEach { step -> PlaybackPathRow(step, isPlaying, playbackState) }
