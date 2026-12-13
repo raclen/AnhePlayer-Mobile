@@ -13,6 +13,7 @@ import android.annotation.SuppressLint
 import android.content.res.Configuration
 import android.os.Build
 import android.util.Log
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -66,8 +67,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.GraphicEq
@@ -359,13 +362,16 @@ fun LandscapePlayer(
     val swipeToSkip by rememberPreference(SwipeToSkipKey, defaultValue = false)
     var showLyrics by rememberPreference(ShowLyricsKey, defaultValue = false)
     var rightTab by rememberSaveable { mutableIntStateOf(LANDSCAPE_TAB_LYRICS) }
+    // 车机/横屏全屏歌词：覆盖整个播放页，只保留歌词与基本播控
+    var fullscreenLyrics by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(showLyrics) {
         if (showLyrics) rightTab = LANDSCAPE_TAB_LYRICS
     }
 
-    DisposableEffect(rightTab, playerSheetState.isExpanded) {
-        currentView.keepScreenOn = playerSheetState.isExpanded && rightTab == LANDSCAPE_TAB_LYRICS
+    DisposableEffect(rightTab, playerSheetState.isExpanded, fullscreenLyrics) {
+        currentView.keepScreenOn =
+            playerSheetState.isExpanded && (rightTab == LANDSCAPE_TAB_LYRICS || fullscreenLyrics)
         onDispose {
             currentView.keepScreenOn = false
         }
@@ -405,7 +411,21 @@ fun LandscapePlayer(
     val vPaddingDp = with(LocalDensity.current) { vPadding.toDp() }
     val verticalInsets = WindowInsets(left = 0.dp, top = vPaddingDp, right = 0.dp, bottom = vPaddingDp)
 
-    Row(
+    if (fullscreenLyrics) {
+        FullscreenLyricsPlayer(
+            playerConnection = playerConnection,
+            display = lyricsDisplay,
+            lyricsSource = playerLyrics?.source,
+            mediaMetadata = mediaMetadata,
+            isPlaying = isPlaying,
+            onSeek = { target ->
+                playerConnection.player.seekTo(target)
+                playerPosition.longValue = target
+            },
+            onBackgroundColor = onBackgroundColor,
+            onClose = { fullscreenLyrics = false },
+        )
+    } else Row(
         horizontalArrangement = Arrangement.spacedBy(20.dp),
         modifier = Modifier
             .windowInsetsPadding(
@@ -901,6 +921,7 @@ fun LandscapePlayer(
             },
             onBackgroundColor = onBackgroundColor,
             useDarkTheme = useDarkTheme,
+            onEnterFullscreen = { fullscreenLyrics = true },
             modifier = Modifier
                 .weight(0.55f)
                 .fillMaxHeight()
@@ -937,6 +958,7 @@ private fun LandscapeRightPane(
     onSeek: (Long) -> Unit,
     onBackgroundColor: Color,
     useDarkTheme: Boolean,
+    onEnterFullscreen: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val haptic = LocalHapticFeedback.current
@@ -1216,6 +1238,17 @@ private fun LandscapeRightPane(
                         ) {
                             if (rightTab == LANDSCAPE_TAB_LYRICS) {
                                 IconButton(
+                                    onClick = onEnterFullscreen,
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Fullscreen,
+                                        contentDescription = stringResource(R.string.lyrics_fullscreen_enter),
+                                        tint = onBackgroundColor.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                IconButton(
                                     onClick = { showFontSizeBar = !showFontSizeBar },
                                     modifier = Modifier.size(32.dp)
                                 ) {
@@ -1275,6 +1308,294 @@ private fun LandscapeRightPane(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * 车机/横屏全屏歌词：歌词铺满整块播放页，顶部只留歌曲信息与退出按钮，
+ * 底部保留进度条和上一首 / 播放暂停 / 下一首，方便驾驶时单手操作。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FullscreenLyricsPlayer(
+    playerConnection: PlayerConnection,
+    display: LyricsDisplay,
+    lyricsSource: com.dd3boh.outertune.lyrics.LyricsSource?,
+    mediaMetadata: MediaMetadata?,
+    isPlaying: Boolean,
+    onSeek: (Long) -> Unit,
+    onBackgroundColor: Color,
+    onClose: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    val menuState = LocalMenuState.current
+    val playerPosition = rememberPlayerPosition(playerConnection)
+    val playbackState by playerConnection.playbackState.collectAsState()
+    val canSkipPrevious by playerConnection.canSkipPrevious.collectAsState()
+    val canSkipNext by playerConnection.canSkipNext.collectAsState()
+    val repeatMode by playerConnection.repeatMode.collectAsState()
+
+    val lyricsTextPosition by rememberEnumPreference(LyricsTextPositionKey, LyricsPosition.CENTER)
+    var lyricsFontSize by rememberPreference(LyricFontSizeKey, DEFAULT_LYRIC_FONT_SIZE)
+    val clampedFontSize = lyricsFontSize.coerceIn(MIN_LYRIC_FONT_SIZE, MAX_LYRIC_FONT_SIZE)
+    val lyricsClickable by rememberPreference(LyricClickable, true)
+
+    var sliderPosition by remember { mutableStateOf<Long?>(null) }
+    var duration by rememberSaveable(playbackState, mediaMetadata) {
+        mutableLongStateOf(playerConnection.player.duration)
+    }
+    LaunchedEffect(playbackState, mediaMetadata) {
+        if (playbackState == STATE_READY) {
+            while (isActive) {
+                duration = playerConnection.player.duration
+                delay(500)
+            }
+        }
+    }
+
+    BackHandler(onBack = onClose)
+
+    // semantics/clickable 的 label 是普通 lambda，stringResource 需要先在可组合作用域取值
+    val previousDescription = stringResource(R.string.player_previous)
+    val nextDescription = stringResource(R.string.player_next)
+    val playPauseDescription = stringResource(if (isPlaying) R.string.player_pause else R.string.play)
+    val repeatDescription = stringResource(
+        when (repeatMode) {
+            REPEAT_MODE_OFF -> R.string.repeat_mode_off
+            REPEAT_MODE_ALL -> R.string.repeat_mode_all
+            REPEAT_MODE_ONE -> R.string.repeat_mode_one
+            else -> R.string.repeat_mode_off
+        }
+    )
+
+    val lyricsStyle = remember(onBackgroundColor, clampedFontSize, lyricsTextPosition) {
+        LyricsStyle(
+            activeColor = onBackgroundColor,
+            inactiveColor = onBackgroundColor.copy(alpha = 0.5f),
+            fontSize = clampedFontSize.sp,
+            lineHeight = (clampedFontSize * 1.25f).sp,
+            fontWeight = FontWeight.Bold,
+            translationScale = 0.72f,
+            textAlign = when (lyricsTextPosition) {
+                LyricsPosition.LEFT -> TextAlign.Left
+                LyricsPosition.CENTER -> TextAlign.Center
+                LyricsPosition.RIGHT -> TextAlign.Right
+            },
+            startPadding = 56.dp,
+            endPadding = 56.dp,
+            lineSpacing = 8.dp,
+        )
+    }
+
+    val vPadding = max(
+        WindowInsets.safeDrawing.getTop(LocalDensity.current),
+        WindowInsets.safeDrawing.getBottom(LocalDensity.current)
+    )
+    val vPaddingDp = with(LocalDensity.current) { vPadding.toDp() }
+    val verticalInsets = WindowInsets(left = 0.dp, top = vPaddingDp, right = 0.dp, bottom = vPaddingDp)
+    val dockColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.42f)
+    val dockBorder = BorderStroke(0.5.dp, onBackgroundColor.copy(alpha = 0.14f))
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(
+                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal).add(verticalInsets)
+            )
+            .padding(horizontal = 24.dp, vertical = 8.dp)
+    ) {
+        val compactHeight = maxHeight < 420.dp
+        val fadeHeight = (maxHeight * 0.1f).coerceIn(20.dp, 64.dp)
+
+        LyricsView(
+            display = display,
+            positionProvider = { sliderPosition ?: playerPosition.longValue },
+            onSeek = {
+                onSeek(it)
+                haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+            },
+            style = lyricsStyle,
+            clickable = lyricsClickable,
+            modifier = Modifier
+                .fillMaxSize()
+                .fadingEdge(top = fadeHeight, bottom = fadeHeight)
+        )
+
+        // 顶部：歌曲信息 + 歌词来源 + 退出全屏
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = mediaMetadata?.title.orEmpty(),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = onBackgroundColor,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.basicMarquee(iterations = 1, initialDelayMillis = 3000),
+                )
+                Text(
+                    text = mediaMetadata?.artists?.joinToString(", ") { it.name }.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = onBackgroundColor.copy(alpha = 0.66f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (mediaMetadata != null && display != LyricsDisplay.Loading) {
+                Surface(
+                    shape = CircleShape,
+                    color = dockColor,
+                    border = dockBorder,
+                ) {
+                    LyricsSourceBadge(
+                        source = lyricsSource,
+                        color = onBackgroundColor.copy(alpha = 0.75f),
+                        onClick = { menuState.showLyricsMenu(playerConnection, mediaMetadata) },
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+            }
+            Surface(
+                shape = CircleShape,
+                color = dockColor,
+                border = dockBorder,
+            ) {
+                IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.lyrics_fullscreen_exit),
+                        tint = onBackgroundColor,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+
+        // 底部：进度条 + 播控胶囊，平时半透明悬浮在歌词下方
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (compactHeight) 0.dp else 2.dp),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+        ) {
+            Slider(
+                value = (sliderPosition ?: playerPosition.longValue).toFloat(),
+                valueRange = 0f..(if (duration == C.TIME_UNSET || duration <= 0L) 0f else duration.toFloat()),
+                onValueChange = { sliderPosition = it.toLong() },
+                onValueChangeFinished = {
+                    sliderPosition?.let {
+                        playerConnection.player.seekTo(it)
+                        playerPosition.longValue = it
+                    }
+                    sliderPosition = null
+                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                },
+                thumb = { Spacer(modifier = Modifier.size(0.dp)) },
+                track = { sliderState ->
+                    PlayerSliderTrack(sliderState = sliderState, colors = SliderDefaults.colors())
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp)
+            ) {
+                Text(
+                    text = makeTimeString(sliderPosition ?: playerPosition.longValue),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = onBackgroundColor.copy(alpha = 0.72f),
+                )
+                Text(
+                    text = if (duration != C.TIME_UNSET && duration > 0L) makeTimeString(duration) else "",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = onBackgroundColor.copy(alpha = 0.72f),
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (compactHeight) 16.dp else 24.dp, Alignment.CenterHorizontally),
+                modifier = Modifier.padding(top = 2.dp)
+            ) {
+                ResizableIconButton(
+                    icon = Icons.Rounded.SkipPrevious,
+                    enabled = canSkipPrevious,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .semantics { contentDescription = previousDescription },
+                    color = onBackgroundColor,
+                    onClick = {
+                        playerConnection.player.seekToPrevious()
+                        haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                    }
+                )
+                Box(
+                    modifier = Modifier
+                        .size(if (compactHeight) 48.dp else 56.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                        .clickable(onClickLabel = playPauseDescription) {
+                            if (playbackState == STATE_ENDED) {
+                                playerConnection.player.seekTo(0, 0)
+                                playerConnection.player.playWhenReady = true
+                            } else {
+                                playerConnection.player.togglePlayPause()
+                            }
+                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                        }
+                ) {
+                    Image(
+                        imageVector = when {
+                            playbackState == STATE_ENDED -> Icons.Rounded.Replay
+                            isPlaying -> Icons.Rounded.Pause
+                            else -> Icons.Rounded.PlayArrow
+                        },
+                        contentDescription = playPauseDescription,
+                        colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onPrimary),
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(if (compactHeight) 26.dp else 30.dp)
+                    )
+                }
+                ResizableIconButton(
+                    icon = Icons.Rounded.SkipNext,
+                    enabled = canSkipNext,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .semantics { contentDescription = nextDescription },
+                    color = onBackgroundColor,
+                    onClick = {
+                        playerConnection.player.seekToNext()
+                        haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                    }
+                )
+                ResizableIconButton(
+                    icon = when (repeatMode) {
+                        REPEAT_MODE_OFF -> R.drawable.repeat_off
+                        REPEAT_MODE_ALL -> R.drawable.repeat_on
+                        REPEAT_MODE_ONE -> R.drawable.repeat_one
+                        else -> R.drawable.repeat_off
+                    },
+                    enabled = playerConnection.player.currentMediaItem != null,
+                    modifier = Modifier
+                        .size(30.dp)
+                        .semantics { contentDescription = repeatDescription },
+                    color = onBackgroundColor,
+                    onClick = {
+                        playerConnection.player.toggleRepeatMode()
+                        haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                    }
+                )
             }
         }
     }

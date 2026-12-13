@@ -3,4 +3,6 @@
     <string name="tablet_player_now_playing">正在播放</string>
     <string name="tablet_player_current_track">当前曲目</string>
     <string name="tablet_player_switch_pane">切换歌词和播放队列</string>
+    <string name="lyrics_fullscreen_enter">全屏歌词</string>
+    <string name="lyrics_fullscreen_exit">退出全屏歌词</string>
 </resources>
