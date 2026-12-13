@@ -16,9 +16,11 @@ import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -117,6 +119,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
@@ -153,6 +156,7 @@ import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.DEFAULT_PLAYER_BACKGROUND
 import com.dd3boh.outertune.constants.DarkMode
 import com.dd3boh.outertune.constants.DarkModeKey
+import com.dd3boh.outertune.constants.ImmersivePlayerKey
 import com.dd3boh.outertune.constants.ListThumbnailSize
 import com.dd3boh.outertune.constants.LyricClickable
 import com.dd3boh.outertune.constants.LyricFontSizeKey
@@ -196,6 +200,7 @@ import com.dd3boh.outertune.ui.component.toLyricsDisplay
 import com.dd3boh.outertune.ui.menu.PlayerMenu
 import com.dd3boh.outertune.ui.menu.SleepTimerDialog
 import com.dd3boh.outertune.ui.theme.extractGradientColors
+import com.dd3boh.outertune.ui.theme.rememberCoverVisualPalette
 import com.dd3boh.outertune.ui.utils.DEFAULT_LYRIC_FONT_SIZE
 import com.dd3boh.outertune.ui.utils.MAX_LYRIC_FONT_SIZE
 import com.dd3boh.outertune.ui.utils.MIN_LYRIC_FONT_SIZE
@@ -203,6 +208,7 @@ import com.dd3boh.outertune.ui.utils.SnapLayoutInfoProvider
 import com.dd3boh.outertune.ui.utils.albumBrowseRoute
 import com.dd3boh.outertune.ui.utils.artistBrowseRoute
 import com.dd3boh.outertune.ui.utils.fadingEdge
+import com.dd3boh.outertune.ui.utils.featheredVerticalEdges
 import com.dd3boh.outertune.utils.AppLogManager
 import com.dd3boh.outertune.utils.QueueOpenEntry
 import com.dd3boh.outertune.utils.coilCoroutine
@@ -649,7 +655,7 @@ fun LandscapePlayer(
                             }
                             IconButton(
                                 onClick = {
-                                    menuState.show {
+                                    menuState.show(playerMenu = true) {
                                         PlayerMenu(
                                             mediaMetadata = mediaMetadata,
                                             navController = navController,
@@ -1684,7 +1690,7 @@ fun ActionButtons(
                 .size(24.dp)
                 .align(Alignment.Center),
             onClick = {
-                menuState.show {
+                menuState.show(playerMenu = true) {
                     PlayerMenu(
                         mediaMetadata = mediaMetadata,
                         navController = navController,
@@ -2113,98 +2119,170 @@ fun PlayerBackground(
     Log.v(TAG, "PLR_BG-1")
 
     val context = LocalContext.current
-    // 竖屏沉浸式：除「跟随主题」外始终使用深色封面背景，保证白色文字可读
+    val immersivePlayer by rememberPreference(ImmersivePlayerKey, defaultValue = true)
+    // 竖屏非跟随主题时使用深色背景（白色文字）；开启「沉浸式播放」时进一步启用封面边缘视觉采样
     val immersiveDark = immersive && playerBackground != PlayerBackgroundStyle.FOLLOW_THEME
-    // 系统低于 Android 12 时 blur 无效，沉浸式下改用取色渐变代替清晰封面
+    val useVisualSampling = immersiveDark && immersivePlayer
+    // 系统低于 Android 12 时 blur 无效，回退为渐变
     val useBlur = playerBackground == PlayerBackgroundStyle.BLUR &&
             (!immersiveDark || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-    val useGradient = playerBackground == PlayerBackgroundStyle.GRADIENT ||
-            (immersiveDark && playerBackground == PlayerBackgroundStyle.BLUR && !useBlur)
+    val useLegacyGradient = !useVisualSampling && (
+            playerBackground == PlayerBackgroundStyle.GRADIENT ||
+                    (immersiveDark && playerBackground == PlayerBackgroundStyle.BLUR && !useBlur)
+            )
+
+    val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
+    val visualPalette by rememberCoverVisualPalette(mediaMetadata = mediaMetadata, enabled = useVisualSampling)
+    val sampledTop by animateColorAsState(
+        targetValue = visualPalette.topColor,
+        animationSpec = tween(700),
+        label = "playerBgTop",
+    )
+    val sampledMid by animateColorAsState(
+        targetValue = visualPalette.middleColor,
+        animationSpec = tween(700),
+        label = "playerBgMid",
+    )
+    val sampledBottom by animateColorAsState(
+        targetValue = visualPalette.bottomColor,
+        animationSpec = tween(700),
+        label = "playerBgBottom",
+    )
+    val lyricsScrimAlpha by animateFloatAsState(
+        targetValue = if (showLyrics) 0.16f else 0.0f,
+        animationSpec = tween(450),
+        label = "playerLyricsScrim",
+    )
 
     Box(
         modifier = Modifier
             .background(
-                if (immersiveDark) ImmersivePlayerBaseColor
-                else MaterialTheme.colorScheme.surfaceColorAtElevation(NavigationBarDefaults.Elevation)
+                when {
+                    useVisualSampling -> sampledBottom
+                    immersiveDark -> ImmersivePlayerBaseColor
+                    else -> MaterialTheme.colorScheme.surfaceColorAtElevation(NavigationBarDefaults.Elevation)
+                }
             )
             .fillMaxSize()
     ) {
+        if (useVisualSampling) {
+            val bottomDeep = lerp(sampledBottom, Color.Black, 0.14f)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.00f to sampledTop,
+                            0.24f to lerp(sampledTop, sampledMid, 0.55f),
+                            0.50f to sampledMid,
+                            0.76f to lerp(sampledMid, sampledBottom, 0.55f),
+                            0.90f to sampledBottom,
+                            1.00f to bottomDeep,
+                        )
+                    )
+            )
 
-        val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
-        var gradientColors by remember {
-            mutableStateOf<List<Color>>(emptyList())
-        }
-
-
-        // gradient colours
-        LaunchedEffect(mediaMetadata, useGradient) {
-            if (!useGradient || context.isPowerSaver()) return@LaunchedEffect
-
-            withContext(coilCoroutine) {
-                val result = context.imageLoader.execute(
-                    ImageRequest.Builder(context)
-                        .data(mediaMetadata?.getThumbnailModel(100, 100))
-                        .allowHardware(false)
-                        .build()
-                )
-
-                val bitmap = result.image?.toBitmap()?.extractGradientColors()
-                bitmap?.let {
-                    gradientColors = it
+            if (useBlur) {
+                AnimatedContent(
+                    targetState = mediaMetadata,
+                    transitionSpec = {
+                        fadeIn(tween(900)).togetherWith(fadeOut(tween(900)))
+                    },
+                    label = "immersiveBlurBackground",
+                ) { metadata ->
+                    AsyncImage(
+                        model = metadata?.getThumbnailModel(120, 120),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .blur(96.dp)
+                            .featheredVerticalEdges(topFraction = 0.24f, bottomFraction = 0.28f)
+                            .alpha(if (showLyrics) 0.20f else 0.26f)
+                    )
                 }
             }
-        }
 
-
-        AnimatedContent(
-            targetState = mediaMetadata,
-            transitionSpec = {
-                fadeIn(tween(1000)).togetherWith(fadeOut(tween(1000)))
-            }
-        ) { metadata ->
-            if (useBlur) {
-                Log.v(TAG, "PLR-2.2a")
-                AsyncImage(
-                    model = metadata?.getThumbnailModel(100, 100),
-                    contentDescription = null,
-                    contentScale = if (immersiveDark) ContentScale.Crop else ContentScale.FillBounds,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .blur(100.dp)
-                        .alpha(if (immersiveDark) 0.85f else 0.5f)
-                )
-            }
-        }
-
-        AnimatedContent(
-            targetState = gradientColors,
-            transitionSpec = {
-                fadeIn(tween(1000)).togetherWith(fadeOut(tween(1000)))
-            }
-        ) { colors ->
-            if (useGradient && colors.size >= 2) {
-                Log.v(TAG, "PLR-2.2b")
+            if (lyricsScrimAlpha > 0.001f) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Brush.verticalGradient(colors), alpha = if (immersiveDark) 0.75f else 0.4f)
+                        .background(Color.Black.copy(alpha = lyricsScrimAlpha))
                 )
             }
-        }
+        } else {
+            var gradientColors by remember {
+                mutableStateOf<List<Color>>(emptyList())
+            }
 
-        if (immersiveDark) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.3f))
-            )
-        } else if (playerBackground != PlayerBackgroundStyle.FOLLOW_THEME && showLyrics) {
-            Log.v(TAG, "PLR-2.2c")
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(if (useDarkTheme) Color.Black.copy(alpha = 0.3f) else Color.White.copy(alpha = 0.5f))
-            )
+            LaunchedEffect(mediaMetadata, useLegacyGradient) {
+                if (!useLegacyGradient || context.isPowerSaver()) return@LaunchedEffect
+
+                withContext(coilCoroutine) {
+                    val result = context.imageLoader.execute(
+                        ImageRequest.Builder(context)
+                            .data(mediaMetadata?.getThumbnailModel(100, 100))
+                            .allowHardware(false)
+                            .build()
+                    )
+
+                    val bitmap = result.image?.toBitmap()?.extractGradientColors()
+                    bitmap?.let {
+                        gradientColors = it
+                    }
+                }
+            }
+
+            AnimatedContent(
+                targetState = mediaMetadata,
+                transitionSpec = {
+                    fadeIn(tween(1000)).togetherWith(fadeOut(tween(1000)))
+                }
+            ) { metadata ->
+                if (useBlur) {
+                    Log.v(TAG, "PLR-2.2a")
+                    AsyncImage(
+                        model = metadata?.getThumbnailModel(100, 100),
+                        contentDescription = null,
+                        contentScale = if (immersiveDark) ContentScale.Crop else ContentScale.FillBounds,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .blur(100.dp)
+                            .alpha(if (immersiveDark) 0.85f else 0.5f)
+                    )
+                }
+            }
+
+            AnimatedContent(
+                targetState = gradientColors,
+                transitionSpec = {
+                    fadeIn(tween(1000)).togetherWith(fadeOut(tween(1000)))
+                }
+            ) { colors ->
+                if (useLegacyGradient && colors.size >= 2) {
+                    Log.v(TAG, "PLR-2.2b")
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Brush.verticalGradient(colors), alpha = if (immersiveDark) 0.75f else 0.4f)
+                    )
+                }
+            }
+
+            if (immersiveDark) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.3f))
+                )
+            } else if (playerBackground != PlayerBackgroundStyle.FOLLOW_THEME && showLyrics) {
+                Log.v(TAG, "PLR-2.2c")
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(if (useDarkTheme) Color.Black.copy(alpha = 0.3f) else Color.White.copy(alpha = 0.5f))
+                )
+            }
         }
     }
 }

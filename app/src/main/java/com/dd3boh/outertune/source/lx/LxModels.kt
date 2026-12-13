@@ -6,8 +6,11 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 
 @Serializable
 data class LxSourceItem(
@@ -69,26 +72,65 @@ internal val lxJson = Json {
     encodeDefaults = true
 }
 
-/** 只在脚本边界展开原始参数并剥离备份同步内部字段，数据库和 UI 继续保留带平台前缀的稳定歌曲 ID。 */
+/** 只在脚本边界恢复平台参数，数据库和 UI 继续保留带平台前缀的稳定歌曲 ID。 */
 internal fun JsonObject.toScriptMusicInfo(): JsonObject {
     val track = this["raw"] as? JsonObject
-    if (track == null) {
-        if (keys.none { it.startsWith("_backup") }) return this
-        return buildJsonObject {
-            this@toScriptMusicInfo.forEach { (key, value) ->
-                if (!key.startsWith("_backup")) put(key, value)
+    val source = (this["source"] as? JsonPrimitive)?.contentOrNull
+    val isLxCatalog = source in setOf("wy", "tx", "kw", "kg", "mg")
+    val isQishui = source == "qs" || source == "qishui"
+    if (track == null && !isLxCatalog && !isQishui && keys.none { it.startsWith("_backup") }) return this
+    val metadata = this["meta"] as? JsonObject
+    fun JsonElement?.nonBlankText(): String? = (this as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank)
+    val originalId = sequenceOf(
+        track?.get("id").takeIf { isQishui }, this["songmid"], metadata?.get("songId"), this["musicId"],
+    ).mapNotNull { it.nonBlankText() }.firstOrNull()
+    // 酷狗的 hash 与目录 songmid 可以不同；优先读 id 的脚本需要音频 hash。
+    val scriptId = if (source == "kg") this["hash"].nonBlankText() ?: metadata?.get("hash").nonBlankText() ?: originalId else originalId
+    val omitInternalId = (isLxCatalog || isQishui) && scriptId == null && this["id"].nonBlankText()?.startsWith("${source}_") == true
+    val scriptTrack = track?.let {
+        JsonObject(it.filterKeys { key -> !key.startsWith("_backup") }.toMutableMap().apply {
+            if (isQishui && originalId != null) put("id", JsonPrimitive(originalId))
+        })
+    }
+
+    return buildJsonObject {
+        scriptTrack?.forEach { (key, value) -> put(key, value) }
+        this@toScriptMusicInfo.forEach { (key, value) ->
+            if (!key.startsWith("_backup") && !(key == "id" && omitInternalId)) {
+                put(key, if (key == "raw" && scriptTrack != null) scriptTrack else value)
             }
         }
-    }
-    return buildJsonObject {
-        track.forEach { (key, value) -> put(key, value) }
-        this@toScriptMusicInfo.forEach { (key, value) ->
-            if (!key.startsWith("_backup")) put(key, value)
+        if (isQishui && originalId != null) {
+            put("id", JsonPrimitive(originalId))
+            put("songId", JsonPrimitive(originalId))
+        } else if (track != null && !isLxCatalog && !isQishui) {
+            val trackId = track["id"] ?: this@toScriptMusicInfo["songmid"]
+            if (trackId != null) {
+                put("id", trackId)
+                put("songId", trackId)
+            }
         }
-        val trackId = track["id"] ?: this@toScriptMusicInfo["songmid"]
-        if (trackId != null) {
-            put("id", trackId)
-            put("songId", trackId)
+        if (isLxCatalog) {
+            // 一些脚本优先读取 id；不能让列表内部 ID 抢占原平台 songmid。
+            if (scriptId != null) {
+                put("id", JsonPrimitive(scriptId))
+                put("songmid", JsonPrimitive(originalId ?: scriptId))
+            }
+            fun copyText(key: String, metadataKey: String = key) {
+                sequenceOf(this@toScriptMusicInfo[key], scriptTrack?.get(key), metadata?.get(metadataKey))
+                    .firstOrNull { it.nonBlankText() != null }?.let { put(key, it) }
+            }
+            // 洛雪旧格式脚本从顶层读取专辑等字段，保留 meta 兼容新格式消费者。
+            copyText("albumName")
+            copyText("albumId")
+            copyText("picUrl")
+            copyText("img", "picUrl")
+            if (source == "tx") {
+                // QQ 的数字歌曲 ID 与歌曲 MID、媒体文件 MID 分别保留，不能互换。
+                copyText("songId", "id")
+                copyText("strMediaMid")
+                copyText("albumMid")
+            }
         }
     }
 }

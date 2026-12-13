@@ -19,6 +19,7 @@ import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.FormatSize
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +38,7 @@ import com.dd3boh.outertune.constants.DarkMode
 import com.dd3boh.outertune.constants.DarkModeKey
 import com.dd3boh.outertune.constants.DynamicThemeKey
 import com.dd3boh.outertune.constants.HighContrastKey
+import com.dd3boh.outertune.constants.ImmersivePlayerKey
 import com.dd3boh.outertune.constants.LyricFontSizeKey
 import com.dd3boh.outertune.constants.PlayerBackgroundStyle
 import com.dd3boh.outertune.constants.PlayerBackgroundStyleKey
@@ -99,6 +101,10 @@ fun ColumnScope.ThemeAppFrag() {
 
 @Composable
 fun ColumnScope.ThemePlayerFrag() {
+    val (immersivePlayer, onImmersivePlayerChange) = rememberPreference(
+        key = ImmersivePlayerKey,
+        defaultValue = true
+    )
     val (playerBackground, onPlayerBackgroundChange) = rememberEnumPreference(
         key = PlayerBackgroundStyleKey,
         defaultValue = DEFAULT_PLAYER_BACKGROUND
@@ -106,6 +112,14 @@ fun ColumnScope.ThemePlayerFrag() {
     val availableBackgroundStyles = PlayerBackgroundStyle.entries.filter {
         it != PlayerBackgroundStyle.BLUR || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     }
+
+    SwitchPreference(
+        title = { Text("沉浸式播放") },
+        description = "开启后采用封面边缘视觉采样与羽化融合界面（跟随主题背景除外），关闭后恢复原版布局",
+        icon = { Icon(Icons.Rounded.Fullscreen, null) },
+        checked = immersivePlayer,
+        onCheckedChange = onImmersivePlayerChange
+    )
 
     SettingsListPreference(
         title = { Text(stringResource(R.string.player_background_style)) },

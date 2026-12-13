@@ -4,7 +4,13 @@ import android.widget.Toast
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
@@ -50,6 +56,7 @@ import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -64,6 +71,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,12 +84,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -107,6 +117,7 @@ import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.DEFAULT_PLAYER_BACKGROUND
 import com.dd3boh.outertune.constants.DarkMode
 import com.dd3boh.outertune.constants.DarkModeKey
+import com.dd3boh.outertune.constants.ImmersivePlayerKey
 import com.dd3boh.outertune.constants.LyricClickable
 import com.dd3boh.outertune.constants.LyricFontSizeKey
 import com.dd3boh.outertune.constants.LyricsPosition
@@ -138,12 +149,15 @@ import com.dd3boh.outertune.ui.component.showLyricsMenu
 import com.dd3boh.outertune.ui.component.toLyricsDisplay
 import com.dd3boh.outertune.ui.menu.PlayerMenu
 import com.dd3boh.outertune.ui.menu.SleepTimerDialog
+import com.dd3boh.outertune.ui.theme.CoverVisualPalette
+import com.dd3boh.outertune.ui.theme.rememberCoverVisualPalette
 import com.dd3boh.outertune.ui.utils.DEFAULT_LYRIC_FONT_SIZE
 import com.dd3boh.outertune.ui.utils.MAX_LYRIC_FONT_SIZE
 import com.dd3boh.outertune.ui.utils.MIN_LYRIC_FONT_SIZE
 import com.dd3boh.outertune.ui.utils.albumBrowseRoute
 import com.dd3boh.outertune.ui.utils.artistBrowseRoute
 import com.dd3boh.outertune.ui.utils.fadingEdge
+import com.dd3boh.outertune.ui.utils.featheredVerticalEdges
 import com.dd3boh.outertune.utils.makeTimeString
 import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.utils.rememberPreference
@@ -153,8 +167,9 @@ import kotlinx.coroutines.launch
 
 private const val PAGE_COVER = 0
 private const val PAGE_LYRICS = 1
+private val PortraitHorizontalPadding = 28.dp
 
-// 竖屏播放页：顶部标题、可左滑切换的封面/歌词页、底部进度与控制栏
+// 竖屏播放页：顶部标题、可左滑切换的沉浸式封面/歌词页、底部进度与控制栏
 @Composable
 fun PortraitPlayer(
     playerSheetState: BottomSheetState,
@@ -165,17 +180,33 @@ fun PortraitPlayer(
     val playerConnection = LocalPlayerConnection.current ?: return
     ObservePlayerExpansion(playerSheetState)
     val view = LocalView.current
+    val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
 
     val playerBackground by rememberEnumPreference(PlayerBackgroundStyleKey, DEFAULT_PLAYER_BACKGROUND)
+    val immersivePlayer by rememberPreference(ImmersivePlayerKey, defaultValue = true)
     val darkTheme by rememberEnumPreference(DarkModeKey, defaultValue = DarkMode.AUTO)
     val isSystemInDarkTheme = isSystemInDarkTheme()
     val useDarkTheme = remember(darkTheme, isSystemInDarkTheme) {
         if (darkTheme == DarkMode.AUTO) isSystemInDarkTheme else darkTheme == DarkMode.ON
     }
-    // 除「跟随主题」外，背景固定为封面取色的深色沉浸式背景，文字统一用白色
-    val immersive = playerBackground != PlayerBackgroundStyle.FOLLOW_THEME
-    val contentColor = if (immersive) Color.White else MaterialTheme.colorScheme.onSurface
+    // 除「跟随主题」外，竖屏固定使用白色文字与浅色状态栏图标；「沉浸式播放」关闭时恢复原版经典卡片布局
+    val darkSurface = playerBackground != PlayerBackgroundStyle.FOLLOW_THEME
+    val immersiveLayout = darkSurface && immersivePlayer
+    val contentColor = if (darkSurface) Color.White else MaterialTheme.colorScheme.onSurface
+
+    val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
+    val visualPalette by rememberCoverVisualPalette(mediaMetadata = mediaMetadata, enabled = immersiveLayout)
+    val sampledTopColor by animateColorAsState(
+        targetValue = if (immersiveLayout) visualPalette.topColor else CoverVisualPalette.Default.topColor,
+        animationSpec = tween(700),
+        label = "portraitTopColor",
+    )
+    val sampledBottomColor by animateColorAsState(
+        targetValue = if (immersiveLayout) visualPalette.bottomColor else CoverVisualPalette.Default.bottomColor,
+        animationSpec = tween(700),
+        label = "portraitBottomColor",
+    )
 
     val playerLyrics by playerConnection.currentLyrics.collectAsState()
     val lyricsDisplay = remember(playerLyrics) { playerLyrics.toLyricsDisplay() }
@@ -226,9 +257,9 @@ fun PortraitPlayer(
     // 深色沉浸式背景上状态栏、导航栏图标需为浅色；展开播放队列（浅色背景）或收起播放器时恢复主题设置
     val activity = LocalActivity.current
     val currentUseDarkTheme by rememberUpdatedState(useDarkTheme)
-    val lightSystemBarIcons by remember(immersive, useDarkTheme) {
+    val lightSystemBarIcons by remember(darkSurface, useDarkTheme) {
         derivedStateOf {
-            immersive && !useDarkTheme && playerSheetState.progress > 0.5f && queueSheetState.progress < 0.5f
+            darkSurface && !useDarkTheme && playerSheetState.progress > 0.5f && queueSheetState.progress < 0.5f
         }
     }
     DisposableEffect(lightSystemBarIcons) {
@@ -247,58 +278,162 @@ fun PortraitPlayer(
     }
 
     val sheetNestedScroll = remember(playerSheetState) { playerSheetState.preUpPostDownNestedScrollConnection }
+    val statusBarTop = WindowInsets.systemBars.asPaddingValues().calculateTopPadding()
+    var headerHeightPx by remember { mutableIntStateOf(0) }
+    val headerBottomDp = if (headerHeightPx > 0) {
+        with(density) { headerHeightPx.toDp() }
+    } else {
+        statusBarTop + 62.dp
+    }
 
     CompositionLocalProvider(LocalContentColor provides contentColor) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                .padding(bottom = dismissedBound + 10.dp)
-        ) {
-            PlayerHeader(
-                playerSheetState = playerSheetState,
-                navController = navController,
-                modifier = Modifier.padding(top = 28.dp)
-            )
-
-            HorizontalPager(
-                state = pagerState,
-                userScrollEnabled = playerSheetState.isExpanded,
+        if (immersiveLayout) {
+            Column(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .nestedScroll(sheetNestedScroll)
-            ) { page ->
-                when (page) {
-                    PAGE_COVER -> CoverPage(
-                        display = lyricsDisplay,
-                        positionProvider = positionProvider,
-                        onShowLyrics = {
-                            coroutineScope.launch { pagerState.animateScrollToPage(PAGE_LYRICS) }
-                        },
-                    )
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal))
+                    .padding(bottom = dismissedBound + 12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    HorizontalPager(
+                        state = pagerState,
+                        userScrollEnabled = playerSheetState.isExpanded,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .nestedScroll(sheetNestedScroll)
+                    ) { page ->
+                        when (page) {
+                            PAGE_COVER -> CoverPage(
+                                display = lyricsDisplay,
+                                positionProvider = positionProvider,
+                                immersive = true,
+                                sampledTopColor = sampledTopColor,
+                                sampledBottomColor = sampledBottomColor,
+                                statusBarTop = statusBarTop,
+                                headerBottom = headerBottomDp,
+                                onShowLyrics = {
+                                    coroutineScope.launch { pagerState.animateScrollToPage(PAGE_LYRICS) }
+                                },
+                            )
 
-                    else -> LyricsPage(
-                        display = lyricsDisplay,
-                        source = playerLyrics?.source,
-                        positionProvider = positionProvider,
-                        onSeek = seekTo,
-                    )
+                            else -> LyricsPage(
+                                display = lyricsDisplay,
+                                source = playerLyrics?.source,
+                                positionProvider = positionProvider,
+                                topPadding = headerBottomDp + 6.dp,
+                                horizontalPadding = PortraitHorizontalPadding,
+                                onSeek = seekTo,
+                            )
+                        }
+                    }
+
+                    // 顶部信息区悬浮在封面之上，使封面上缘可在标题下方自然淡出，无生硬裁切线
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    0.00f to sampledTopColor.copy(alpha = 0.65f),
+                                    0.72f to sampledTopColor.copy(alpha = 0.25f),
+                                    1.00f to Color.Transparent,
+                                )
+                            )
+                            .onSizeChanged { headerHeightPx = it.height }
+                            .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top))
+                            .padding(top = 10.dp, bottom = 6.dp)
+                    ) {
+                        PlayerHeader(
+                            playerSheetState = playerSheetState,
+                            navController = navController,
+                            immersiveLayout = true,
+                        )
+                    }
                 }
-            }
 
-            PlayerProgress(
-                positionProvider = positionProvider,
-                dragPosition = dragPosition,
-                onSeek = seekTo,
-            )
-            PlayerTransport(queueBoard = queueBoard, onSeek = seekTo)
-            Spacer(Modifier.height(15.dp))
-            PlayerToolbar(
-                playerSheetState = playerSheetState,
-                queueSheetState = queueSheetState,
-                navController = navController,
-            )
+                PlayerProgress(
+                    positionProvider = positionProvider,
+                    dragPosition = dragPosition,
+                    onSeek = seekTo,
+                    immersiveLayout = true,
+                )
+                Spacer(Modifier.height(10.dp))
+                PlayerTransport(queueBoard = queueBoard, onSeek = seekTo, immersiveLayout = true)
+                Spacer(Modifier.height(16.dp))
+                PlayerToolbar(
+                    playerSheetState = playerSheetState,
+                    queueSheetState = queueSheetState,
+                    navController = navController,
+                    immersiveLayout = true,
+                )
+            }
+        } else {
+            // 原版经典竖屏布局
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                    .padding(bottom = dismissedBound + 10.dp)
+            ) {
+                PlayerHeader(
+                    playerSheetState = playerSheetState,
+                    navController = navController,
+                    immersiveLayout = false,
+                    modifier = Modifier.padding(top = 28.dp)
+                )
+
+                HorizontalPager(
+                    state = pagerState,
+                    userScrollEnabled = playerSheetState.isExpanded,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .nestedScroll(sheetNestedScroll)
+                ) { page ->
+                    when (page) {
+                        PAGE_COVER -> CoverPage(
+                            display = lyricsDisplay,
+                            positionProvider = positionProvider,
+                            immersive = false,
+                            sampledTopColor = sampledTopColor,
+                            sampledBottomColor = sampledBottomColor,
+                            statusBarTop = statusBarTop,
+                            headerBottom = 0.dp,
+                            onShowLyrics = {
+                                coroutineScope.launch { pagerState.animateScrollToPage(PAGE_LYRICS) }
+                            },
+                        )
+
+                        else -> LyricsPage(
+                            display = lyricsDisplay,
+                            source = playerLyrics?.source,
+                            positionProvider = positionProvider,
+                            topPadding = 0.dp,
+                            horizontalPadding = PlayerHorizontalPadding - 4.dp,
+                            onSeek = seekTo,
+                        )
+                    }
+                }
+
+                PlayerProgress(
+                    positionProvider = positionProvider,
+                    dragPosition = dragPosition,
+                    onSeek = seekTo,
+                    immersiveLayout = false,
+                )
+                PlayerTransport(queueBoard = queueBoard, onSeek = seekTo, immersiveLayout = false)
+                Spacer(Modifier.height(15.dp))
+                PlayerToolbar(
+                    playerSheetState = playerSheetState,
+                    queueSheetState = queueSheetState,
+                    navController = navController,
+                    immersiveLayout = false,
+                )
+            }
         }
     }
 
@@ -319,25 +454,28 @@ fun PortraitPlayer(
 private fun PlayerHeader(
     playerSheetState: BottomSheetState,
     navController: NavController,
+    immersiveLayout: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val playerConnection = LocalPlayerConnection.current ?: return
     val contentColor = LocalContentColor.current
     val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
     val currentSong by playerConnection.currentSong.collectAsState(initial = null)
+    val startPadding = if (immersiveLayout) PortraitHorizontalPadding else PlayerHorizontalPadding
+    val artistAlpha = if (immersiveLayout) 0.68f else 0.6f
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = PlayerHorizontalPadding, end = 16.dp)
+            .padding(start = startPadding, end = 16.dp)
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = mediaMetadata?.title.orEmpty(),
                 color = contentColor,
-                fontSize = 22.sp,
-                lineHeight = 29.sp,
+                fontSize = if (immersiveLayout) 21.sp else 22.sp,
+                lineHeight = if (immersiveLayout) 27.sp else 29.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -352,7 +490,7 @@ private fun PlayerHeader(
                 mediaMetadata?.artists?.forEachIndexed { index, artist ->
                     Text(
                         text = artist.name,
-                        color = contentColor.copy(alpha = 0.6f),
+                        color = contentColor.copy(alpha = artistAlpha),
                         fontSize = 14.sp,
                         lineHeight = 19.sp,
                         maxLines = 1,
@@ -362,7 +500,7 @@ private fun PlayerHeader(
                         }
                     )
                     if (index != mediaMetadata?.artists?.lastIndex) {
-                        Text(text = ", ", color = contentColor.copy(alpha = 0.6f), fontSize = 14.sp, lineHeight = 19.sp)
+                        Text(text = ", ", color = contentColor.copy(alpha = artistAlpha), fontSize = 14.sp, lineHeight = 19.sp)
                     }
                 }
             }
@@ -372,8 +510,8 @@ private fun PlayerHeader(
             painter = painterResource(if (currentSong?.song?.liked == true) R.drawable.favorite else R.drawable.favorite_border),
             contentDescription = stringResource(R.string.action_like),
             onClick = playerConnection::toggleLike,
-            size = 48.dp,
-            iconSize = 26.dp,
+            size = if (immersiveLayout) 46.dp else 48.dp,
+            iconSize = if (immersiveLayout) 24.dp else 26.dp,
         )
     }
 }
@@ -382,6 +520,11 @@ private fun PlayerHeader(
 private fun CoverPage(
     display: LyricsDisplay,
     positionProvider: () -> Long,
+    immersive: Boolean,
+    sampledTopColor: Color,
+    sampledBottomColor: Color,
+    statusBarTop: Dp,
+    headerBottom: Dp,
     onShowLyrics: () -> Unit,
 ) {
     val playerConnection = LocalPlayerConnection.current ?: return
@@ -391,23 +534,30 @@ private fun CoverPage(
     val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
     val error by playerConnection.error.collectAsState()
 
-    // 三行歌词预览按字体缩放计算高度，保证封面尺寸计算准确
-    val previewHeight = with(density) { (23.sp * 3).toDp() }
-    val coverGap = 33.dp
+    // 歌词预览按字体缩放计算高度，保证封面尺寸计算准确
+    val previewHeight = with(density) {
+        if (immersive) (23.sp * 2).toDp() + 4.dp else (23.sp * 3).toDp()
+    }
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = PlayerHorizontalPadding)
-    ) {
-        val coverSize = minOf(maxWidth, maxHeight - previewHeight - coverGap).coerceAtLeast(0.dp)
-        // 封面与预览整体略偏下，贴近参考设计中上方留白多于下方的比例
-        Column(modifier = Modifier.align(BiasAlignment(0f, 0.34f))) {
+    if (immersive) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val topAnchor = (headerBottom - 22.dp).coerceAtLeast(statusBarTop + 26.dp)
+            val bottomPadding = 12.dp
+            val overlap = 32.dp
+            val availableHeight = (maxHeight - topAnchor - bottomPadding).coerceAtLeast(160.dp)
+            val coverHeight = (maxWidth * 1.08f).coerceAtMost(
+                (availableHeight - previewHeight + overlap).coerceAtLeast(120.dp)
+            )
+            val groupHeight = coverHeight + previewHeight - overlap
+            val extraSpace = (availableHeight - groupHeight).coerceAtLeast(0.dp)
+            val coverTop = topAnchor + extraSpace * 0.34f
+            val lyricsTop = coverTop + coverHeight - overlap
+
             Box(
                 modifier = Modifier
-                    .size(coverSize)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(contentColor.copy(alpha = 0.08f))
+                    .offset(y = coverTop)
+                    .fillMaxWidth()
+                    .height(coverHeight)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -418,24 +568,59 @@ private fun CoverPage(
             ) {
                 val playbackError = error
                 if (playbackError != null) {
-                    ThumbnailPlaybackError(error = playbackError, retry = playerConnection.player::prepare)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = PortraitHorizontalPadding)
+                    ) {
+                        ThumbnailPlaybackError(error = playbackError, retry = playerConnection.player::prepare)
+                    }
                 } else {
-                    CoverImage(
-                        model = mediaMetadata?.getThumbnailModel(),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .featheredVerticalEdges(topFraction = 0.22f, bottomFraction = 0.38f)
+                    ) {
+                        AnimatedContent(
+                            targetState = mediaMetadata?.getThumbnailModel(),
+                            transitionSpec = {
+                                fadeIn(tween(450)) togetherWith fadeOut(tween(450))
+                            },
+                            label = "immersiveCoverCrossfade",
+                        ) { model ->
+                            CoverImage(
+                                model = model,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                    // 上下边缘轻量融入采样色遮罩，柔化高亮封面边界并保护顶部标题与底部歌词对比度
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0.00f to sampledTopColor.copy(alpha = 0.42f),
+                                    0.18f to Color.Transparent,
+                                    0.68f to Color.Transparent,
+                                    1.00f to sampledBottomColor.copy(alpha = 0.72f),
+                                )
+                            )
                     )
                 }
             }
-            Spacer(Modifier.height(coverGap))
+
             LyricsPreview(
                 display = display,
                 positionProvider = positionProvider,
                 activeColor = contentColor,
-                inactiveColor = contentColor.copy(alpha = 0.45f),
+                inactiveColor = contentColor.copy(alpha = 0.50f),
                 modifier = Modifier
-                    .width(coverSize)
+                    .offset(y = lyricsTop)
+                    .fillMaxWidth()
+                    .padding(horizontal = PortraitHorizontalPadding)
                     .height(previewHeight)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -443,6 +628,59 @@ private fun CoverPage(
                         onClick = onShowLyrics,
                     )
             )
+        }
+    } else {
+        val coverGap = 33.dp
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = PlayerHorizontalPadding)
+        ) {
+            val coverSize = minOf(maxWidth, maxHeight - previewHeight - coverGap).coerceAtLeast(0.dp)
+            // 封面与预览整体略偏下，贴近原版经典卡片布局比例
+            Column(modifier = Modifier.align(BiasAlignment(0f, 0.34f))) {
+                Box(
+                    modifier = Modifier
+                        .size(coverSize)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(contentColor.copy(alpha = 0.08f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
+                            onShowLyrics()
+                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                        }
+                ) {
+                    val playbackError = error
+                    if (playbackError != null) {
+                        ThumbnailPlaybackError(error = playbackError, retry = playerConnection.player::prepare)
+                    } else {
+                        CoverImage(
+                            model = mediaMetadata?.getThumbnailModel(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+                Spacer(Modifier.height(coverGap))
+                LyricsPreview(
+                    display = display,
+                    positionProvider = positionProvider,
+                    activeColor = contentColor,
+                    inactiveColor = contentColor.copy(alpha = 0.45f),
+                    lineCount = 3,
+                    modifier = Modifier
+                        .width(coverSize)
+                        .height(previewHeight)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onShowLyrics,
+                        )
+                )
+            }
         }
     }
 }
@@ -452,6 +690,8 @@ private fun LyricsPage(
     display: LyricsDisplay,
     source: LyricsSource?,
     positionProvider: () -> Long,
+    topPadding: Dp,
+    horizontalPadding: Dp,
     onSeek: (Long) -> Unit,
 ) {
     val playerConnection = LocalPlayerConnection.current ?: return
@@ -480,7 +720,7 @@ private fun LyricsPage(
         )
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = Modifier.fillMaxSize().padding(top = topPadding)) {
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
@@ -508,7 +748,7 @@ private fun LyricsPage(
                 accentColor = MaterialTheme.colorScheme.primary,
                 contentColor = contentColor,
                 containerColor = contentColor.copy(alpha = 0.12f),
-                modifier = Modifier.padding(horizontal = PlayerHorizontalPadding - 4.dp, vertical = 4.dp),
+                modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 4.dp),
             )
         }
         val metadata = mediaMetadata
@@ -518,7 +758,7 @@ private fun LyricsPage(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = PlayerHorizontalPadding - 4.dp, vertical = 2.dp)
+                    .padding(horizontal = horizontalPadding, vertical = 2.dp)
             ) {
                 LyricsSourceBadge(
                     source = source,
@@ -560,6 +800,7 @@ private fun PlayerProgress(
     positionProvider: () -> Long,
     dragPosition: MutableState<Long?>,
     onSeek: (Long) -> Unit,
+    immersiveLayout: Boolean,
 ) {
     val playerConnection = LocalPlayerConnection.current ?: return
     val haptic = LocalHapticFeedback.current
@@ -580,11 +821,12 @@ private fun PlayerProgress(
     // 进度值按 200ms、时间文本按秒量化，避免每帧重组
     val sliderValue by remember { derivedStateOf { (positionProvider() / 200L * 200L).toFloat() } }
     val positionSeconds by remember { derivedStateOf { positionProvider() / 1000L } }
+    val horizontalPadding = if (immersiveLayout) PortraitHorizontalPadding else PlayerHorizontalPadding
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(54.dp)
+            .height(if (immersiveLayout) 50.dp else 54.dp)
     ) {
         Slider(
             value = sliderValue,
@@ -601,28 +843,41 @@ private fun PlayerProgress(
                     sliderState = sliderState,
                     colors = SliderDefaults.colors(
                         activeTrackColor = contentColor,
-                        inactiveTrackColor = contentColor.copy(alpha = 0.25f),
+                        inactiveTrackColor = contentColor.copy(alpha = if (immersiveLayout) 0.22f else 0.25f),
                     ),
-                    trackHeight = 3.dp,
+                    trackHeight = if (immersiveLayout) 2.5.dp else 3.dp,
+                    showThumb = immersiveLayout,
+                    thumbRadius = if (dragPosition.value != null) 5.5.dp else 4.dp,
                 )
             },
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = PlayerHorizontalPadding)
+                .padding(horizontal = horizontalPadding)
         )
         Row(
             horizontalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .padding(horizontal = PlayerHorizontalPadding)
+                .padding(horizontal = horizontalPadding)
         ) {
-            val timeColor = contentColor.copy(alpha = 0.6f)
-            Text(text = makeTimeString(positionSeconds * 1000L), color = timeColor, fontSize = 13.sp)
+            val timeColor = contentColor.copy(alpha = if (immersiveLayout) 0.62f else 0.6f)
+            val timeStyle = if (immersiveLayout) {
+                LocalTextStyle.current.copy(fontFeatureSettings = "tnum")
+            } else {
+                LocalTextStyle.current
+            }
+            Text(
+                text = makeTimeString(positionSeconds * 1000L),
+                color = timeColor,
+                fontSize = if (immersiveLayout) 12.sp else 13.sp,
+                style = timeStyle,
+            )
             Text(
                 text = makeTimeString(duration),
                 color = timeColor,
-                fontSize = 13.sp
+                fontSize = if (immersiveLayout) 12.sp else 13.sp,
+                style = timeStyle,
             )
         }
     }
@@ -632,6 +887,7 @@ private fun PlayerProgress(
 private fun PlayerTransport(
     queueBoard: QueueBoard,
     onSeek: (Long) -> Unit,
+    immersiveLayout: Boolean,
 ) {
     val playerConnection = LocalPlayerConnection.current ?: return
     val haptic = LocalHapticFeedback.current
@@ -642,7 +898,7 @@ private fun PlayerTransport(
     val seekIncrement by rememberEnumPreference(SeekIncrementKey, defaultValue = SeekIncrement.OFF)
 
     Row(
-        horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(if (immersiveLayout) 26.dp else 20.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -668,8 +924,8 @@ private fun PlayerTransport(
                 playerConnection.player.seekToPrevious()
                 haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
             },
-            size = 56.dp,
-            iconSize = 42.dp,
+            size = if (immersiveLayout) 54.dp else 56.dp,
+            iconSize = if (immersiveLayout) 38.dp else 42.dp,
         )
         PlayerIconButton(
             painter = rememberVectorPainter(
@@ -693,7 +949,7 @@ private fun PlayerTransport(
                 haptic.performHapticFeedback(HapticFeedbackType.Confirm)
             },
             size = 72.dp,
-            iconSize = 56.dp,
+            iconSize = if (immersiveLayout) 52.dp else 56.dp,
         )
         PlayerIconButton(
             painter = rememberVectorPainter(Icons.Rounded.SkipNext),
@@ -703,8 +959,8 @@ private fun PlayerTransport(
                 playerConnection.player.seekToNext()
                 haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
             },
-            size = 56.dp,
-            iconSize = 42.dp,
+            size = if (immersiveLayout) 54.dp else 56.dp,
+            iconSize = if (immersiveLayout) 38.dp else 42.dp,
         )
         if (seekIncrement != SeekIncrement.OFF) {
             PlayerIconButton(
@@ -723,6 +979,7 @@ private fun PlayerToolbar(
     playerSheetState: BottomSheetState,
     queueSheetState: BottomSheetState,
     navController: NavController,
+    immersiveLayout: Boolean,
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -733,6 +990,8 @@ private fun PlayerToolbar(
     val shuffleModeEnabled by playerConnection.shuffleModeEnabled.collectAsState()
     val playMode = PlayMode.from(shuffleModeEnabled, repeatMode)
     val sleepTimer = playerConnection.service.sleepTimer
+    val btnSize = if (immersiveLayout) 46.dp else 48.dp
+    val btnIconSize = if (immersiveLayout) 23.dp else 26.dp
 
     var showSleepTimerDialog by remember { mutableStateOf(false) }
     if (showSleepTimerDialog) {
@@ -743,13 +1002,15 @@ private fun PlayerToolbar(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 17.dp)
+            .padding(horizontal = if (immersiveLayout) 16.dp else 17.dp)
     ) {
         ToolbarCell {
             PlayerIconButton(
                 painter = painterResource(playMode.icon),
                 contentDescription = stringResource(playMode.label),
                 enabled = mediaMetadata != null,
+                size = btnSize,
+                iconSize = btnIconSize,
                 onClick = {
                     val next = playMode.next()
                     next.applyTo(playerConnection)
@@ -763,6 +1024,8 @@ private fun PlayerToolbar(
                 painter = rememberVectorPainter(Icons.Rounded.Timer),
                 contentDescription = stringResource(R.string.sleep_timer),
                 selected = sleepTimer.isActive,
+                size = btnSize,
+                iconSize = btnIconSize,
                 onClick = {
                     if (sleepTimer.isActive) {
                         sleepTimer.clear()
@@ -777,6 +1040,8 @@ private fun PlayerToolbar(
             PlayerIconButton(
                 painter = rememberVectorPainter(Icons.Rounded.GraphicEq),
                 contentDescription = stringResource(R.string.sound_effects),
+                size = btnSize,
+                iconSize = btnIconSize,
                 onClick = {
                     navController.navigate("settings/equalizer")
                     playerSheetState.collapseSoft()
@@ -787,6 +1052,8 @@ private fun PlayerToolbar(
             PlayerIconButton(
                 painter = rememberVectorPainter(Icons.AutoMirrored.Rounded.FormatListBulleted),
                 contentDescription = stringResource(R.string.queue),
+                size = btnSize,
+                iconSize = btnIconSize,
                 onClick = {
                     queueSheetState.openPlaybackQueue(QueueOpenEntry.TOOLBAR, playerConnection)
                     haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
@@ -797,8 +1064,10 @@ private fun PlayerToolbar(
             PlayerIconButton(
                 painter = rememberVectorPainter(Icons.Rounded.MoreHoriz),
                 contentDescription = stringResource(R.string.more_options),
+                size = btnSize,
+                iconSize = btnIconSize,
                 onClick = {
-                    menuState.show {
+                    menuState.show(playerMenu = true) {
                         PlayerMenu(
                             mediaMetadata = mediaMetadata,
                             navController = navController,

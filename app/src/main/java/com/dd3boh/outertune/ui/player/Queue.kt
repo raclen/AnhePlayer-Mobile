@@ -791,7 +791,7 @@ fun BoxScope.QueueContent(
                                 } else {
                                     IconButton(
                                         onClick = {
-                                            menuState.show {
+                                            menuState.show(playerMenu = true) {
                                                 PlayerMenu(
                                                     mediaMetadata = window,
                                                     navController = navController,

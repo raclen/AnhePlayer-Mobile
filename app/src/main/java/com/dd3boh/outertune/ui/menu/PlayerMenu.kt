@@ -7,15 +7,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -24,6 +22,8 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Image
@@ -46,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -76,6 +77,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastSumBy
 import androidx.media3.common.PlaybackParameters
@@ -104,6 +106,7 @@ import com.dd3boh.outertune.ui.utils.albumBrowseRoute
 import com.dd3boh.outertune.ui.utils.artistBrowseRoute
 import com.dd3boh.outertune.ui.utils.rememberLocalMediaDeleter
 import com.dd3boh.outertune.utils.LocalSongDeleteTarget
+import com.dd3boh.outertune.utils.makeTimeString
 import com.dd3boh.outertune.utils.rememberPreference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -251,168 +254,185 @@ fun PlayerMenu(
         )
     }
 
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(24.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp)
-            .padding(top = 24.dp, bottom = 6.dp)
-    ) {
-        Icon(
-            imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-            contentDescription = null,
-            modifier = Modifier.size(28.dp)
-        )
-
-        BigSeekBar(
-            progressProvider = playerVolume::value,
-            onProgressChange = { playerConnection.service.playerVolume.value = it },
-            modifier = Modifier.weight(1f)
-        )
-    }
-
-    GridMenu(
-        contentPadding = PaddingValues(
-            start = 8.dp,
-            top = 8.dp,
-            end = 8.dp,
-            bottom = 8.dp + WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
-        )
-    ) {
-        GridMenuItem(
-            icon = Icons.AutoMirrored.Rounded.QueueMusic,
-            title = R.string.add_to_queue
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 16.dp, bottom = 20.dp),
         ) {
-            showChooseQueueDialog = true
-        }
-        GridMenuItem(
-            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-            title = R.string.add_to_playlist
-        ) {
-            showChoosePlaylistDialog = true
-        }
-        if (KugouLxDownloadAdapter.isConceptSong(mediaMetadata)) {
-            LxDownloadGridMenu(
-                localDateTime = lxDownload,
-                onDownload = { downloadUtil.downloadViaLx(mediaMetadata) },
-                onRemoveDownload = { lxDownloadId?.let(downloadUtil::delete) },
+            Text(
+                text = mediaMetadata.title,
+                style = MaterialTheme.typography.headlineSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
-        } else if (com.dd3boh.outertune.source.SourceCapabilities.canDownload(mediaMetadata))
-            DownloadGridMenu(
-                localDateTime = download,
-                onDownload = {
-                    database.transaction {
-                        insert(mediaMetadata)
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            ) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.dismiss))
+                }
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            item { PlayerMenuSongCard(mediaMetadata) }
+            item {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                            contentDescription = stringResource(R.string.volume),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp),
+                        )
+                        BigSeekBar(
+                            progressProvider = playerVolume::value,
+                            onProgressChange = { playerConnection.service.playerVolume.value = it },
+                            modifier = Modifier.weight(1f),
+                        )
                     }
-                    downloadUtil.download(mediaMetadata)
-                },
-                onRemoveDownload = {
-                    downloadUtil.delete(mediaMetadata.id)
-                }
-            )
-        if (librarySong?.song?.inLibrary != null && !librarySong!!.song.isLocal) {
-            GridMenuItem(
-                icon = Icons.Rounded.LibraryAddCheck,
-                title = R.string.remove_from_library,
-            ) {
-                database.query {
-                    toggleInLibrary(mediaMetadata.id, null)
                 }
             }
-        } else if (!mediaMetadata.isLocal) {
-            GridMenuItem(
-                icon = Icons.Rounded.LibraryAdd,
-                title = R.string.add_to_library,
-            ) {
-                database.transaction {
-                    insert(mediaMetadata)
-                    toggleInLibrary(mediaMetadata.id, LocalDateTime.now())
+            item {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                        PlayerMenuAction(
+                            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                            title = R.string.add_to_playlist,
+                        ) {
+                            showChoosePlaylistDialog = true
+                        }
+                        PlayerMenuAction(
+                            icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                            title = R.string.add_to_queue,
+                        ) {
+                            showChooseQueueDialog = true
+                        }
+                        if (KugouLxDownloadAdapter.isConceptSong(mediaMetadata)) {
+                            PlayerMenuDownloadAction(
+                                localDateTime = lxDownload,
+                                viaLx = true,
+                                onDownload = { downloadUtil.downloadViaLx(mediaMetadata) },
+                                onRemoveDownload = { lxDownloadId?.let(downloadUtil::delete) },
+                            )
+                        } else if (com.dd3boh.outertune.source.SourceCapabilities.canDownload(mediaMetadata)) {
+                            PlayerMenuDownloadAction(
+                                localDateTime = download,
+                                onDownload = {
+                                    database.transaction { insert(mediaMetadata) }
+                                    downloadUtil.download(mediaMetadata)
+                                },
+                                onRemoveDownload = { downloadUtil.delete(mediaMetadata.id) },
+                            )
+                        }
+                        if (librarySong?.song?.inLibrary != null && !librarySong!!.song.isLocal) {
+                            PlayerMenuAction(icon = Icons.Rounded.LibraryAddCheck, title = R.string.remove_from_library) {
+                                database.query { toggleInLibrary(mediaMetadata.id, null) }
+                            }
+                        } else if (!mediaMetadata.isLocal) {
+                            PlayerMenuAction(icon = Icons.Rounded.LibraryAdd, title = R.string.add_to_library) {
+                                database.transaction {
+                                    insert(mediaMetadata)
+                                    toggleInLibrary(mediaMetadata.id, LocalDateTime.now())
+                                }
+                            }
+                        }
+                        if (browseArtists.isNotEmpty()) {
+                            PlayerMenuAction(
+                                icon = R.drawable.artist,
+                                title = R.string.view_artist,
+                                subtitle = browseArtists.joinToString { it.name },
+                            ) {
+                                if (browseArtists.size == 1) {
+                                    mediaMetadata.artistBrowseRoute(browseArtists[0])?.let(navController::navigate)
+                                    playerBottomSheetState.collapseSoft()
+                                    onDismiss()
+                                } else {
+                                    showSelectArtistDialog = true
+                                }
+                            }
+                        }
+                        if (albumRoute != null) {
+                            PlayerMenuAction(
+                                icon = R.drawable.album,
+                                title = R.string.view_album,
+                                subtitle = mediaMetadata.album?.title,
+                            ) {
+                                navController.navigate(albumRoute)
+                                playerBottomSheetState.collapseSoft()
+                                onDismiss()
+                            }
+                        }
+                        PlayerMenuAction(icon = Icons.Rounded.Lyrics, title = R.string.toggle_lyrics) {
+                            onDismiss()
+                            showLyrics = !showLyrics
+                        }
+                        PlayerMenuAction(
+                            icon = Icons.Rounded.Info,
+                            title = R.string.details,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ) {
+                            showDetailsDialog = true
+                        }
+                        PlayerMenuAction(
+                            icon = Icons.Rounded.Route,
+                            title = R.string.playback_path,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                        ) {
+                            showPlaybackPathDialog = true
+                        }
+                        if (mediaMetadata.localPath != null) {
+                            PlayerMenuAction(icon = Icons.Rounded.Image, title = R.string.cover_manage) {
+                                showCoverDialog = true
+                            }
+                        }
+                        PlayerMenuAction(
+                            icon = Icons.Rounded.Bedtime,
+                            title = R.string.sleep_timer,
+                            subtitle = if (sleepTimerEnabled) makeTimeString(sleepTimerTimeLeft.coerceAtLeast(0L)) else null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                        ) {
+                            if (sleepTimerEnabled) playerConnection.service.sleepTimer.clear()
+                            else showSleepTimerDialog = true
+                        }
+                        PlayerMenuAction(icon = Icons.Rounded.Equalizer, title = R.string.sound_effects) {
+                            onDismiss()
+                            playerBottomSheetState.collapseSoft()
+                            navController.navigate("settings/equalizer")
+                        }
+                        PlayerMenuAction(icon = Icons.Rounded.Tune, title = R.string.advanced) {
+                            showPitchTempoDialog = true
+                        }
+                        if (mediaMetadata.isLocal) {
+                            PlayerMenuAction(
+                                icon = Icons.Rounded.Delete,
+                                tint = MaterialTheme.colorScheme.error,
+                                title = R.string.delete,
+                                enabled = !localDeleter.isBusy,
+                            ) {
+                                showDeleteLocalDialog = true
+                            }
+                        }
+                    }
                 }
             }
-        }
-        if (browseArtists.isNotEmpty()) {
-            GridMenuItem(
-                icon = R.drawable.artist,
-                title = R.string.view_artist
-            ) {
-                if (browseArtists.size == 1) {
-                    mediaMetadata.artistBrowseRoute(browseArtists[0])?.let(navController::navigate)
-                    playerBottomSheetState.collapseSoft()
-                    onDismiss()
-                } else {
-                    showSelectArtistDialog = true
-                }
-            }
-        }
-        if (albumRoute != null) {
-            GridMenuItem(
-                icon = R.drawable.album,
-                title = R.string.view_album
-            ) {
-                navController.navigate(albumRoute)
-                playerBottomSheetState.collapseSoft()
-                onDismiss()
-            }
-        }
-
-        GridMenuItem(
-            icon = Icons.Rounded.Lyrics,
-            title = R.string.toggle_lyrics
-        ) {
-            onDismiss()
-            showLyrics = !showLyrics
-        }
-        GridMenuItem(
-            icon = Icons.Rounded.Info,
-            title = R.string.details
-        ) {
-            showDetailsDialog = true
-        }
-        GridMenuItem(
-            icon = Icons.Rounded.Route,
-            title = R.string.playback_path,
-        ) {
-            showPlaybackPathDialog = true
-        }
-        if (mediaMetadata.localPath != null) {
-            GridMenuItem(
-                icon = Icons.Rounded.Image,
-                title = R.string.cover_manage
-            ) {
-                showCoverDialog = true
-            }
-        }
-        if (mediaMetadata.isLocal) {
-            GridMenuItem(
-                icon = Icons.Rounded.Delete,
-                tint = { MaterialTheme.colorScheme.error },
-                title = R.string.delete,
-                enabled = !localDeleter.isBusy
-            ) {
-                showDeleteLocalDialog = true
-            }
-        }
-        SleepTimerGridMenu(
-            sleepTimerTimeLeft = sleepTimerTimeLeft,
-            enabled = sleepTimerEnabled
-        ) {
-            if (sleepTimerEnabled) playerConnection.service.sleepTimer.clear()
-            else showSleepTimerDialog = true
-        }
-        GridMenuItem(
-            icon = Icons.Rounded.Equalizer,
-            title = R.string.sound_effects
-        ) {
-            onDismiss()
-            playerBottomSheetState.collapseSoft()
-            navController.navigate("settings/equalizer")
-        }
-        GridMenuItem(
-            icon = Icons.Rounded.Tune,
-            title = R.string.advanced
-        ) {
-            showPitchTempoDialog = true
         }
     }
 

@@ -11,7 +11,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -395,8 +394,9 @@ class QishuiSearchClientTest {
     }
 
     @Test
-    fun leavesExistingPlatformScriptParametersUntouched() {
+    fun normalizesOtherPlatformIdsWithoutChangingPersistedParameters() {
         val original = lxJson.parseToJsonElement("""{"id":"kw_1","songmid":"1","source":"kw","raw":null}""").jsonObject
-        assertSame(original, original.toScriptMusicInfo())
+        assertEquals("1", original.toScriptMusicInfo()["id"]!!.jsonPrimitive.content)
+        assertEquals("kw_1", original["id"]!!.jsonPrimitive.content)
     }
 }

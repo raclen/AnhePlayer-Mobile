@@ -85,6 +85,7 @@ import com.dd3boh.outertune.ui.component.shimmer.TextPlaceholder
 import com.dd3boh.outertune.ui.utils.LYRIC_FONT_SIZE_STEP
 import com.dd3boh.outertune.ui.utils.MAX_LYRIC_FONT_SIZE
 import com.dd3boh.outertune.ui.utils.MIN_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.fadeRightEdge
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -641,7 +642,7 @@ private fun LyricsPlaceholder(style: LyricsStyle) {
 private data class PreviewState(val display: LyricsDisplay, val index: Int)
 
 /**
- * 封面页下方的三行歌词预览：上一句、当前句、下一句。
+ * 封面页下方的歌词预览：支持两行沉浸式预览（当前句 + 下一句，超长右侧渐隐）与经典三行预览。
  */
 @Composable
 fun LyricsPreview(
@@ -650,6 +651,8 @@ fun LyricsPreview(
     activeColor: Color,
     inactiveColor: Color,
     modifier: Modifier = Modifier,
+    lineCount: Int = 2,
+    activeFontSize: TextUnit = 15.sp,
     fontSize: TextUnit = 14.sp,
     lineHeight: TextUnit = 23.sp,
 ) {
@@ -660,6 +663,7 @@ fun LyricsPreview(
             PreviewState(display, index)
         }
     }
+    val useThreeLines = lineCount >= 3
 
     AnimatedContent(
         targetState = state,
@@ -675,34 +679,73 @@ fun LyricsPreview(
         val lines: List<Pair<String, Boolean>> = when (val d = preview.display) {
             is LyricsDisplay.Synced -> {
                 val i = preview.index
-                if (i < 0) {
-                    listOf("" to false, d.groups.firstOrNull()?.main?.text.orEmpty() to false, d.groups.getOrNull(1)?.main?.text.orEmpty() to false)
+                if (useThreeLines) {
+                    if (i < 0) {
+                        listOf("" to false, d.groups.firstOrNull()?.main?.text.orEmpty() to false, d.groups.getOrNull(1)?.main?.text.orEmpty() to false)
+                    } else {
+                        listOf(
+                            d.groups.getOrNull(i - 1)?.main?.text.orEmpty() to false,
+                            d.groups.getOrNull(i)?.main?.text.orEmpty() to true,
+                            d.groups.getOrNull(i + 1)?.main?.text.orEmpty() to false,
+                        )
+                    }
                 } else {
-                    listOf(
-                        d.groups.getOrNull(i - 1)?.main?.text.orEmpty() to false,
-                        d.groups.getOrNull(i)?.main?.text.orEmpty() to true,
-                        d.groups.getOrNull(i + 1)?.main?.text.orEmpty() to false,
-                    )
+                    if (i < 0) {
+                        listOf(
+                            d.groups.firstOrNull()?.main?.text.orEmpty() to false,
+                            d.groups.getOrNull(1)?.main?.text.orEmpty() to false,
+                        )
+                    } else {
+                        listOf(
+                            d.groups.getOrNull(i)?.main?.text.orEmpty() to true,
+                            d.groups.getOrNull(i + 1)?.main?.text.orEmpty() to false,
+                        )
+                    }
                 }
             }
 
-            is LyricsDisplay.Unsynced -> d.lines.filter { it.isNotBlank() }.take(3).map { it to false }
-            LyricsDisplay.NotFound -> listOf("" to false, stringResource(R.string.lyrics_not_found) to false)
+            is LyricsDisplay.Unsynced -> d.lines.filter { it.isNotBlank() }.take(if (useThreeLines) 3 else 2).map { it to false }
+            LyricsDisplay.NotFound -> if (useThreeLines) {
+                listOf("" to false, stringResource(R.string.lyrics_not_found) to false)
+            } else {
+                listOf(stringResource(R.string.lyrics_not_found) to false, "" to false)
+            }
             LyricsDisplay.Loading -> emptyList()
         }
-        Column(modifier = Modifier.fillMaxWidth()) {
-            repeat(3) { row ->
+        Column(
+            verticalArrangement = if (useThreeLines) Arrangement.Top else Arrangement.spacedBy(2.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            repeat(if (useThreeLines) 3 else 2) { row ->
                 val (text, highlighted) = lines.getOrNull(row) ?: ("" to false)
-                Text(
-                    text = text,
-                    color = if (highlighted) activeColor else inactiveColor,
-                    fontSize = fontSize,
-                    lineHeight = lineHeight,
-                    fontWeight = if (highlighted) FontWeight.Medium else FontWeight.Normal,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (useThreeLines) {
+                    Text(
+                        text = text,
+                        color = if (highlighted) activeColor else inactiveColor,
+                        fontSize = fontSize,
+                        lineHeight = lineHeight,
+                        fontWeight = if (highlighted) FontWeight.Medium else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    var hasOverflow by remember(text) { mutableStateOf(false) }
+                    Text(
+                        text = text,
+                        color = if (highlighted) activeColor else inactiveColor,
+                        fontSize = if (highlighted) activeFontSize else fontSize,
+                        lineHeight = lineHeight,
+                        fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
+                        onTextLayout = { hasOverflow = it.hasVisualOverflow },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(if (hasOverflow) Modifier.fadeRightEdge(24.dp) else Modifier)
+                    )
+                }
             }
         }
     }

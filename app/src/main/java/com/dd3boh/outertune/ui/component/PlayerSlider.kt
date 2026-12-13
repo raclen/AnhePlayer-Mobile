@@ -32,7 +32,9 @@ fun PlayerSliderTrack(
     sliderState: SliderState,
     modifier: Modifier = Modifier,
     colors: SliderColors = SliderDefaults.colors(),
-    trackHeight: Dp = 10.dp
+    trackHeight: Dp = 10.dp,
+    showThumb: Boolean = false,
+    thumbRadius: Dp = 4.dp,
 ) {
     val inactiveTrackColor = colors.inactiveTrackColor
     val activeTrackColor = colors.activeTrackColor
@@ -44,7 +46,7 @@ fun PlayerSliderTrack(
     Canvas(
         modifier
             .fillMaxWidth()
-            .height(trackHeight)
+            .height(maxOf(trackHeight, if (showThumb) thumbRadius * 2 else trackHeight))
     ) {
         drawTrack(
             stepsToTickFractions(sliderState.steps),
@@ -58,7 +60,9 @@ fun PlayerSliderTrack(
             activeTrackColor,
             inactiveTickColor,
             activeTickColor,
-            trackHeight
+            trackHeight,
+            showThumb,
+            thumbRadius,
         )
     }
 }
@@ -71,7 +75,9 @@ private fun DrawScope.drawTrack(
     activeTrackColor: Color,
     inactiveTickColor: Color,
     activeTickColor: Color,
-    trackHeight: Dp = 2.dp
+    trackHeight: Dp = 2.dp,
+    showThumb: Boolean = false,
+    thumbRadius: Dp = 4.dp,
 ) {
     val isRtl = layoutDirection == LayoutDirection.Rtl
     val sliderLeft = Offset(0f, center.y)
@@ -106,6 +112,14 @@ private fun DrawScope.drawTrack(
         trackStrokeWidth,
         StrokeCap.Round
     )
+
+    if (showThumb) {
+        drawCircle(
+            color = activeTrackColor,
+            center = sliderValueEnd,
+            radius = thumbRadius.toPx().coerceAtLeast(trackStrokeWidth * 0.85f),
+        )
+    }
 
     for (tick in tickFractions) {
         val outsideFraction = tick > activeRangeEnd || tick < activeRangeStart
