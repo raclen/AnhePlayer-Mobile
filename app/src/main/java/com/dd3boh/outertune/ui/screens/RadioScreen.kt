@@ -60,6 +60,7 @@ import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -128,6 +129,7 @@ import com.dd3boh.outertune.radio.RadioRecentHistory
 import com.dd3boh.outertune.radio.RadioStation
 import com.dd3boh.outertune.radio.RadioViewModel
 import com.dd3boh.outertune.radio.isRadioStationUuid
+import com.dd3boh.outertune.ui.dialog.DefaultDialog
 import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -737,6 +739,27 @@ private fun RecentRadioListScreen(
     }
     val playableStations = remember(recentItems) { recentItems.mapNotNull { it.second } }
     val now = rememberRecentClockTick(enabled = true, entries = recentEntries)
+    var confirmClear by remember { mutableStateOf(false) }
+    val modeLabel = if (isGlobalMode) "全球电台" else "国内电台"
+
+    if (confirmClear) {
+        DefaultDialog(
+            onDismiss = { confirmClear = false },
+            title = { Text("清空${modeLabel}最近播放？") },
+            buttons = {
+                TextButton(onClick = { confirmClear = false }) { Text("取消") }
+                TextButton(onClick = {
+                    viewModel.clearRecent(isGlobalMode)
+                    confirmClear = false
+                }) { Text("清空", color = MaterialTheme.colorScheme.error) }
+            },
+        ) {
+            Text(
+                "只会清除${modeLabel}的 ${recentEntries.size} 条历史记录，收藏、播放队列和其他目录不受影响。",
+                color = palette.muted,
+            )
+        }
+    }
 
     RadioPage(
         palette = palette,
@@ -746,6 +769,14 @@ private fun RecentRadioListScreen(
         navLabel = "返回电台首页",
         onBack = onBack,
         viewModel = viewModel,
+        actions = {
+            if (recentEntries.isNotEmpty()) {
+                TextButton(onClick = { confirmClear = true }) {
+                    Icon(Icons.Rounded.Delete, null, tint = palette.accent)
+                    Text("清空", Modifier.padding(start = 4.dp), color = palette.accent)
+                }
+            }
+        },
     ) { modifier, layout ->
         val stationColumns = if (layout.isWide) 2 else 1
         LazyColumn(
@@ -796,6 +827,7 @@ private fun RecentRadioListScreen(
                                         viewModel.toggleFavorite(targetStation)
                                     }
                                 },
+                                onRemove = { viewModel.removeRecent(entry.station.stationUuid, isGlobalMode) },
                             )
                         }
                         repeat(stationColumns - row.size) {
@@ -1064,6 +1096,7 @@ private fun StationListRow(
     modifier: Modifier = Modifier,
     onPlay: () -> Unit,
     onFavorite: () -> Unit,
+    onRemove: (() -> Unit)? = null,
 ) {
     Row(
         modifier.fillMaxWidth().clip(tileShape)
@@ -1080,6 +1113,11 @@ private fun StationListRow(
             subtitle?.takeIf { it.isNotBlank() }?.let {
                 Text(it, color = palette.muted, style = MaterialTheme.typography.bodySmall,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (onRemove != null) {
+            IconButton(onClick = onRemove) {
+                Icon(Icons.Rounded.Close, "从最近播放移除", tint = palette.muted)
             }
         }
         FavoriteIcon(isFavorite, palette.accent, onFavorite)

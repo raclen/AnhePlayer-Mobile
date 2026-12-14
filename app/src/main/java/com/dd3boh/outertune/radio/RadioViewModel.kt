@@ -387,6 +387,31 @@ internal class RadioViewModel @Inject constructor(
         }
     }
 
+    fun removeRecent(stationUuid: String, isGlobal: Boolean) {
+        if (stationUuid.isBlank()) return
+        viewModelScope.launch {
+            context.dataStore.edit { prefs ->
+                val key = if (isGlobal) GlobalRadioRecentHistoryKey else RadioRecentHistoryKey
+                val next = if (isGlobal) {
+                    RadioRecentHistory.removeGlobal(prefs[key], stationUuid)
+                } else {
+                    RadioRecentHistory.remove(prefs[key], stationUuid)
+                }
+                // 最后一条被删除时移除键，避免空字符串继续参与偏好恢复。
+                if (next == null) prefs.remove(key) else prefs[key] = next
+            }
+        }
+    }
+
+    fun clearRecent(isGlobal: Boolean) {
+        viewModelScope.launch {
+            context.dataStore.edit { prefs ->
+                // 国内与全球历史分键保存，这里只清当前目录，不触碰收藏或播放队列。
+                prefs.remove(if (isGlobal) GlobalRadioRecentHistoryKey else RadioRecentHistoryKey)
+            }
+        }
+    }
+
     override fun onCleared() {
         if (RadioPlayerManager.onSkipNext === skipNext) RadioPlayerManager.onSkipNext = null
         if (RadioPlayerManager.onSkipPrevious === skipPrevious) RadioPlayerManager.onSkipPrevious = null

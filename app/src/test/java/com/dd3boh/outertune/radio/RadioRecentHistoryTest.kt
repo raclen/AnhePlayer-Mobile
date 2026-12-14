@@ -58,6 +58,49 @@ class RadioRecentHistoryTest {
         assertEquals((12 downTo 3).map { globalStation(it).stationUuid }, globalIds(encoded))
     }
 
+    @Test
+    fun removingOneEntryKeepsTheOtherEntriesAndPlayedAt() {
+        val encoded = RadioRecentHistory.record(
+            RadioRecentHistory.record(RadioRecentHistory.record(null, station(1), 100), station(2), 200),
+            station(3),
+            300,
+        )
+        val removed = RadioRecentHistory.remove(encoded, station(2).stationUuid)
+        assertEquals(listOf(station(3).stationUuid, station(1).stationUuid), ids(removed))
+        assertEquals(listOf(300L, 100L), RadioRecentHistory.restore(removed).map { it.playedAt })
+    }
+
+    @Test
+    fun removingMissingEntryLeavesHistoryUnchanged() {
+        val encoded = checkNotNull(
+            RadioRecentHistory.record(RadioRecentHistory.record(null, station(1), 100), station(2), 200)
+        )
+        assertEquals(encoded, RadioRecentHistory.remove(encoded, station(3).stationUuid))
+        assertNull(RadioRecentHistory.remove(null, station(3).stationUuid))
+    }
+
+    @Test
+    fun removingLastEntryClearsTheStoredValue() {
+        val encoded = checkNotNull(RadioRecentHistory.record(null, station(1), 100))
+        assertNull(RadioRecentHistory.remove(encoded, station(1).stationUuid))
+    }
+
+    @Test
+    fun globalRemovalDoesNotChangeDomesticHistory() {
+        val domestic = checkNotNull(RadioRecentHistory.record(null, station(1), 100))
+        val global = checkNotNull(
+            RadioRecentHistory.recordGlobal(
+                RadioRecentHistory.recordGlobal(null, globalStation(1), 200),
+                globalStation(2),
+                300,
+            )
+        )
+        val removed = RadioRecentHistory.removeGlobal(global, globalStation(1).stationUuid)
+        assertEquals(listOf(globalStation(2).stationUuid), globalIds(removed))
+        assertEquals(domestic, RadioRecentHistory.removeGlobal(domestic, station(1).stationUuid))
+        assertEquals(listOf(station(1).stationUuid), ids(domestic))
+    }
+
     private fun ids(encoded: String?) = RadioRecentHistory.restore(encoded).map { it.station.stationUuid }
 
     private fun globalIds(encoded: String?) = RadioRecentHistory.restoreGlobal(encoded).map { it.station.stationUuid }

@@ -58,12 +58,28 @@ internal object RadioRecentHistory {
         return json.encodeToString(entries)
     }
 
+    fun remove(encoded: String?, stationUuid: String): String? =
+        removeEntry(restore(encoded), encoded, stationUuid)
+
+    fun removeGlobal(encoded: String?, stationUuid: String): String? =
+        removeEntry(restoreGlobal(encoded), encoded, stationUuid)
+
     fun resolveGlobalForPlayback(station: RadioStation, favorites: List<RadioStation>): RadioStation? {
         if (!station.stationUuid.isRadioStationUuid()) return null
         val matchedFavorite = favorites.firstOrNull {
             it.stationUuid == station.stationUuid && RadioBrowserClient.canPlayGlobal(it)
         }
         return matchedFavorite ?: station.copy(requiresStreamLookup = true, lastCheckOk = 1)
+    }
+
+    private fun removeEntry(entries: List<Entry>, encoded: String?, stationUuid: String): String? {
+        val remaining = entries.filterNot { it.station.stationUuid == stationUuid }
+        return when {
+            remaining.size == entries.size -> encoded
+            remaining.isEmpty() -> null
+            // 只删除目标记录，其余记录的展示快照与播放时间保持不变。
+            else -> json.encodeToString(remaining)
+        }
     }
 
     private fun snapshot(station: RadioStation): RadioStation? = when {
