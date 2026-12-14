@@ -64,7 +64,7 @@ class MenuState @OptIn(ExperimentalMaterial3Api::class) constructor(
         private set
 
     @OptIn(ExperimentalMaterial3Api::class)
-    fun show(playerMenu: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    fun show(playerMenu: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
         presentationId++
         this.content = content
         isPlayerMenu = playerMenu
@@ -110,7 +110,7 @@ fun BottomSheetMenu(
         val sheetBg = if (background != Color.Transparent) background else AppStyle.surfaces.sheetBackground
 
         if (state.isPlayerMenu) {
-            // 播放器菜单一次滑到限定高度，不停在半展开状态，也不能拖成全屏。
+            // 所有对象操作菜单一次滑到限定高度，统一展开、拖柄和收起动画。
             val playerSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             val presentationId = state.presentationId
             val playerSheetMaxWidth = if (isWideLandscape) 680.dp else 560.dp

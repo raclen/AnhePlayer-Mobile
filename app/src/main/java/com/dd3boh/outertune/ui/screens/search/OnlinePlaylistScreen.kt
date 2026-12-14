@@ -1,44 +1,49 @@
 package com.dd3boh.outertune.ui.screens.search
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,15 +56,23 @@ import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.LocalSnackbarHostState
 import com.dd3boh.outertune.constants.AppBarHeight
 import com.dd3boh.outertune.constants.SwipeToQueueKey
-import com.dd3boh.outertune.constants.TopBarInsets
+import com.dd3boh.outertune.extensions.toMediaItem
 import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.ui.component.AdaptiveGlassBackdropBox
 import com.dd3boh.outertune.ui.component.AdaptiveTopBar
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
-import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.screens.Screens
+import com.dd3boh.outertune.ui.screens.online.MusicZoneEmptyCard
+import com.dd3boh.outertune.ui.screens.online.MusicZoneErrorRow
+import com.dd3boh.outertune.ui.screens.online.SaltSoftBadge
+import com.dd3boh.outertune.ui.screens.online.SaltZoneSongRow
+import com.dd3boh.outertune.ui.theme.AppStyle
+import com.dd3boh.outertune.ui.theme.SaltIconActionButton
 import com.dd3boh.outertune.ui.theme.SaltPrimaryActionButton
+import com.dd3boh.outertune.ui.theme.SaltSecondaryActionButton
+import com.dd3boh.outertune.ui.theme.SaltSectionTitle
+import com.dd3boh.outertune.ui.theme.SaltSoftHeroCard
 import com.dd3boh.outertune.ui.utils.LandscapeDetailSplit
 import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
 import com.dd3boh.outertune.ui.utils.isLandscapeTwoPane
@@ -83,9 +96,24 @@ fun OnlinePlaylistScreen(
     val swipeEnabled by rememberPreference(SwipeToQueueKey, true)
     val snackbarHostState = LocalSnackbarHostState.current
     val play: (Int) -> Unit = { index ->
-        if (index in state.songs.indices) playerConnection.playQueue(ListQueue(
-            title = "$displayTitle（已加载歌曲）", items = state.songs, startIndex = index,
-        ), replace = true)
+        if (index in state.songs.indices) playerConnection.playQueue(
+            ListQueue(
+                title = "$displayTitle（已加载歌曲）",
+                items = state.songs,
+                startIndex = index,
+            ),
+            replace = true,
+        )
+    }
+    val playShuffle: () -> Unit = {
+        if (state.songs.isNotEmpty()) playerConnection.playQueue(
+            ListQueue(
+                title = "$displayTitle（随机）",
+                items = state.songs.shuffled(),
+                startIndex = 0,
+            ),
+            replace = true,
+        )
     }
     val scope = rememberCoroutineScope()
     // 点「播放全部」时才补齐剩余分页，单曲点击仍只播放已加载歌曲。
@@ -96,9 +124,14 @@ fun OnlinePlaylistScreen(
                 snackbarHostState.showSnackbar("当前列表为空，无法播放")
                 return@launch
             }
-            playerConnection.playQueue(ListQueue(
-                title = displayTitle, items = outcome.songs, startIndex = 0,
-            ), replace = true)
+            playerConnection.playQueue(
+                ListQueue(
+                    title = displayTitle,
+                    items = outcome.songs,
+                    startIndex = 0,
+                ),
+                replace = true,
+            )
             outcome.notice?.let { snackbarHostState.showSnackbar(it) }
         }
     }
@@ -123,11 +156,30 @@ fun OnlinePlaylistScreen(
                     scrollBehavior = scrollBehavior,
                     onBackLongClick = null,
                 )
-                SnackbarHost(hostState = snackbarHostState, modifier = Modifier.windowInsetsPadding(LocalPlayerAwareWindowInsets.current).align(Alignment.BottomCenter))
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .windowInsetsPadding(LocalPlayerAwareWindowInsets.current)
+                        .align(Alignment.BottomCenter),
+                )
             }
         ) {
             if (viewModel.isAccountPlaylist) {
-                AccountPlaylistContent(viewModel, state, scrollBehavior, activeMetadata?.id, isPlaying, swipeEnabled, play)
+                AccountPlaylistContent(
+                    viewModel = viewModel,
+                    state = state,
+                    displayTitle = displayTitle,
+                    scrollBehavior = scrollBehavior,
+                    activeId = activeMetadata?.id,
+                    isPlaying = isPlaying,
+                    swipeEnabled = swipeEnabled,
+                    onSelectSong = { index ->
+                        if (activeMetadata?.id == state.songs[index].id) playerConnection.player.togglePlayPause()
+                        else play(index)
+                    },
+                    onPlayAll = { play(0) },
+                    onShufflePlay = playShuffle,
+                )
             } else {
                 PublicPlaylistContent(
                     viewModel = viewModel,
@@ -154,11 +206,14 @@ fun OnlinePlaylistScreen(
 private fun AccountPlaylistContent(
     viewModel: OnlinePlaylistViewModel,
     state: OnlinePlaylistState,
+    displayTitle: String,
     scrollBehavior: TopAppBarScrollBehavior,
     activeId: String?,
     isPlaying: Boolean,
     swipeEnabled: Boolean,
-    play: (Int) -> Unit,
+    onSelectSong: (Int) -> Unit,
+    onPlayAll: () -> Unit,
+    onShufflePlay: () -> Unit,
 ) {
     val snackbarHostState = LocalSnackbarHostState.current
     val listState = rememberLazyListState()
@@ -168,91 +223,181 @@ private fun AccountPlaylistContent(
         onLoadMore = viewModel::loadMore,
     )
 
+    val colors = MaterialTheme.colorScheme
+    val fallbackCover = state.songs.firstOrNull { !it.thumbnailUrl.isNullOrBlank() }?.thumbnailUrl
+    val resolvedCover = viewModel.coverUrl ?: fallbackCover
+
     val headerContent: @Composable (Modifier) -> Unit = { headerModifier ->
-        Column(
-            headerModifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.fillMaxWidth(),
+        SaltSoftHeroCard(modifier = headerModifier) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                viewModel.coverUrl?.let { cover ->
-                    AsyncImage(
-                        model = cover,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(84.dp)
-                            .clip(RoundedCornerShape(12.dp)),
-                    )
-                }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(
-                        text = viewModel.title,
-                        fontSize = 17.sp,
-                        lineHeight = 22.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val metaLine = listOf(viewModel.sourceLabel, viewModel.subtitle)
-                        .filter(String::isNotBlank)
-                        .joinToString(" · ")
-                    if (metaLine.isNotBlank()) {
+                    Surface(
+                        modifier = Modifier.size(82.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = colors.primary.copy(alpha = 0.12f),
+                        border = AppStyle.hairlineBorder,
+                        shadowElevation = 0.dp,
+                        tonalElevation = 0.dp,
+                    ) {
+                        if (!resolvedCover.isNullOrBlank()) {
+                            AsyncImage(
+                                model = resolvedCover,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(
+                                                colors.primary.copy(alpha = 0.85f),
+                                                lerp(colors.primary, Color(0xFF14151D), 0.36f),
+                                            )
+                                        )
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                                    contentDescription = null,
+                                    tint = colors.onPrimary,
+                                    modifier = Modifier.size(34.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        if (viewModel.sourceLabel.isNotBlank()) {
+                            SaltSoftBadge(text = viewModel.sourceLabel)
+                        }
+                        Text(
+                            text = displayTitle,
+                            fontSize = 17.sp,
+                            lineHeight = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val countSummary = "已加载 ${state.songs.size} 首${if (state.hasMore) " · 下滑可加载更多" else ""}"
+                        val metaLine = listOf(viewModel.subtitle, countSummary)
+                            .filter(String::isNotBlank)
+                            .joinToString(" · ")
                         Text(
                             text = metaLine,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = colors.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                }
+
+                if (viewModel.description.isNotBlank()) {
                     Text(
-                        text = "已加载 ${state.songs.size} 首${if (state.hasMore) "，可继续加载" else ""}",
+                        text = viewModel.description,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-            }
-            if (viewModel.description.isNotBlank()) {
-                Text(
-                    text = viewModel.description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            SaltPrimaryActionButton(
-                onClick = { play(0) },
-                enabled = state.songs.isNotEmpty(),
-            ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                Text("播放全部")
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SaltPrimaryActionButton(
+                        onClick = onPlayAll,
+                        enabled = state.songs.isNotEmpty(),
+                        height = 36.dp,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Text("全部播放", maxLines = 1)
+                    }
+
+                    SaltIconActionButton(
+                        onClick = onShufflePlay,
+                        enabled = state.songs.isNotEmpty(),
+                        size = 36.dp,
+                    ) {
+                        Icon(Icons.Rounded.Shuffle, contentDescription = "随机播放", modifier = Modifier.size(17.dp))
+                    }
+                }
             }
         }
     }
 
     val songList: @Composable (PaddingValues, Boolean) -> Unit = { contentPadding, includeHeader ->
+        val direction = LocalLayoutDirection.current
+        val padded = PaddingValues(
+            start = contentPadding.calculateStartPadding(direction) + 12.dp,
+            end = contentPadding.calculateEndPadding(direction) + 12.dp,
+            top = contentPadding.calculateTopPadding() + 8.dp,
+            bottom = contentPadding.calculateBottomPadding() + 16.dp,
+        )
         Box(Modifier.fillMaxSize()) {
-            LazyColumn(state = listState, contentPadding = contentPadding) {
+            LazyColumn(
+                state = listState,
+                contentPadding = padded,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
                 if (includeHeader) {
-                    item(key = "header") { headerContent(Modifier) }
-                }
-                itemsIndexed(state.songs, key = { index, _ -> index }) { index, song ->
-                    OnlineSongRow(song, activeId, isPlaying, swipeEnabled, snackbarHostState, index = index + 1) {
-                        play(index)
+                    item(key = "header") {
+                        headerContent(Modifier.padding(bottom = 6.dp))
                     }
                 }
+                if (state.songs.isNotEmpty()) {
+                    item(key = "songs_heading") {
+                        SaltSectionTitle(
+                            title = "歌曲列表 (${state.songs.size}${if (state.hasMore) "+" else ""})",
+                            modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+                        )
+                    }
+                }
+                itemsIndexed(state.songs, key = { index, _ -> index }) { index, song ->
+                    val isCurrent = activeId == song.id
+                    val artistText = remember(song.artists, song.album) {
+                        val artists = song.artists.joinToString(" / ") { it.name }
+                        val album = song.album?.title.orEmpty()
+                        listOf(artists, album).filter { it.isNotBlank() }.joinToString(" · ")
+                    }
+                    SaltZoneSongRow(
+                        mediaItem = remember(song) { song.toMediaItem() },
+                        title = song.title,
+                        subtitle = artistText,
+                        thumbnailUrl = song.thumbnailUrl,
+                        durationSeconds = song.duration,
+                        isActive = isCurrent,
+                        isPlaying = isCurrent && isPlaying,
+                        swipeEnabled = swipeEnabled,
+                        snackbarHostState = snackbarHostState,
+                        index = index + 1,
+                        onClick = { onSelectSong(index) },
+                    )
+                }
                 if (state.page > 0 && state.songs.isEmpty() && !state.loading && state.error == null) {
-                    item(key = "empty") { Text("歌单暂无歌曲", Modifier.padding(16.dp)) }
+                    item(key = "empty") {
+                        MusicZoneEmptyCard("歌单暂无歌曲")
+                    }
                 }
                 item(key = "footer") {
                     OnlineDetailFooter(
@@ -275,9 +420,9 @@ private fun AccountPlaylistContent(
         if (isLandscapeTwoPane()) {
             LandscapeDetailSplit(
                 insetsPadding = insetsPadding,
-                leftWeight = 0.32f,
+                leftWeight = 0.34f,
                 leftContent = {
-                    headerContent(Modifier)
+                    headerContent(Modifier.padding(horizontal = 4.dp))
                 },
                 rightContent = { listPadding ->
                     songList(listPadding, false)
@@ -303,7 +448,7 @@ internal fun OnlineDetailFooter(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(16.dp),
+            .padding(horizontal = 4.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (page > 0 && showPageSummary) {
@@ -311,35 +456,40 @@ internal fun OnlineDetailFooter(
                 text = "已加载第 $page 页 · $loadedCount 首",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
             )
         }
         when {
             loading -> {
                 LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text("正在加载…", style = MaterialTheme.typography.bodySmall)
+                Text(
+                    "正在加载…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
             }
             error != null -> {
-                Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                if (canRetry) OutlinedButton(
-                    onClick = onMore,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                ) {
-                    Text("重试")
+                if (canRetry) {
+                    MusicZoneErrorRow(error, onRetry = onMore)
+                } else {
+                    MusicZoneEmptyCard(error)
                 }
             }
             hasMore -> {
-                OutlinedButton(
+                SaltSecondaryActionButton(
                     onClick = onMore,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("加载更多")
                 }
             }
-            page > 0 -> {
+            page > 0 && loadedCount > 0 -> {
                 Text(
                     "列表已加载完",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }
         }

@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -51,6 +52,7 @@ import androidx.compose.ui.util.fastSumBy
 import androidx.navigation.NavController
 import com.dd3boh.outertune.LocalDatabase
 import com.dd3boh.outertune.LocalDownloadUtil
+import com.dd3boh.outertune.LocalMenuState
 import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.ListThumbnailSize
@@ -94,6 +96,7 @@ fun SongMenu(
     event: Event? = null,
     navController: NavController,
     onDismiss: () -> Unit,
+    usePlayerMenuStyle: Boolean = true,
 ) {
     val context = LocalContext.current
     val database = LocalDatabase.current
@@ -103,7 +106,9 @@ fun SongMenu(
     val playerConnection = LocalPlayerConnection.current ?: return
     val queueBoard by playerConnection.queueBoard.collectAsState()
 
-    val song = originalSong
+    val song = if (usePlayerMenuStyle) {
+        database.song(originalSong.id).collectAsState(initial = originalSong).value ?: originalSong
+    } else originalSong
     val mediaMetadata = song.toMediaMetadata()
     val browseArtists = mediaMetadata.artists.filter { mediaMetadata.artistBrowseRoute(it) != null }
     val albumRoute = mediaMetadata.albumBrowseRoute()
@@ -144,53 +149,54 @@ fun SongMenu(
         }
     }
 
-    ListItem(
-        title = song.song.title,
-        subtitle = joinByBullet(
-            song.artists.joinToString { it.name },
-            makeTimeString(song.song.duration * 1000L)
-        ),
-        thumbnailContent = {
-            val px = (ListThumbnailSize.value * density.density).roundToInt()
-            CoverImage(
-                model = song.song.getThumbnailModel(px, px),
-                contentDescription = null,
-                modifier = Modifier
-                    .size(ListThumbnailSize)
-                    .clip(RoundedCornerShape(ThumbnailCornerRadius))
-            )
-        },
-        trailingContent = {
-            IconButton(
-                onClick = {
-                    val s = song.song.toggleLike()
-                    database.query {
-                        update(s)
-                    }
-
-                }
-            ) {
-                Icon(
-                    painter = painterResource(if (song.song.liked) R.drawable.favorite else R.drawable.favorite_border),
-                    tint = if (song.song.liked) MaterialTheme.colorScheme.error else LocalContentColor.current,
-                    contentDescription = null
+    if (!usePlayerMenuStyle) {
+        ListItem(
+            title = song.song.title,
+            subtitle = joinByBullet(
+                song.artists.joinToString { it.name },
+                makeTimeString(song.song.duration * 1000L)
+            ),
+            thumbnailContent = {
+                val px = (ListThumbnailSize.value * density.density).roundToInt()
+                CoverImage(
+                    model = song.song.getThumbnailModel(px, px),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(ListThumbnailSize)
+                        .clip(RoundedCornerShape(ThumbnailCornerRadius))
                 )
+            },
+            trailingContent = {
+                IconButton(
+                    onClick = {
+                        val s = song.song.toggleLike()
+                        database.query {
+                            update(s)
+                        }
+                    }
+                ) {
+                    Icon(
+                        painter = painterResource(if (song.song.liked) R.drawable.favorite else R.drawable.favorite_border),
+                        tint = if (song.song.liked) MaterialTheme.colorScheme.error else LocalContentColor.current,
+                        contentDescription = null
+                    )
+                }
             }
-        }
-    )
+        )
 
-    HorizontalDivider(
-        thickness = androidx.compose.ui.unit.Dp.Hairline,
-        color = com.dd3boh.outertune.ui.theme.AppStyle.surfaces.hairlineColor,
-    )
+        HorizontalDivider(
+            thickness = androidx.compose.ui.unit.Dp.Hairline,
+            color = com.dd3boh.outertune.ui.theme.AppStyle.surfaces.hairlineColor,
+        )
+    }
 
     val canManageCover = song.song.localPath != null
     // 本地操作的数量会随专辑、音乐人以及入口变化；在线菜单沿用自适应列数。
     val localActionCount = if (song.song.isLocal) {
         7 + listOf(browseArtists.isNotEmpty(), albumRoute != null, playlistSong != null, event != null, canManageCover).count { it }
     } else null
-    SongActionGrid(localActionCount) {
-        GridMenuItem(
+    val actions = SongMenuActions().apply {
+        action(
             icon = Icons.Rounded.PlayArrow,
             title = R.string.play
         ) {
@@ -202,26 +208,26 @@ fun SongMenu(
             )
             onDismiss()
         }
-        GridMenuItem(
+        action(
             icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
             title = R.string.play_next
         ) {
             onDismiss()
             playerConnection.enqueueNext(song.toMediaItem())
         }
-        GridMenuItem(
+        action(
             icon = Icons.Rounded.Edit,
             title = R.string.edit
         ) {
             showEditDialog = true
         }
-        GridMenuItem(
+        action(
             icon = Icons.AutoMirrored.Rounded.QueueMusic,
             title = R.string.add_to_queue
         ) {
             showChooseQueueDialog = true
         }
-        GridMenuItem(
+        action(
             icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
             title = R.string.add_to_playlist
         ) {
@@ -229,7 +235,7 @@ fun SongMenu(
         }
 
         if (playlistSong != null) {
-            GridMenuItem(
+            action(
                 icon = Icons.Rounded.PlaylistRemove,
                 title = R.string.remove_from_playlist
             ) {
@@ -243,13 +249,14 @@ fun SongMenu(
         }
 
         if (KugouLxDownloadAdapter.isConceptSong(mediaMetadata)) {
-            LxDownloadGridMenu(
+            downloadAction(
                 localDateTime = lxDownload,
+                viaLx = true,
                 onDownload = { downloadUtil.downloadViaLx(mediaMetadata) },
                 onRemoveDownload = { lxDownloadId?.let(downloadUtil::delete) },
             )
         } else if (com.dd3boh.outertune.source.SourceCapabilities.canDownload(mediaMetadata))
-            DownloadGridMenu(
+            downloadAction(
                 localDateTime = download,
                 onDownload = {
                     downloadUtil.download(song.toMediaMetadata())
@@ -265,7 +272,7 @@ fun SongMenu(
 
 
         if (browseArtists.isNotEmpty()) {
-            GridMenuItem(
+            action(
                 icon = R.drawable.artist,
                 title = R.string.view_artist
             ) {
@@ -278,7 +285,7 @@ fun SongMenu(
             }
         }
         if (albumRoute != null) {
-            GridMenuItem(
+            action(
                 icon = Icons.Rounded.Album,
                 title = R.string.view_album
             ) {
@@ -286,14 +293,14 @@ fun SongMenu(
                 navController.navigate(albumRoute)
             }
         }
-        GridMenuItem(
+        action(
             icon = Icons.Rounded.Info,
             title = R.string.details
         ) {
             showDetailsDialog = true
         }
         if (canManageCover) {
-            GridMenuItem(
+            action(
                 icon = Icons.Rounded.Image,
                 title = R.string.cover_manage
             ) {
@@ -301,7 +308,7 @@ fun SongMenu(
             }
         }
         if (song.song.isLocal) {
-            GridMenuItem(
+            action(
                 icon = Icons.Rounded.Delete,
                 tint = { MaterialTheme.colorScheme.error },
                 title = R.string.delete,
@@ -312,7 +319,7 @@ fun SongMenu(
         }
         if (!song.song.isLocal) {
             if (song.song.inLibrary == null) {
-                GridMenuItem(
+                action(
                     icon = Icons.Rounded.LibraryAdd,
                     title = R.string.add_to_library
                 ) {
@@ -321,7 +328,7 @@ fun SongMenu(
                     }
                 }
             } else {
-                GridMenuItem(
+                action(
                     icon = Icons.Rounded.LibraryAddCheck,
                     title = R.string.remove_from_library
                 ) {
@@ -332,7 +339,7 @@ fun SongMenu(
             }
         }
         if (event != null) {
-            GridMenuItem(
+            action(
                 icon = Icons.Rounded.Delete,
                 title = R.string.remove_from_history
             ) {
@@ -341,6 +348,39 @@ fun SongMenu(
                     delete(event)
                 }
             }
+        }
+    }
+
+    if (usePlayerMenuStyle) {
+        val configuration = LocalConfiguration.current
+        val isWideLandscape = configuration.screenWidthDp >= 600 &&
+            configuration.screenWidthDp > configuration.screenHeightDp
+        val actionEntries = actions.playerEntries(isWideLandscape)
+        PlayerMenuLayout(
+            mediaMetadata = mediaMetadata,
+            isWideLandscape = isWideLandscape,
+            actionEntries = actionEntries,
+            onDismiss = onDismiss,
+            songContent = {
+                item {
+                    PlayerMenuSongCard(mediaMetadata, compact = isWideLandscape) {
+                        IconButton(
+                            onClick = { database.query { update(song.song.toggleLike()) } },
+                            enabled = !LocalMenuState.current.isDismissing,
+                        ) {
+                            Icon(
+                                painter = painterResource(if (song.song.liked) R.drawable.favorite else R.drawable.favorite_border),
+                                tint = if (song.song.liked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                contentDescription = stringResource(R.string.action_like),
+                            )
+                        }
+                    }
+                }
+            },
+        )
+    } else {
+        SongActionGrid(localActionCount) {
+            actions.entries.forEach { entry -> entry.gridContent(this) }
         }
     }
 

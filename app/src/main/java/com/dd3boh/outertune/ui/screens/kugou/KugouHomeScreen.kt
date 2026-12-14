@@ -186,11 +186,14 @@ fun KugouHomeScreen(
                     Surface(
                         onClick = { navController.navigate("kugou/search") },
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                        shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shape = CircleShape,
+                        color = com.dd3boh.outertune.ui.theme.AppStyle.surfaces.cardBackground,
+                        border = com.dd3boh.outertune.ui.theme.AppStyle.hairlineBorder,
+                        shadowElevation = 0.dp,
+                        tonalElevation = 0.dp,
                     ) {
-                        Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Search, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(Modifier.heightIn(min = 46.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Search, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                             Text("搜索歌曲、歌手、歌单", Modifier.weight(1f).padding(start = 9.dp), fontSize = 14.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }

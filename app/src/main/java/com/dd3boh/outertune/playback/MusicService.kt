@@ -85,7 +85,9 @@ import com.dd3boh.outertune.constants.AutoLoadMoreKey
 import com.dd3boh.outertune.constants.ENABLE_FFMETADATAEX
 import com.dd3boh.outertune.constants.KeepAliveKey
 import com.dd3boh.outertune.constants.KugouPlaybackQualityKey
+import com.dd3boh.outertune.constants.DEFAULT_LX_AUTO_SWITCH_SOURCE
 import com.dd3boh.outertune.constants.LxActiveSourceIdKey
+import com.dd3boh.outertune.constants.LxAutoSwitchSourceKey
 import com.dd3boh.outertune.constants.LxSourceListKey
 import com.dd3boh.outertune.constants.LxSourceSelectionRevisionKey
 import com.dd3boh.outertune.constants.MAX_PLAYER_CONSECUTIVE_ERR
@@ -139,6 +141,7 @@ import com.dd3boh.outertune.source.lx.LxPlaybackSourceRecoveryClient
 import com.dd3boh.outertune.source.lx.LxSearchClient
 import com.dd3boh.outertune.source.lx.LxSourceItem
 import com.dd3boh.outertune.source.lx.LxSourceRuntime
+import com.dd3boh.outertune.source.lx.LxSourceSelection
 import com.dd3boh.outertune.utils.AppLogManager
 import com.dd3boh.outertune.utils.CoilBitmapLoader
 import com.dd3boh.outertune.utils.NetworkConnectivityObserver
@@ -304,6 +307,8 @@ class MusicService : MediaLibraryService(),
         var selectionJob: Job? = null
     }
     private val sourceRecoveryGuard = PlaybackRecoveryGuard<MusicTarget>(90_000L)
+    private var autoSwitchSource = DEFAULT_LX_AUTO_SWITCH_SOURCE
+    private var autoSwitchJob: Job? = null
     private var sourceRecovery: SourceRecoveryAttempt? = null
     private var sourceRecoveryJob: Job? = null
     private var sourceRecoveryDeadlineJob: Job? = null
@@ -407,6 +412,7 @@ class MusicService : MediaLibraryService(),
         isGaplessOffloadAllowed = dataStore.get(AudioGaplessOffloadKey, false)
         playerVolume.value = dataStore.get(PlayerVolumeKey, 1f).coerceIn(0f, 1f)
         val initialFadeEnabled = dataStore.get(AudioFadeEnabledKey, AudioFadeMath.DEFAULT_ENABLED)
+        autoSwitchSource = dataStore.get(LxAutoSwitchSourceKey, DEFAULT_LX_AUTO_SWITCH_SOURCE)
         val initialFadeDurationMs = dataStore.get(AudioFadeDurationMsKey, AudioFadeMath.DEFAULT_DURATION_MS)
         val handleAudioFocus = handlesAudioFocus()
 
@@ -523,6 +529,13 @@ class MusicService : MediaLibraryService(),
                 runCatching { controllerFuture.get() }
             }
         }, MoreExecutors.directExecutor())
+
+        autoSwitchJob = scope.launch {
+            dataStore.data.map { LxSourceSelection.autoSwitchEnabled(it) }.distinctUntilChanged().collect { enabled ->
+                autoSwitchSource = enabled
+                if (!enabled) sourceRecovery?.let(::stopPendingSourceRecovery)
+            }
+        }
 
         connectivityManager = getSystemService()!!
         connectivityObserver = NetworkConnectivityObserver(this, defaultNetworkOnly = true)
@@ -1212,6 +1225,18 @@ class MusicService : MediaLibraryService(),
         waitingForNetworkConnection.value = false
     }
 
+    private fun stopPendingSourceRecovery(recovery: SourceRecoveryAttempt) {
+        if (sourceRecovery !== recovery) return
+        // 已起播的音频仍需使用原来的字节路由，不因关闭开关而中断。
+        val stopLoading = !recovery.confirmedPlayback && recovery.ownsCurrentPlayback()
+        cancelSourceRecovery(clearRoutes = stopLoading)
+        if (stopLoading) {
+            cancelMusicWatchdog()
+            player.stop()
+            player.pause()
+        }
+    }
+
     private fun cancelSourceRecovery(clearRoutes: Boolean = false) {
         sourceRecoveryGuard.invalidate()
         sourceRecovery?.promotionJob?.cancel()
@@ -1240,6 +1265,7 @@ class MusicService : MediaLibraryService(),
 
     /** 原曲失败后先耗尽同脚本的平台，再尝试其他已导入脚本；不改原队列条目。 */
     private fun startSourceRecovery(target: MusicTarget, error: PlaybackException): Boolean {
+        if (!autoSwitchSource) return false
         val song = player.currentMetadata ?: return false
         if (song.isLocal || song.localPath != null || !SourceCapabilities.isLx(song.source) ||
             !target.usesOnlineStream() || !player.playWhenReady || playbackHandoff.isRadioSelected ||
@@ -1311,8 +1337,7 @@ class MusicService : MediaLibraryService(),
             sourceRecoveryJob = null
             val snapshot = active.snapshot
             if (snapshot == null || !LxSourceRuntime.isSnapshotCurrent(snapshot)) {
-                cancelSourceRecovery(clearRoutes = true)
-                cancelMusicWatchdog()
+                stopPendingSourceRecovery(active)
                 return@launch
             }
             observeRecoverySourceSelection(active)
@@ -1427,10 +1452,7 @@ class MusicService : MediaLibraryService(),
                     if (!recovery.promotingDefault && sourceRecovery === recovery &&
                         !LxSourceRuntime.isSnapshotCurrent(snapshot)) {
                         // 手动改源作废未确认的加载；已经起播的音频不因设置变化中断。
-                        val wasLoading = !recovery.confirmedPlayback
-                        if (wasLoading) player.stop()
-                        cancelSourceRecovery(clearRoutes = wasLoading)
-                        if (wasLoading) cancelMusicWatchdog()
+                        stopPendingSourceRecovery(recovery)
                     }
                 }
         }
@@ -2088,6 +2110,7 @@ class MusicService : MediaLibraryService(),
 
     override fun onDestroy() {
         Log.i(TAG, "Terminating MusicService.")
+        autoSwitchJob?.cancel()
         playbackHandoff.onRadioSelected = null
         playbackPathTracker.clear()
         cancelSourceRecovery(clearRoutes = true)

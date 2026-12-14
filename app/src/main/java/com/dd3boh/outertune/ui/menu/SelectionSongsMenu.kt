@@ -1,10 +1,6 @@
 package com.dd3boh.outertune.ui.menu
 
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBars
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
@@ -28,6 +24,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.media3.exoplayer.offline.Download
@@ -113,15 +111,8 @@ fun SelectionMediaMetadataMenu(
     }
 
 
-    GridMenu(
-        contentPadding = PaddingValues(
-            start = 8.dp,
-            top = 8.dp,
-            end = 8.dp,
-            bottom = 8.dp + WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
-        )
-    ) {
-        GridMenuItem(
+    val actions = SongMenuActions().apply {
+        action(
             icon = R.drawable.play,
             title = R.string.play
         ) {
@@ -135,7 +126,7 @@ fun SelectionMediaMetadataMenu(
             clearAction()
         }
 
-        GridMenuItem(
+        action(
             icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
             title = R.string.play_next,
         ) {
@@ -144,7 +135,7 @@ fun SelectionMediaMetadataMenu(
             clearAction()
         }
 
-        GridMenuItem(
+        action(
             icon = R.drawable.shuffle_on,
             title = R.string.shuffle
         ) {
@@ -159,14 +150,14 @@ fun SelectionMediaMetadataMenu(
             clearAction()
         }
 
-        GridMenuItem(
+        action(
             icon = R.drawable.queue_music,
             title = R.string.add_to_queue
         ) {
             showChooseQueueDialog = true
         }
 
-        GridMenuItem(
+        action(
             icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
             title = R.string.add_to_playlist
         ) {
@@ -175,7 +166,7 @@ fun SelectionMediaMetadataMenu(
 
         if (!allLocal) {
             if (allInLibrary) {
-                GridMenuItem(
+                action(
                     icon = Icons.Rounded.LibraryAddCheck,
                     title = R.string.remove_all_from_library
                 ) {
@@ -186,7 +177,7 @@ fun SelectionMediaMetadataMenu(
                     }
                 }
             } else {
-                GridMenuItem(
+                action(
                     icon = Icons.Rounded.LibraryAdd,
                     title = R.string.add_all_to_library
                 ) {
@@ -201,7 +192,7 @@ fun SelectionMediaMetadataMenu(
             }
         }
 
-        GridMenuItem(
+        action(
             icon = if (allLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
             tint = { if (allLiked) MaterialTheme.colorScheme.error else LocalContentColor.current },
             title = if (allLiked) R.string.action_remove_like_all else R.string.action_like_all,
@@ -221,7 +212,7 @@ fun SelectionMediaMetadataMenu(
             }
         }
 
-        if (selection.any { com.dd3boh.outertune.source.SourceCapabilities.canDownload(it) }) RemoveDownloadsGridMenu(
+        if (selection.any { com.dd3boh.outertune.source.SourceCapabilities.canDownload(it) }) removeDownloadsAction(
             state = downloadState,
             onRemoveDownload = {
                 showRemoveDownloadDialog = true
@@ -229,7 +220,7 @@ fun SelectionMediaMetadataMenu(
         )
 
         if (allLocal) {
-            GridMenuItem(
+            action(
                 icon = Icons.Rounded.Delete,
                 tint = { MaterialTheme.colorScheme.error },
                 title = R.string.delete,
@@ -240,7 +231,7 @@ fun SelectionMediaMetadataMenu(
         }
 
         if (onRemoveFromHistory != null) {
-            GridMenuItem(
+            action(
                 icon = Icons.Rounded.Delete,
                 title = R.string.remove_from_history,
             ) {
@@ -250,6 +241,16 @@ fun SelectionMediaMetadataMenu(
             }
         }
     }
+
+    val configuration = LocalConfiguration.current
+    val isWideLandscape = configuration.screenWidthDp >= 600 &&
+        configuration.screenWidthDp > configuration.screenHeightDp
+    ActionMenuLayout(
+        title = pluralStringResource(R.plurals.n_selected, selection.size, selection.size),
+        isWideLandscape = isWideLandscape,
+        actionEntries = actions.playerEntries(isWideLandscape),
+        onDismiss = onDismiss,
+    )
 
     /**
      * ---------------------------

@@ -8,16 +8,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
@@ -49,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
@@ -69,6 +66,7 @@ import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.dialog.DefaultDialog
 import com.dd3boh.outertune.ui.dialog.ListDialog
 import com.dd3boh.outertune.ui.dialog.TextFieldDialog
+import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import com.dd3boh.outertune.ui.utils.DEFAULT_LYRIC_FONT_SIZE
 import com.dd3boh.outertune.ui.utils.LocalMediaSaveRequest
 import com.dd3boh.outertune.ui.utils.MAX_LYRIC_FONT_SIZE
@@ -471,69 +469,77 @@ fun LyricsMenu(
     var lyricsFontSize by rememberPreference(LyricFontSizeKey, DEFAULT_LYRIC_FONT_SIZE)
     val clampedFontSize = lyricsFontSize.coerceIn(MIN_LYRIC_FONT_SIZE, MAX_LYRIC_FONT_SIZE)
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(
-                start = 8.dp,
-                top = 8.dp,
-                end = 8.dp,
-                bottom = 8.dp + WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
-            )
-    ) {
-        Text(
-            text = "歌词字体大小",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.secondary,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-        )
-        LyricsFontSizeControlBar(
-            fontSize = clampedFontSize,
-            onFontSizeChange = { lyricsFontSize = it },
-            accentColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-        )
-        GridMenu(
-            contentPadding = PaddingValues(top = 4.dp)
+    val actions = SongMenuActions().apply {
+        action(
+            icon = Icons.Rounded.Edit,
+            title = R.string.edit
         ) {
-            GridMenuItem(
-                icon = Icons.Rounded.Edit,
-                title = R.string.edit
+            showEditDialog = true
+        }
+        action(
+            icon = Icons.Rounded.SyncAlt,
+            title = R.string.refetch
+        ) {
+            onDismiss()
+            viewModel.refetchLyrics(mediaMetadataProvider()) { onRefreshRequest(it) }
+        }
+        action(
+            icon = Icons.Rounded.Search,
+            title = R.string.search,
+        ) {
+            showSearchDialog = true
+        }
+        if (mediaMetadataProvider().localPath != null) {
+            action(
+                icon = Icons.Rounded.Download,
+                title = R.string.save_to_local,
             ) {
-                showEditDialog = true
+                showSaveLocalDialog = true
             }
-            GridMenuItem(
-                icon = Icons.Rounded.SyncAlt,
-                title = R.string.refetch
+        }
+        if (lyricsProvider() != null) {
+            // TODO: hide this for when lrc exists and lyrics is not in the database
+            action(
+                icon = Icons.Rounded.Delete,
+                title = R.string.delete,
             ) {
-                onDismiss()
-                viewModel.refetchLyrics(mediaMetadataProvider()) { onRefreshRequest(it) }
-            }
-            GridMenuItem(
-                icon = Icons.Rounded.Search,
-                title = R.string.search,
-            ) {
-                showSearchDialog = true
-            }
-            if (mediaMetadataProvider().localPath != null) {
-                GridMenuItem(
-                    icon = Icons.Rounded.Download,
-                    title = R.string.save_to_local,
-                ) {
-                    showSaveLocalDialog = true
-                }
-            }
-            if (lyricsProvider() != null) {
-                // TODO: hide this for when lrc exists and lyrics is not in the database
-                GridMenuItem(
-                    icon = Icons.Rounded.Delete,
-                    title = R.string.delete,
-                ) {
-                    showDeleteLyric = true
-                }
+                showDeleteLyric = true
             }
         }
     }
+
+    val configuration = LocalConfiguration.current
+    val isWideLandscape = configuration.screenWidthDp >= 600 &&
+        configuration.screenWidthDp > configuration.screenHeightDp
+    ActionMenuLayout(
+        title = "歌词",
+        isWideLandscape = isWideLandscape,
+        actionEntries = actions.playerEntries(isWideLandscape),
+        onDismiss = onDismiss,
+        infoContent = {
+            item {
+                PlayerMenuSongCard(mediaMetadataProvider(), compact = isWideLandscape)
+            }
+            item {
+                SaltGroupedCard {
+                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                        Text(
+                            text = "歌词字体大小",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        )
+                        LyricsFontSizeControlBar(
+                            fontSize = clampedFontSize,
+                            onFontSizeChange = { lyricsFontSize = it },
+                            accentColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+        },
+    )
 }

@@ -40,15 +40,22 @@ internal fun kugouAccountPlaylistRoute(listId: String, accountScope: String): St
 internal fun KugouAccountPlaylistTile(playlist: KugouAccountPlaylist, accountScope: String, navController: NavController, modifier: Modifier = Modifier) {
     KugouCard(modifier) {
         Column(
-            Modifier.clickable { navController.navigate(kugouAccountPlaylistRoute(playlist.listId, accountScope)) }.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.clickable { navController.navigate(kugouAccountPlaylistRoute(playlist.listId, accountScope)) },
         ) {
-            KugouCover(playlist.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f), cornerRadius = 18.dp)
-            Text(playlist.title, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
-            Text(
-                listOfNotNull(if (playlist.isDefault) "默认歌单" else null, playlist.songCount?.let { "$it 首" }).joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            KugouCover(playlist.coverUrl, Modifier.fillMaxWidth().aspectRatio(1f), cornerRadius = 0.dp)
+            Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(playlist.title, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    listOfNotNull(if (playlist.isDefault) "默认歌单" else null, playlist.songCount?.let { "$it 首" }).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }

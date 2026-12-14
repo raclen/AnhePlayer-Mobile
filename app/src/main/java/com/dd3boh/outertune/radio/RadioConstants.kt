@@ -14,7 +14,7 @@ internal enum class RadioMode(val key: String, val label: String) {
 
 internal data class RadioGenreFilter(
     val label: String,
-    val tag: String,
+    val tag: String?,
 )
 
 internal object RadioConstants {
@@ -22,19 +22,21 @@ internal object RadioConstants {
     const val DEFAULT_COUNTRY = "CN"
     const val DEFAULT_LANGUAGE = "chinese"
     const val DEFAULT_GENRE_TAG = "pop"
+    const val RECENT_CARD_LIMIT = 4
 
     val GENRE_FILTERS = listOf(
         RadioGenreFilter("流行", DEFAULT_GENRE_TAG),
         RadioGenreFilter("新闻谈话", "news"),
         RadioGenreFilter("摇滚", "rock"),
         RadioGenreFilter("电子", "electronic"),
-        RadioGenreFilter("地方与世界", "world"),
+        RadioGenreFilter("地方特色", "world"),
         RadioGenreFilter("宗教", "religious"),
         RadioGenreFilter("古典", "classical"),
         RadioGenreFilter("爵士蓝调", "jazz"),
         RadioGenreFilter("乡村民谣", "country"),
         RadioGenreFilter("嘻哈", "hip hop"),
         RadioGenreFilter("综合", "mixed"),
+        RadioGenreFilter("全部", null),
     )
 
     val BITRATE_OPTIONS = listOf(

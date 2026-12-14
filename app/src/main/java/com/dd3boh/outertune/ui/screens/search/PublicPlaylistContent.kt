@@ -49,6 +49,10 @@ import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.LocalSnackbarHostState
 import com.dd3boh.outertune.constants.AppBarHeight
 import com.dd3boh.outertune.ui.component.LazyVerticalGridScrollbar
+import com.dd3boh.outertune.ui.screens.online.MusicZoneEmptyCard
+import com.dd3boh.outertune.ui.screens.online.MusicZoneErrorRow
+import com.dd3boh.outertune.ui.theme.AppStyle
+import com.dd3boh.outertune.ui.theme.SaltSectionTitle
 import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
 import com.dd3boh.outertune.viewmodels.OnlinePlaylistState
 import com.dd3boh.outertune.viewmodels.OnlinePlaylistViewModel
@@ -138,24 +142,36 @@ internal fun PublicPlaylistContent(
             }
             item(key = "songs_heading", span = { GridItemSpan(maxLineSpan) }) {
                 Row(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = if (compact) 6.dp else 12.dp, bottom = 4.dp),
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = if (compact) 4.dp else 8.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text("歌曲", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    SaltSectionTitle(
+                        title = "歌曲列表",
+                        modifier = Modifier
+                            .semantics { heading() }
+                            .padding(start = 0.dp, top = 0.dp, bottom = 0.dp),
+                    )
                     if (state.page > 0) {
-                        Text("已加载 ${state.songs.size} 首", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            "已加载 ${state.songs.size} 首",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
             state.refreshError?.let { error ->
                 item(key = "refresh_error", span = { GridItemSpan(maxLineSpan) }) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                        verticalAlignment = Alignment.CenterVertically,
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
                     ) {
-                        Text("刷新失败：$error", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                        TextButton(onClick = viewModel::refresh) { Text("重试刷新") }
+                        MusicZoneErrorRow("刷新失败：$error", onRetry = viewModel::refresh)
                     }
                 }
             }
@@ -166,16 +182,21 @@ internal fun PublicPlaylistContent(
             }
             if (state.songs.isEmpty() && state.page > 0 && state.error == null && !state.refreshing) {
                 item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                    Text(if (viewModel.isToplist) "排行榜暂无歌曲" else "歌单暂无歌曲", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    MusicZoneEmptyCard(
+                        message = if (viewModel.isToplist) "排行榜暂无歌曲" else "歌单暂无歌曲",
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
                 }
             }
             if (!state.refreshing && (state.loading || state.error != null || state.hasMore || state.songs.isNotEmpty())) {
                 item(key = "footer", span = { GridItemSpan(maxLineSpan) }) {
-                    OnlineDetailFooter(
-                        loading = state.loading, hasMore = state.hasMore, error = state.error,
-                        page = state.page, loadedCount = state.songs.size, canRetry = state.canRetry,
-                        onMore = viewModel::loadMore, showPageSummary = false,
-                    )
+                    Box(Modifier.padding(horizontal = 12.dp)) {
+                        OnlineDetailFooter(
+                            loading = state.loading, hasMore = state.hasMore, error = state.error,
+                            page = state.page, loadedCount = state.songs.size, canRetry = state.canRetry,
+                            onMore = viewModel::loadMore, showPageSummary = false,
+                        )
+                    }
                 }
             }
         }
@@ -184,7 +205,14 @@ internal fun PublicPlaylistContent(
         // 指示层只出现一份，位于顶栏下方且不为列表额外占位。
         val indicator = Modifier.align(Alignment.TopCenter).padding(top = contentTop)
         if (state.refreshing) {
-            Surface(modifier = indicator.padding(top = 4.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surface, shadowElevation = 2.dp) {
+            Surface(
+                modifier = indicator.padding(top = 4.dp),
+                shape = CircleShape,
+                color = AppStyle.surfaces.popupBackground,
+                border = AppStyle.hairlineBorder,
+                shadowElevation = 4.dp,
+                tonalElevation = 0.dp,
+            ) {
                 Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)

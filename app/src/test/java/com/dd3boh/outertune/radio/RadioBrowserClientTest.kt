@@ -2,6 +2,7 @@ package com.dd3boh.outertune.radio
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -18,14 +19,17 @@ class RadioBrowserClientTest {
         assertEquals(null to null, RadioConstants.getBitrateRange("all"))
         assertEquals(128 to null, RadioConstants.getBitrateRange("128"))
         assertEquals(320 to 320, RadioConstants.getBitrateRange("320"))
-        assertEquals(11, RadioConstants.GENRE_FILTERS.size)
+        assertEquals(12, RadioConstants.GENRE_FILTERS.size)
         assertEquals("pop", RadioConstants.DEFAULT_GENRE_TAG)
-        assertEquals(RadioConstants.DEFAULT_GENRE_TAG, GlobalDirectoryState().selectedGenreTag)
-        assertEquals("流行", RadioConstants.GENRE_FILTERS.first().label)
-        assertEquals(RadioConstants.DEFAULT_GENRE_TAG, RadioConstants.GENRE_FILTERS.first().tag)
-        assertEquals("综合", RadioConstants.GENRE_FILTERS.last().label)
-        assertEquals("mixed", RadioConstants.GENRE_FILTERS.last().tag)
-        assertFalse(RadioConstants.GENRE_FILTERS.any { it.label == "全部" })
+        assertEquals(4, RadioConstants.RECENT_CARD_LIMIT)
+        assertNull(GlobalDirectoryState().request)
+        assertEquals(RadioGenreFilter("流行", "pop"), RadioConstants.GENRE_FILTERS.first())
+        assertEquals(
+            RadioGenreFilter("综合", "mixed"),
+            RadioConstants.GENRE_FILTERS[RadioConstants.GENRE_FILTERS.lastIndex - 1],
+        )
+        assertEquals(RadioGenreFilter("全部", null), RadioConstants.GENRE_FILTERS.last())
+        assertEquals("地方特色", RadioConstants.GENRE_FILTERS.single { it.tag == "world" }.label)
         assertEquals(RadioConstants.GENRE_FILTERS.size, RadioConstants.GENRE_FILTERS.map { it.tag }.distinct().size)
         assertEquals(RadioMode.DOMESTIC, RadioMode.fromKey("unknown"))
         assertEquals(RadioMode.INTERNATIONAL, RadioMode.fromKey("international"))
@@ -48,11 +52,19 @@ class RadioBrowserClientTest {
     @Test
     fun directoryRefreshKeepsVisibleStationsWithoutReusingOldPagination() {
         val station = RadioStation(stationUuid = validUuid1, name = "Previous country station")
-        val previous = GlobalDirectoryState(stations = listOf(station), loaded = true, hasMore = true, nextOffset = 40)
+        val request = GlobalRadioDirectoryRequest.create("SG", query = "love 972")
+        val previous = GlobalDirectoryState(
+            stations = listOf(station),
+            loaded = true,
+            hasMore = true,
+            nextOffset = 40,
+            request = request,
+        )
         assertTrue(previous.canLoadMore)
 
         val refreshing = previous.startRefresh()
         assertEquals(previous.stations, refreshing.stations)
+        assertEquals(request, refreshing.request)
         assertEquals(0, refreshing.nextOffset)
         assertFalse(refreshing.hasMore)
         assertFalse(refreshing.canLoadMore)
@@ -62,23 +74,124 @@ class RadioBrowserClientTest {
     }
 
     @Test
-    fun countrySelectionCombinesWithDefaultGenreAndSearch() {
-        for (countryCode in listOf("cn", "hk", "tw", "us", "de", "")) {
-            val url = RadioBrowserClient.stationSearchUrl(
-                countryCode = countryCode,
-                language = "english",
-                bitrateKey = "128",
-                tag = RadioConstants.DEFAULT_GENRE_TAG,
-                query = "radio",
-            )
-            assertEquals(countryCode.uppercase().takeIf { it.isNotEmpty() }, url.queryParameter("countrycode"))
-            assertEquals("pop", url.queryParameter("tag"))
-            assertEquals("radio", url.queryParameter("name"))
-            assertEquals("english", url.queryParameter("language"))
-            assertEquals("128", url.queryParameter("bitrateMin"))
+    fun globalDirectorySearchUsesCountryAndNameOnly() {
+        val request = GlobalRadioDirectoryRequest.create(" sg ", genreTag = "pop", query = "  love 972  ")
+
+        assertEquals("SG", request.countryCode)
+        assertEquals("love 972", request.query)
+        assertNull(request.genreTag)
+
+        val url = request.stationSearchUrl()
+        val expectedParameters = mapOf(
+            "countrycode" to "SG",
+            "name" to "love 972",
+            "hidebroken" to "true",
+            "limit" to RadioBrowserClient.DEFAULT_PAGE_SIZE.toString(),
+            "offset" to "0",
+            "order" to "clickcount",
+            "reverse" to "true",
+        )
+        assertEquals("/json/stations/search", url.encodedPath)
+        assertEquals(expectedParameters.keys, url.queryParameterNames)
+        for ((name, value) in expectedParameters) {
+            assertEquals(name, listOf(value), url.queryParameterValues(name))
+        }
+    }
+
+    @Test
+    fun globalDirectorySearchNormalizesCountriesAndEncodesKeywords() {
+        val keyword = "新闻 + Rock & Roll / FM?"
+        val countries = mapOf(" cn " to "CN", "hk" to "HK", "tw" to "TW", "us" to "US", "de" to "DE", "" to null)
+        for ((input, expectedCountry) in countries) {
+            val request = GlobalRadioDirectoryRequest.create(input, query = "  $keyword  ")
+            val url = request.stationSearchUrl()
+
+            assertEquals(expectedCountry.orEmpty(), request.countryCode)
+            assertEquals(expectedCountry, url.queryParameter("countrycode"))
+            assertEquals(listOf(keyword), url.queryParameterValues("name"))
         }
         assertTrue(RadioConstants.COUNTRY_OPTIONS.any { it.first.isEmpty() })
         assertTrue(RadioConstants.COUNTRY_OPTIONS.any { it.first == "CN" })
+    }
+
+    @Test
+    fun globalDirectorySearchTrimsBeforeLimitingKeywordTo120Characters() {
+        val expected = "电台".repeat(60)
+        val request = GlobalRadioDirectoryRequest.create("CN", query = "  ${expected}超出长度  ")
+
+        assertEquals(expected, request.query)
+        assertEquals(expected, request.stationSearchUrl().queryParameter("name"))
+    }
+
+    @Test
+    fun globalDirectoryGenreBrowseUsesCountryAndKnownTagOnly() {
+        val request = GlobalRadioDirectoryRequest.create(" sg ", genreTag = "jazz", query = "  ")
+        val url = request.stationSearchUrl()
+
+        assertEquals("jazz", request.genreTag)
+        assertEquals("", request.query)
+        assertEquals("SG", url.queryParameter("countrycode"))
+        assertEquals("jazz", url.queryParameter("tag"))
+        assertEquals(
+            setOf("countrycode", "tag", "hidebroken", "limit", "offset", "order", "reverse"),
+            url.queryParameterNames,
+        )
+    }
+
+    @Test
+    fun globalDirectoryAllAndUnknownGenreDoNotAddATagFilter() {
+        val all = GlobalRadioDirectoryRequest.create("CN", genreTag = null)
+        val unknown = GlobalRadioDirectoryRequest.create("CN", genreTag = "unknown-genre")
+        val browseUrl = all.stationSearchUrl()
+
+        assertNull(all.genreTag)
+        assertEquals(all, unknown)
+        assertEquals(browseUrl, unknown.stationSearchUrl())
+        assertEquals("CN", browseUrl.queryParameter("countrycode"))
+        assertNull(browseUrl.queryParameter("tag"))
+        assertNull(browseUrl.queryParameter("name"))
+
+        val searchUrl = GlobalRadioDirectoryRequest.create("CN", genreTag = null, query = "相声").stationSearchUrl()
+        assertEquals("CN", searchUrl.queryParameter("countrycode"))
+        assertEquals("相声", searchUrl.queryParameter("name"))
+        assertNull(searchUrl.queryParameter("tag"))
+    }
+
+    @Test
+    fun globalDirectoryPaginationChangesOnlyOffsetForSearchAndGenreBrowse() {
+        val requests = listOf(
+            GlobalRadioDirectoryRequest.create("SG", genreTag = "pop", query = "love 972"),
+            GlobalRadioDirectoryRequest.create("CN", genreTag = "jazz"),
+        )
+        val nextOffset = RadioBrowserClient.DEFAULT_PAGE_SIZE
+        for (request in requests) {
+            val firstPage = request.stationSearchUrl()
+            val nextPage = request.stationSearchUrl(offset = nextOffset)
+
+            assertEquals(listOf("0"), firstPage.queryParameterValues("offset"))
+            assertEquals(listOf(nextOffset.toString()), nextPage.queryParameterValues("offset"))
+            assertEquals(
+                firstPage.newBuilder().removeAllQueryParameters("offset").build(),
+                nextPage.newBuilder().removeAllQueryParameters("offset").build(),
+            )
+        }
+    }
+
+    @Test
+    fun globalDirectoryCacheKeysDistinguishCountryQueryAndGenre() {
+        fun key(request: GlobalRadioDirectoryRequest) = RadioDirectoryCache.key(request.stationSearchUrl())
+
+        val searchKey = key(GlobalRadioDirectoryRequest.create("SG", query = "love 972"))
+        assertEquals(
+            searchKey,
+            key(GlobalRadioDirectoryRequest.create(" sg ", genreTag = "pop", query = "  love 972  ")),
+        )
+        assertNotEquals(searchKey, key(GlobalRadioDirectoryRequest.create("CN", query = "love 972")))
+        assertNotEquals(searchKey, key(GlobalRadioDirectoryRequest.create("SG", query = "class 95")))
+
+        val jazzKey = key(GlobalRadioDirectoryRequest.create("SG", genreTag = "jazz"))
+        assertNotEquals(jazzKey, key(GlobalRadioDirectoryRequest.create("SG", genreTag = "pop")))
+        assertNotEquals(jazzKey, key(GlobalRadioDirectoryRequest.create("SG")))
     }
 
     @Test

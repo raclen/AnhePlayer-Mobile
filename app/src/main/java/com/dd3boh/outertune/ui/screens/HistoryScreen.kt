@@ -27,7 +27,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Search
@@ -39,7 +38,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -75,10 +73,7 @@ import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.LocalSnackbarHostState
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.ListThumbnailSize
-import com.dd3boh.outertune.constants.SongFilter
-import com.dd3boh.outertune.constants.SongFilterKey
 import com.dd3boh.outertune.constants.SwipeToQueueKey
-import com.dd3boh.outertune.constants.TopBarInsets
 import com.dd3boh.outertune.db.entities.EventWithSong
 import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.models.toMediaMetadata
@@ -87,7 +82,6 @@ import com.dd3boh.outertune.ui.component.AdaptiveGlassBackdropBox
 import com.dd3boh.outertune.ui.component.AdaptiveTopBar
 import com.dd3boh.outertune.ui.component.AdaptiveTopBarIconButton
 import com.dd3boh.outertune.ui.component.FloatingFooter
-import com.dd3boh.outertune.ui.component.ChipsRow
 import com.dd3boh.outertune.ui.component.ContentEmptyState
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import com.dd3boh.outertune.ui.component.NavigationTitle
@@ -99,18 +93,19 @@ import com.dd3boh.outertune.ui.utils.adaptiveListColumns
 import com.dd3boh.outertune.ui.utils.backToMain
 import com.dd3boh.outertune.ui.utils.itemsInGridRows
 import com.dd3boh.outertune.utils.rememberPreference
-import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.viewmodels.DateAgo
 import com.dd3boh.outertune.viewmodels.HistoryViewModel
 import kotlinx.coroutines.delay
 import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
+const val HISTORY_SEARCH_REQUESTED = "historySearchRequested"
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun HistoryScreen(
     navController: NavController,
-    showSongFilters: Boolean = false,
+    showTopBar: Boolean = true,
     viewModel: HistoryViewModel = hiltViewModel(),
 ) {
     val database = LocalDatabase.current
@@ -122,7 +117,6 @@ fun HistoryScreen(
     val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
 
     val swipeEnabled by rememberPreference(SwipeToQueueKey, true)
-    var songFilter by rememberEnumPreference(SongFilterKey, SongFilter.LIBRARY)
 
     val snackbarHostState = LocalSnackbarHostState.current
 
@@ -141,6 +135,16 @@ fun HistoryScreen(
     }
     if (isSearching) {
         BackHandler(onBack = closeSearch)
+    }
+
+    val backStackEntry = remember(navController) { navController.getBackStackEntry("history") }
+    val searchRequested by backStackEntry.savedStateHandle
+        .getStateFlow(HISTORY_SEARCH_REQUESTED, false).collectAsState()
+    LaunchedEffect(searchRequested) {
+        if (searchRequested) {
+            isSearching = true
+            backStackEntry.savedStateHandle[HISTORY_SEARCH_REQUESTED] = false
+        }
     }
 
     LaunchedEffect(query.text) {
@@ -201,6 +205,9 @@ fun HistoryScreen(
     }
 
     val lazyListState = rememberLazyListState()
+    LaunchedEffect(isSearching) {
+        if (isSearching) lazyListState.scrollToItem(0)
+    }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val columns = adaptiveListColumns()
@@ -208,7 +215,7 @@ fun HistoryScreen(
         ScrollToTopManager(navController, lazyListState)
         AdaptiveGlassBackdropBox(
             overlay = { screenBackdrop ->
-                if (!showSongFilters) {
+                if (showTopBar) {
                     AdaptiveTopBar(
                         title = stringResource(R.string.history),
                         navController = navController,
@@ -252,41 +259,6 @@ fun HistoryScreen(
                 )
                 .padding(bottom = if (inSelectMode) 64.dp else 0.dp)
         ) {
-            if (showSongFilters) {
-                stickyHeader(key = "song_filter") {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.background(MaterialTheme.colorScheme.background),
-                    ) {
-                        ChipsRow(
-                            chips = listOf(
-                                SongFilter.LIKED to stringResource(R.string.filter_liked),
-                                SongFilter.LIBRARY to stringResource(R.string.filter_library),
-                                SongFilter.DOWNLOADED to stringResource(R.string.filter_downloaded),
-                                SongFilter.RECENT to stringResource(R.string.filter_recently_played),
-                            ),
-                            currentValue = SongFilter.RECENT,
-                            onValueUpdate = { filter ->
-                                if (filter != SongFilter.RECENT) {
-                                    songFilter = filter
-                                    // 筛选快捷入口固定打开本地音乐，不能把上一页或启动首页当成目标。
-                                    navController.navigate(Screens.Songs.route) {
-                                        popUpTo("history") { inclusive = true }
-                                        launchSingleTop = true
-                                    }
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(onClick = { if (isSearching) closeSearch() else isSearching = true }) {
-                            Icon(
-                                imageVector = if (isSearching) Icons.Rounded.Close else Icons.Rounded.Search,
-                                contentDescription = stringResource(if (isSearching) R.string.close_history_search else R.string.search_playback_history),
-                            )
-                        }
-                    }
-                }
-            }
             stickyHeader(
                 key = "searchbar"
             ) {
@@ -304,6 +276,14 @@ fun HistoryScreen(
                                     text = stringResource(R.string.search_playback_history),
                                     style = MaterialTheme.typography.bodyLarge
                                 )
+                            },
+                            trailingIcon = {
+                                IconButton(onClick = closeSearch) {
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.close_history_search),
+                                    )
+                                }
                             },
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyLarge,
@@ -386,6 +366,7 @@ fun HistoryScreen(
                                 }
                             },
                             swipeEnabled = swipeEnabled,
+                            usePlayerMenuStyle = true,
 
                             thumbnailSize = thumbnailSize,
                             onPlay = {

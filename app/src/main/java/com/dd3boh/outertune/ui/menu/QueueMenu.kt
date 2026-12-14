@@ -1,20 +1,15 @@
 package com.dd3boh.outertune.ui.menu
 
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.systemBars
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.navigation.NavController
 import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.R
@@ -23,6 +18,7 @@ import com.dd3boh.outertune.ui.component.items.QueueListItem
 import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
 import com.dd3boh.outertune.ui.dialog.AddToQueueDialog
 import com.dd3boh.outertune.ui.dialog.EditQueueDialog
+import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 
 @Composable
 fun QueueMenu(
@@ -49,39 +45,37 @@ fun QueueMenu(
         mutableStateOf(false)
     }
 
-    // queue item
-    QueueListItem(queue = mq)
-
-    HorizontalDivider()
-
-    // menu options
-    GridMenu(
-        contentPadding = PaddingValues(
-            start = 8.dp,
-            top = 8.dp,
-            end = 8.dp,
-            bottom = 8.dp + WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
-        )
-    ) {
-        GridMenuItem(
+    val actions = SongMenuActions().apply {
+        action(
             icon = Icons.AutoMirrored.Rounded.QueueMusic,
             title = R.string.add_to_queue
         ) {
             showChooseQueueDialog = true
         }
-        GridMenuItem(
+        action(
             icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
             title = R.string.add_to_playlist
         ) {
             showChoosePlaylistDialog = true
         }
-        GridMenuItem(
+        action(
             icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
             title = R.string.edit
         ) {
             showEditDialog = true
         }
     }
+
+    val configuration = LocalConfiguration.current
+    val isWideLandscape = configuration.screenWidthDp >= 600 &&
+        configuration.screenWidthDp > configuration.screenHeightDp
+    ActionMenuLayout(
+        title = mq.title,
+        isWideLandscape = isWideLandscape,
+        actionEntries = actions.playerEntries(isWideLandscape),
+        onDismiss = onDismiss,
+        infoContent = { item { SaltGroupedCard { QueueListItem(queue = mq) } } },
+    )
 
     /**
      * ---------------------------

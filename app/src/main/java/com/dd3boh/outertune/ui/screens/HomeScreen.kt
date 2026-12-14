@@ -109,6 +109,7 @@ fun HomeScreen(
                         isSelected = false,
                         onSelectedChange = {},
                         swipeEnabled = swipeEnabled,
+                        usePlayerMenuStyle = true,
                         thumbnailSize = thumbnailSize,
                         onPlay = {
                             playerConnection.playQueue(

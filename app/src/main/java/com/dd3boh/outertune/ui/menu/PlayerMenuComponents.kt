@@ -6,17 +6,25 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -32,22 +40,113 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.exoplayer.offline.Download
-import com.dd3boh.outertune.R
 import com.dd3boh.outertune.LocalMenuState
+import com.dd3boh.outertune.R
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.playback.DownloadUtil
 import com.dd3boh.outertune.ui.component.CoverImage
+import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.theme.AppShapes
+import com.dd3boh.outertune.ui.theme.AppStyle
 import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import com.dd3boh.outertune.utils.getDownloadState
 import java.time.LocalDateTime
 import kotlin.math.roundToInt
+
+/** 播放页与列表歌曲菜单共用布局，具体操作仍由各入口提供。 */
+@Composable
+internal fun PlayerMenuLayout(
+    mediaMetadata: MediaMetadata,
+    isWideLandscape: Boolean,
+    actionEntries: List<@Composable (Modifier) -> Unit>,
+    onDismiss: () -> Unit,
+    songContent: LazyListScope.() -> Unit = {
+        item { PlayerMenuSongCard(mediaMetadata, compact = isWideLandscape) }
+    },
+) = ActionMenuLayout(
+    title = mediaMetadata.title,
+    isWideLandscape = isWideLandscape,
+    actionEntries = actionEntries,
+    onDismiss = onDismiss,
+    infoContent = songContent,
+)
+
+/** 歌曲、歌单、专辑、文件夹等对象菜单统一外观，保留各自的信息与操作。 */
+@Composable
+internal fun ActionMenuLayout(
+    title: String,
+    isWideLandscape: Boolean,
+    actionEntries: List<@Composable (Modifier) -> Unit>,
+    onDismiss: () -> Unit,
+    infoContent: LazyListScope.() -> Unit = {},
+    onBack: (() -> Unit)? = null,
+) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 24.dp, end = 16.dp, bottom = if (isWideLandscape) 10.dp else 20.dp),
+        ) {
+            if (onBack != null) {
+                IconButton(onClick = onBack, modifier = Modifier.size(if (isWideLandscape) 40.dp else 44.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回上一级")
+                }
+            }
+            Text(
+                text = title,
+                style = if (isWideLandscape) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = AppStyle.surfaces.cardBackground,
+                border = AppStyle.hairlineBorder,
+            ) {
+                IconButton(onClick = onDismiss, modifier = Modifier.size(if (isWideLandscape) 40.dp else 44.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.dismiss))
+                }
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isWideLandscape) 10.dp else 12.dp),
+        ) {
+            infoContent()
+            item {
+                SaltGroupedCard {
+                    Column(Modifier.fillMaxWidth().padding(vertical = if (isWideLandscape) 4.dp else 6.dp)) {
+                        if (isWideLandscape) {
+                            actionEntries.chunked(2).forEach { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    pair.forEach { entry -> entry(Modifier.weight(1f)) }
+                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        } else {
+                            actionEntries.forEach { entry -> entry(Modifier.fillMaxWidth()) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 internal fun PlayerMenuSongCard(
     mediaMetadata: MediaMetadata,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    trailingContent: @Composable () -> Unit = {},
 ) {
     val coverSize = if (compact) 48.dp else 56.dp
     val coverPixels = with(LocalDensity.current) { coverSize.toPx().roundToInt() }
@@ -83,6 +182,7 @@ internal fun PlayerMenuSongCard(
                     )
                 }
             }
+            trailingContent()
         }
     }
 }
@@ -133,13 +233,14 @@ internal fun PlayerMenuAction(
 )
 
 @Composable
-private fun PlayerMenuAction(
+internal fun PlayerMenuAction(
     title: String,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     enabled: Boolean = true,
     compact: Boolean = false,
     icon: @Composable () -> Unit,
+    trailingContent: @Composable () -> Unit = {},
     onClick: () -> Unit,
 ) {
     val isDismissing = LocalMenuState.current.isDismissing
@@ -175,6 +276,7 @@ private fun PlayerMenuAction(
                 )
             }
         }
+        trailingContent()
     }
 }
 
@@ -184,6 +286,7 @@ internal fun PlayerMenuDownloadAction(
     modifier: Modifier = Modifier,
     viaLx: Boolean = false,
     compact: Boolean = false,
+    enabled: Boolean = true,
     onRemoveDownload: () -> Unit,
     onDownload: () -> Unit,
 ) {
@@ -201,6 +304,7 @@ internal fun PlayerMenuDownloadAction(
         title = stringResource(title),
         modifier = modifier,
         compact = compact,
+        enabled = enabled,
         icon = {
             if (downloading) {
                 CircularProgressIndicator(modifier = Modifier.size(if (compact) 22.dp else 24.dp), strokeWidth = 2.dp)

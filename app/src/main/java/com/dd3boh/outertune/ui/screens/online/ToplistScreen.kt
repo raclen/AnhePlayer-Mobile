@@ -36,7 +36,6 @@ import androidx.compose.material.icons.rounded.Leaderboard
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -60,6 +59,7 @@ import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.source.lx.LxTopListInfo
 import com.dd3boh.outertune.ui.theme.AppShapes
 import com.dd3boh.outertune.ui.theme.AppStyle
+import com.dd3boh.outertune.ui.theme.SaltPrimaryActionButton
 import com.dd3boh.outertune.ui.utils.onlineToplistRoute
 import com.dd3boh.outertune.viewmodels.ToplistViewModel
 
@@ -101,10 +101,10 @@ fun ToplistScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     items(viewModel.sources, key = { it.sourceId }) { source ->
-                        FilterChip(
+                        SaltZonePillChip(
+                            text = source.displayName,
                             selected = state.source == source,
                             onClick = { viewModel.selectSource(source) },
-                            label = { Text(source.displayName) },
                         )
                     }
                 }
@@ -186,9 +186,8 @@ fun ToplistScreen(
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                Button(onClick = viewModel::refresh) {
+                                SaltPrimaryActionButton(onClick = viewModel::refresh) {
                                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
                                     Text("重试")
                                 }
                             }

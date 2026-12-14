@@ -2,6 +2,7 @@ package com.dd3boh.outertune.source.lx
 
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import com.dd3boh.outertune.constants.LxActiveSourceIdKey
+import com.dd3boh.outertune.constants.LxAutoSwitchSourceKey
 import com.dd3boh.outertune.constants.LxSourceListKey
 import com.dd3boh.outertune.constants.LxSourceScriptKey
 import com.dd3boh.outertune.constants.LxSourceSelectionRevisionKey
@@ -23,6 +24,19 @@ class LxSourceSelectionTest {
         settings[LxActiveSourceIdKey] = "b"
         assertEquals(listOf(second, first), LxSourceSelection.orderedSources(settings))
         assertEquals(listOf(first, second), LxSourceSelection.readSources(settings))
+    }
+
+    @Test fun `auto switch defaults on and disabling rejects recovery without changing manual sources`() {
+        val settings = settings()
+        val sources = LxSourceSelection.orderedSources(settings)
+        assertTrue(LxSourceSelection.autoSwitchEnabled(settings))
+        settings[LxAutoSwitchSourceKey] = false
+        assertFalse(LxSourceSelection.autoSwitchEnabled(settings))
+        assertFalse(LxSourceSelection.matches(settings, sources, "a", 1L))
+        assertEquals(sources, LxSourceSelection.orderedSources(settings))
+        settings[LxAutoSwitchSourceKey] = true
+        assertTrue(LxSourceSelection.autoSwitchEnabled(settings))
+        assertTrue(LxSourceSelection.matches(settings, sources, "a", 1L))
     }
 
     @Test fun `same default id after manual roundtrip cannot reuse old revision`() {

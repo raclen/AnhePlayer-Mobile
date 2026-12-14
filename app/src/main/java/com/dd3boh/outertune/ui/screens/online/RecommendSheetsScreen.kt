@@ -44,10 +44,8 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.BottomSheetDefaults
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -79,6 +77,8 @@ import com.dd3boh.outertune.source.lx.LxPlaylistInfo
 import com.dd3boh.outertune.source.lx.LxRecommendTag
 import com.dd3boh.outertune.ui.theme.AppShapes
 import com.dd3boh.outertune.ui.theme.AppStyle
+import com.dd3boh.outertune.ui.theme.SaltPrimaryActionButton
+import com.dd3boh.outertune.ui.theme.SaltSecondaryActionButton
 import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
 import com.dd3boh.outertune.ui.utils.isLandscapeTwoPane
 import com.dd3boh.outertune.ui.utils.onlinePlaylistRoute
@@ -146,13 +146,13 @@ fun RecommendSheetsScreen(
                     )
                 }
                 item("all_tag") {
-                    FilterChip(
+                    SaltZonePillChip(
+                        text = DEFAULT_RECOMMEND_TAG.name,
                         selected = state.selectedTag == DEFAULT_RECOMMEND_TAG,
                         onClick = {
                             viewModel.selectTag(DEFAULT_RECOMMEND_TAG)
                             showTagSheet = false
                         },
-                        label = { Text(DEFAULT_RECOMMEND_TAG.name) },
                     )
                 }
                 items(state.tags?.groups.orEmpty(), key = { it.title }) { group ->
@@ -168,13 +168,13 @@ fun RecommendSheetsScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             group.tags.forEach { tag ->
-                                FilterChip(
+                                SaltZonePillChip(
+                                    text = tag.name,
                                     selected = state.selectedTag == tag,
                                     onClick = {
                                         viewModel.selectTag(tag)
                                         showTagSheet = false
                                     },
-                                    label = { Text(tag.name) },
                                 )
                             }
                         }
@@ -208,10 +208,10 @@ fun RecommendSheetsScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     items(viewModel.sources, key = { it.sourceId }) { source ->
-                        FilterChip(
+                        SaltZonePillChip(
+                            text = source.displayName,
                             selected = state.source == source,
                             onClick = { viewModel.selectSource(source) },
-                            label = { Text(source.displayName) },
                         )
                     }
                 }
@@ -223,25 +223,19 @@ fun RecommendSheetsScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     items(pinnedTags, key = { "${it.id}_${it.name}" }) { tag: LxRecommendTag ->
-                        FilterChip(
+                        SaltZonePillChip(
+                            text = tag.name,
                             selected = state.selectedTag == tag,
                             onClick = { viewModel.selectTag(tag) },
-                            label = { Text(tag.name) },
                         )
                     }
                     if (!state.tags?.groups.isNullOrEmpty()) {
                         item("more_tags") {
-                            FilterChip(
+                            SaltZonePillChip(
+                                text = "全部分类",
                                 selected = false,
+                                leadingIcon = Icons.Rounded.Category,
                                 onClick = { showTagSheet = true },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Rounded.Category,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
-                                    )
-                                },
-                                label = { Text("全部分类") },
                             )
                         }
                     }
@@ -325,9 +319,8 @@ fun RecommendSheetsScreen(
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                Button(onClick = viewModel::refresh) {
+                                SaltPrimaryActionButton(onClick = viewModel::refresh) {
                                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
                                     Text("重试")
                                 }
                             }
@@ -395,11 +388,9 @@ fun RecommendSheetsScreen(
                         }
                     } else if (state.hasMore) {
                         item("load_more", span = { GridItemSpan(columnCount) }) {
-                            TextButton(
+                            SaltSecondaryActionButton(
                                 onClick = viewModel::loadMore,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp),
+                                modifier = Modifier.fillMaxWidth(),
                             ) {
                                 Text("加载更多")
                             }

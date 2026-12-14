@@ -1,7 +1,9 @@
 package com.dd3boh.outertune.source.lx
 
 import androidx.datastore.preferences.core.Preferences
+import com.dd3boh.outertune.constants.DEFAULT_LX_AUTO_SWITCH_SOURCE
 import com.dd3boh.outertune.constants.LxActiveSourceIdKey
+import com.dd3boh.outertune.constants.LxAutoSwitchSourceKey
 import com.dd3boh.outertune.constants.LxSourceListKey
 import com.dd3boh.outertune.constants.LxSourceNameKey
 import com.dd3boh.outertune.constants.LxSourceScriptKey
@@ -28,7 +30,11 @@ internal object LxSourceSelection {
         return listOf(active) + list.filter { it.id != active.id }
     }
 
+    fun autoSwitchEnabled(settings: Preferences): Boolean =
+        settings[LxAutoSwitchSourceKey] ?: DEFAULT_LX_AUTO_SWITCH_SOURCE
+
+    // 备用取流和原子保存默认源共用校验，关闭后不接受迟到结果。
     fun matches(settings: Preferences, sources: List<LxSourceItem>, activeId: String, revision: Long): Boolean =
-        settings[LxActiveSourceIdKey].orEmpty() == activeId &&
+        autoSwitchEnabled(settings) && settings[LxActiveSourceIdKey].orEmpty() == activeId &&
             (settings[LxSourceSelectionRevisionKey] ?: 0L) == revision && orderedSources(settings) == sources
 }

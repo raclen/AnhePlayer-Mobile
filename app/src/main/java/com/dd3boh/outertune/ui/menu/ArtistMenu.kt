@@ -1,20 +1,18 @@
 package com.dd3boh.outertune.ui.menu
 
 import android.content.Intent
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -28,6 +26,7 @@ import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.component.items.ArtistListItem
+import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -47,38 +46,9 @@ fun ArtistMenu(
     val artistState = database.artist(originalArtist.id).collectAsState(initial = originalArtist)
     val artist = artistState.value ?: originalArtist
 
-    ArtistListItem(
-        artist = artist,
-        badges = {},
-        trailingContent = {
-            IconButton(
-                onClick = {
-                    database.transaction {
-                        update(artist.artist.toggleLike())
-                    }
-                }
-            ) {
-                Icon(
-                    painter = painterResource(if (artist.artist.bookmarkedAt != null) R.drawable.favorite else R.drawable.favorite_border),
-                    tint = if (artist.artist.bookmarkedAt != null) MaterialTheme.colorScheme.error else LocalContentColor.current,
-                    contentDescription = null
-                )
-            }
-        }
-    )
-
-    HorizontalDivider()
-
-    GridMenu(
-        contentPadding = PaddingValues(
-            start = 8.dp,
-            top = 8.dp,
-            end = 8.dp,
-            bottom = 8.dp + WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
-        )
-    ) {
+    val actions = SongMenuActions().apply {
         if (artist.songCount > 0) {
-            GridMenuItem(
+            action(
                 icon = Icons.Rounded.PlayArrow,
                 title = R.string.play
             ) {
@@ -97,7 +67,7 @@ fun ArtistMenu(
                 }
                 onDismiss()
             }
-            GridMenuItem(
+            action(
                 icon = Icons.Rounded.Shuffle,
                 title = R.string.shuffle
             ) {
@@ -119,4 +89,40 @@ fun ArtistMenu(
             }
         }
     }
+
+    val configuration = LocalConfiguration.current
+    val isWideLandscape = configuration.screenWidthDp >= 600 &&
+        configuration.screenWidthDp > configuration.screenHeightDp
+    ActionMenuLayout(
+        title = artist.artist.name,
+        isWideLandscape = isWideLandscape,
+        actionEntries = actions.playerEntries(isWideLandscape),
+        onDismiss = onDismiss,
+        infoContent = {
+            item {
+                SaltGroupedCard {
+                    ArtistListItem(
+                        artist = artist,
+                        modifier = Modifier.fillMaxWidth(),
+                        badges = {},
+                        trailingContent = {
+                            IconButton(
+                                onClick = {
+                                    database.transaction {
+                                        update(artist.artist.toggleLike())
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    painter = painterResource(if (artist.artist.bookmarkedAt != null) R.drawable.favorite else R.drawable.favorite_border),
+                                    tint = if (artist.artist.bookmarkedAt != null) MaterialTheme.colorScheme.error else LocalContentColor.current,
+                                    contentDescription = null
+                                )
+                            }
+                        }
+                    )
+                }
+            }
+        },
+    )
 }

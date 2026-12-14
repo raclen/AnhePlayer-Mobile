@@ -195,6 +195,7 @@ fun DownloadScreen(
                         swipeEnabled = swipeEnabled,
                         showLikedIcon = true,
                         showDownloadIcon = false,
+                        usePlayerMenuStyle = true,
                         thumbnailSize = thumbnailSize,
                         onPlay = {
                             playerConnection?.playQueue(

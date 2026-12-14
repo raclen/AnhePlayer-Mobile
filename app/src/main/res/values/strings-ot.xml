@@ -83,6 +83,8 @@
     <string name="grp_download_storage">下载与存储</string>
     <string name="grp_download_storage_description">下载目录、下载音质与缓存清理</string>
     <string name="grp_display_and_behavior">播放与界面</string>
+    <string name="lx_auto_switch_source_title">播放失败自动换源</string>
+    <string name="lx_auto_switch_source_description">在线歌曲播放失败时，先尝试其他平台，再尝试其他已导入的洛雪音源</string>
     <string name="allow_audio_mixing_title">允许与其他应用同时播放</string>
     <string name="allow_audio_mixing_description">开启后，歌曲和电台可以与其他应用同时出声；关闭时遵循系统音频焦点规则。</string>
     <string name="grp_library_and_content_description">播放历史、筛选与高级选项</string>

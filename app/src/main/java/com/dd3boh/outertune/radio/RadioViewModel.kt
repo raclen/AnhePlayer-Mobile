@@ -55,8 +55,7 @@ internal data class GlobalDirectoryState(
     val loaded: Boolean = false,
     val hasMore: Boolean = false,
     val nextOffset: Int = 0,
-    val selectedGenreTag: String = RadioConstants.DEFAULT_GENRE_TAG,
-    val query: String = "",
+    val request: GlobalRadioDirectoryRequest? = null,
     val loadMoreFailed: Boolean = false,
 ) {
     val canLoadMore: Boolean
@@ -80,7 +79,6 @@ internal class RadioViewModel @Inject constructor(
     private val directoryJobs = mutableMapOf<Int, Job>()
     private var globalDirectoryJob: Job? = null
     private var globalLoadMoreJob: Job? = null
-    private var globalSearchDebounceJob: Job? = null
     private var globalRequestGeneration = 0
 
     private val _directories = MutableStateFlow<Map<Int, DomesticDirectoryState>>(emptyMap())
@@ -180,24 +178,6 @@ internal class RadioViewModel @Inject constructor(
                 }
             }
         }
-        // 当处于全球电台模式且设置里的国家/语言/码率发生变化时，自动重新加载全球目录。
-        viewModelScope.launch {
-            var activeFilters: GlobalRadioFilters? = null
-            globalFilters.collect { filters ->
-                val changed = activeFilters != null && activeFilters != filters
-                activeFilters = filters
-                if (radioMode.value == RadioMode.INTERNATIONAL && (changed || !_globalDirectory.value.loaded)) {
-                    loadGlobalDirectory(force = changed)
-                }
-            }
-        }
-        viewModelScope.launch {
-            radioMode.collect { mode ->
-                if (mode == RadioMode.INTERNATIONAL && !_globalDirectory.value.loaded && !_globalDirectory.value.loading) {
-                    loadGlobalDirectory(force = false)
-                }
-            }
-        }
     }
 
     fun updateDomesticRegion(region: String) {
@@ -214,42 +194,29 @@ internal class RadioViewModel @Inject constructor(
         }
     }
 
-    fun selectGlobalGenre(tag: String) {
-        if (RadioConstants.GENRE_FILTERS.none { it.tag == tag }) return
+    fun openGlobalDirectory(request: GlobalRadioDirectoryRequest) {
         val current = _globalDirectory.value
-        if (current.selectedGenreTag == tag && current.loaded) return
-        _globalDirectory.update { it.copy(selectedGenreTag = tag) }
+        if (current.request == request && (current.loading || (current.loaded && !current.failed))) return
+        if (current.request != request) {
+            cancelGlobalDirectoryRequests()
+            _globalDirectory.value = GlobalDirectoryState(request = request)
+        }
         loadGlobalDirectory(force = false)
     }
 
-    fun updateGlobalQuery(query: String) {
-        val trimmed = query.take(120)
-        if (_globalDirectory.value.query == trimmed) return
-        _globalDirectory.update { it.copy(query = trimmed) }
-        globalSearchDebounceJob?.cancel()
-        globalSearchDebounceJob = viewModelScope.launch {
-            if (trimmed.isNotBlank()) delay(280)
-            loadGlobalDirectory(force = false)
-        }
+    fun cancelGlobalDirectoryRequests() {
+        globalDirectoryJob?.cancel()
+        globalLoadMoreJob?.cancel()
+        globalRequestGeneration++
+        _globalDirectory.update { it.copy(loading = false, loadingMore = false) }
     }
 
     fun loadGlobalDirectory(force: Boolean = false) {
+        val request = _globalDirectory.value.request ?: return
         globalDirectoryJob?.cancel()
         globalLoadMoreJob?.cancel()
         val generation = ++globalRequestGeneration
-        val filters = globalFilters.value
-        val stateSnapshot = _globalDirectory.value
-        val genreTag = stateSnapshot.selectedGenreTag
-        val query = stateSnapshot.query.trim()
-        val requestUrl = RadioBrowserClient.stationSearchUrl(
-            countryCode = filters.countryCode,
-            language = filters.language,
-            bitrateKey = filters.bitrateKey,
-            tag = genreTag,
-            query = query,
-            limit = RadioBrowserClient.DEFAULT_PAGE_SIZE,
-            offset = 0,
-        )
+        val requestUrl = request.stationSearchUrl()
         // 保留旧目录供离线浏览，但新筛选不能沿用旧目录的分页游标。
         _globalDirectory.update { it.startRefresh() }
         globalDirectoryJob = viewModelScope.launch {
@@ -275,15 +242,7 @@ internal class RadioViewModel @Inject constructor(
                         }
                     },
                 ) {
-                    RadioBrowserClient.fetchStations(
-                        countryCode = filters.countryCode,
-                        language = filters.language,
-                        bitrateKey = filters.bitrateKey,
-                        tag = genreTag,
-                        query = query,
-                        offset = 0,
-                        limit = RadioBrowserClient.DEFAULT_PAGE_SIZE,
-                    )
+                    request.fetchPage()
                 }
                 currentCoroutineContext().ensureActive()
                 if (generation != globalRequestGeneration) return@launch
@@ -312,21 +271,13 @@ internal class RadioViewModel @Inject constructor(
 
     fun loadMoreGlobalDirectory() {
         val current = _globalDirectory.value
+        val request = current.request ?: return
         if (!current.canLoadMore || globalLoadMoreJob?.isActive == true) return
         val generation = globalRequestGeneration
-        val filters = globalFilters.value
         _globalDirectory.update { it.copy(loadingMore = true, failed = false, loadMoreFailed = false) }
         globalLoadMoreJob = viewModelScope.launch {
             try {
-                val page = RadioBrowserClient.fetchStations(
-                    countryCode = filters.countryCode,
-                    language = filters.language,
-                    bitrateKey = filters.bitrateKey,
-                    tag = current.selectedGenreTag,
-                    query = current.query.trim(),
-                    offset = current.nextOffset,
-                    limit = RadioBrowserClient.DEFAULT_PAGE_SIZE,
-                )
+                val page = request.fetchPage(offset = current.nextOffset)
                 currentCoroutineContext().ensureActive()
                 if (generation != globalRequestGeneration) return@launch
                 _globalDirectory.update { latest ->

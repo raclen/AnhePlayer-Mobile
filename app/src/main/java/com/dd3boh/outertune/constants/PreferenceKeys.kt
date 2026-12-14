@@ -48,6 +48,8 @@ val LxSourceScriptKey = stringPreferencesKey("lxSourceScript")
 val LxSourceNameKey = stringPreferencesKey("lxSourceName")
 val LxSourceListKey = stringPreferencesKey("lxSourceList")
 val LxActiveSourceIdKey = stringPreferencesKey("lxActiveSourceId")
+val LxAutoSwitchSourceKey = booleanPreferencesKey("lxAutoSwitchSource")
+const val DEFAULT_LX_AUTO_SWITCH_SOURCE = true
 // 同 ID 往返切换也作废旧恢复结果。
 val LxSourceSelectionRevisionKey = longPreferencesKey("lxSourceSelectionRevision")
 val LxSourceQualityKey = stringPreferencesKey("lxSourceQuality")

@@ -5,16 +5,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -24,7 +21,6 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.FormatSize
@@ -50,7 +46,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -82,7 +77,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastSumBy
 import androidx.media3.common.PlaybackParameters
@@ -539,37 +533,12 @@ fun PlayerMenu(
         }
     }
 
-    Column(Modifier.fillMaxWidth()) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 24.dp, end = 16.dp, bottom = if (isWideLandscape) 10.dp else 20.dp),
-        ) {
-            Text(
-                text = mediaMetadata.title,
-                style = if (isWideLandscape) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = AppStyle.surfaces.cardBackground,
-                border = AppStyle.hairlineBorder,
-            ) {
-                IconButton(onClick = onDismiss, modifier = Modifier.size(if (isWideLandscape) 40.dp else 44.dp)) {
-                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.dismiss))
-                }
-            }
-        }
-
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(if (isWideLandscape) 10.dp else 12.dp),
-        ) {
+    PlayerMenuLayout(
+        mediaMetadata = mediaMetadata,
+        isWideLandscape = isWideLandscape,
+        actionEntries = actionEntries,
+        onDismiss = onDismiss,
+        songContent = {
             if (isWideLandscape) {
                 // 横屏车机 / 平板将歌曲信息与音量条并排，减少纵向占用。
                 item {
@@ -630,33 +599,8 @@ fun PlayerMenu(
                     }
                 }
             }
-            item {
-                SaltGroupedCard {
-                    Column(Modifier.fillMaxWidth().padding(vertical = if (isWideLandscape) 4.dp else 6.dp)) {
-                        if (isWideLandscape) {
-                            actionEntries.chunked(2).forEach { pair ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    pair.forEach { entry ->
-                                        entry(Modifier.weight(1f))
-                                    }
-                                    if (pair.size == 1) {
-                                        Spacer(Modifier.weight(1f))
-                                    }
-                                }
-                            }
-                        } else {
-                            actionEntries.forEach { entry ->
-                                entry(Modifier.fillMaxWidth())
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+        },
+    )
 
     /**
      * ---------------------------

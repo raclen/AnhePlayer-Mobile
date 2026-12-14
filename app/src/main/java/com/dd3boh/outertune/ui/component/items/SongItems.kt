@@ -94,6 +94,7 @@ fun SongListItem(
     showLikedIcon: Boolean = true,
     showInLibraryIcon: Boolean = true,
     showDownloadIcon: Boolean = true,
+    usePlayerMenuStyle: Boolean = true,
 
     thumbnailSize: Int,
     onPlay: () -> Unit,
@@ -149,13 +150,14 @@ fun SongListItem(
                     IconButton(
                         onClick = {
                             if (showMenu) {
-                                menuState.show {
+                                menuState.show(playerMenu = usePlayerMenuStyle) {
                                     SongMenu(
                                         originalSong = song,
                                         playlistSong = playlistSong,
                                         playlist = playlist,
                                         navController = navController,
-                                        onDismiss = menuState::dismiss
+                                        onDismiss = menuState::dismiss,
+                                        usePlayerMenuStyle = usePlayerMenuStyle,
                                     )
                                 }
                             }
@@ -196,11 +198,12 @@ fun SongListItem(
                 },
                 onLongClick = {
                     if (inSelectMode == null) {
-                        menuState.show {
+                        menuState.show(playerMenu = usePlayerMenuStyle) {
                             SongMenu(
                                 originalSong = song,
                                 navController = navController,
-                                onDismiss = menuState::dismiss
+                                onDismiss = menuState::dismiss,
+                                usePlayerMenuStyle = usePlayerMenuStyle,
                             )
                         }
                     } else if (!inSelectMode) {

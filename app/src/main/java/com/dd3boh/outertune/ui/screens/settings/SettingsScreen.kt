@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.SdCard
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -52,6 +53,8 @@ import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.AllowAudioMixingKey
 import com.dd3boh.outertune.constants.AudioFadeDurationMsKey
 import com.dd3boh.outertune.constants.AudioFadeEnabledKey
+import com.dd3boh.outertune.constants.DEFAULT_LX_AUTO_SWITCH_SOURCE
+import com.dd3boh.outertune.constants.LxAutoSwitchSourceKey
 import com.dd3boh.outertune.constants.StartupPage
 import com.dd3boh.outertune.constants.StartupPageKey
 import com.dd3boh.outertune.playback.AudioFadeMath
@@ -162,6 +165,16 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             StartupPagePreference()
+            val (autoSwitchSource, onAutoSwitchSourceChange) = rememberPreference(
+                LxAutoSwitchSourceKey, defaultValue = DEFAULT_LX_AUTO_SWITCH_SOURCE,
+            )
+            SwitchPreference(
+                title = { Text(stringResource(R.string.lx_auto_switch_source_title)) },
+                description = stringResource(R.string.lx_auto_switch_source_description),
+                icon = { Icon(Icons.Rounded.SwapHoriz, null) },
+                checked = autoSwitchSource,
+                onCheckedChange = onAutoSwitchSourceChange,
+            )
             val (allowAudioMixing, onAudioMixingChange) = rememberPreference(AllowAudioMixingKey, defaultValue = false)
             SwitchPreference(
                 title = { Text(stringResource(R.string.allow_audio_mixing_title)) },

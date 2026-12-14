@@ -168,6 +168,7 @@ import com.dd3boh.outertune.ui.menu.MenuState
 import com.dd3boh.outertune.ui.player.BottomSheetPlayer
 import com.dd3boh.outertune.ui.screens.AlbumScreen
 import com.dd3boh.outertune.ui.screens.HistoryScreen
+import com.dd3boh.outertune.ui.screens.HISTORY_SEARCH_REQUESTED
 import com.dd3boh.outertune.ui.screens.HomeScreen
 import com.dd3boh.outertune.ui.screens.PlayerScreen
 import com.dd3boh.outertune.ui.screens.RadioScreen
@@ -178,6 +179,7 @@ import com.dd3boh.outertune.radio.RadioPlayerManager
 import com.dd3boh.outertune.radio.RadioViewModel
 import com.dd3boh.outertune.radio.DomesticRadioCatalog
 import com.dd3boh.outertune.radio.RadioCategory
+import com.dd3boh.outertune.radio.RadioConstants
 import com.dd3boh.outertune.ui.screens.Screens
 import com.dd3boh.outertune.ui.screens.StatsScreen
 import com.dd3boh.outertune.ui.screens.artist.ArtistAlbumsScreen
@@ -844,24 +846,37 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                 }
                                             },
+                                            onGlobalList = { countryCode, genreTag, query ->
+                                                if (navController.currentBackStackEntry == entry) {
+                                                    navController.navigate("$RADIO_LIST_ROUTE?global=true&region=${android.net.Uri.encode(countryCode)}&genre=${android.net.Uri.encode(genreTag.orEmpty())}&query=${android.net.Uri.encode(query)}") {
+                                                        launchSingleTop = true
+                                                    }
+                                                }
+                                            },
                                         )
                                     }
                                     composable(
-                                        "$RADIO_LIST_ROUTE?category={category}&region={region}&query={query}&favorites={favorites}",
+                                        "$RADIO_LIST_ROUTE?category={category}&region={region}&query={query}&favorites={favorites}&global={global}&genre={genre}",
                                         arguments = listOf(
                                             navArgument("category") { type = NavType.IntType; defaultValue = 0 },
                                             navArgument("region") { type = NavType.StringType; defaultValue = "全国" },
                                             navArgument("query") { type = NavType.StringType; defaultValue = "" },
                                             navArgument("favorites") { type = NavType.BoolType; defaultValue = false },
+                                            navArgument("global") { type = NavType.BoolType; defaultValue = false },
+                                            navArgument("genre") { type = NavType.StringType; defaultValue = "" },
                                         ),
                                     ) { entry ->
                                         val radioEntry = remember(entry) { navController.getBackStackEntry(Screens.Radio.route) }
+                                        val global = entry.arguments?.getBoolean("global") == true
                                         RadioListScreen(
                                             viewModel = hiltViewModel<RadioViewModel>(radioEntry),
                                             categoryId = entry.arguments?.getInt("category")?.takeIf { it == 0 || RadioCategory.fromId(it) != null } ?: 0,
-                                            region = entry.arguments?.getString("region")?.takeIf { it in DomesticRadioCatalog.regions } ?: "全国",
+                                            region = if (global) RadioConstants.normalizeCountryCode(entry.arguments?.getString("region"))
+                                                else entry.arguments?.getString("region")?.takeIf { it in DomesticRadioCatalog.regions } ?: "全国",
                                             initialQuery = entry.arguments?.getString("query").orEmpty(),
                                             favorites = entry.arguments?.getBoolean("favorites") == true,
+                                            global = global,
+                                            genreTag = entry.arguments?.getString("genre")?.takeIf { tag -> RadioConstants.GENRE_FILTERS.any { it.tag == tag } },
                                             onBack = { if (navController.currentBackStackEntry == entry) navController.popBackStack() },
                                         )
                                     }
@@ -872,7 +887,7 @@ class MainActivity : ComponentActivity() {
                                         PlayerScreen(navController, bottomPadding = getNavPadding())
                                     }
                                     composable("history") {
-                                        HistoryScreen(navController, showSongFilters = true)
+                                        HistoryScreen(navController, showTopBar = false)
                                     }
                                     composable("stats") {
                                         StatsScreen(navController)
@@ -1265,8 +1280,12 @@ class MainActivity : ComponentActivity() {
                                             coroutineScope.launch { drawerState.open() }
                                         },
                                         onSearch = {
-                                            navController.navigate(if (navBackStackEntry?.destination?.route == Screens.Kugou.route) "kugou/search" else "search") {
-                                                launchSingleTop = true
+                                            if (navBackStackEntry?.destination?.route == "history") {
+                                                navBackStackEntry?.savedStateHandle?.set(HISTORY_SEARCH_REQUESTED, true)
+                                            } else {
+                                                navController.navigate(if (navBackStackEntry?.destination?.route == Screens.Kugou.route) "kugou/search" else "search") {
+                                                    launchSingleTop = true
+                                                }
                                             }
                                         },
                                         scrollBehavior = scrollBehavior,

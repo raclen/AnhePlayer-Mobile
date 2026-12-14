@@ -1,6 +1,7 @@
 package com.dd3boh.outertune.ui.theme
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,19 +12,25 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
@@ -280,5 +287,92 @@ fun SaltSecondaryActionButton(
                 content = content,
             )
         }
+    }
+}
+
+/**
+ * 与 [SaltPrimaryActionButton] 配对的方形图标操作按钮（如随机播放、刷新）：
+ * 轻表面底色 + 1px 细描边，默认 38.dp 宽高与 12.dp 圆角。
+ */
+@Composable
+fun SaltIconActionButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    size: Dp = 38.dp,
+    shape: Shape = RoundedCornerShape(12.dp),
+    content: @Composable () -> Unit,
+) {
+    val contentColor = if (enabled) {
+        MaterialTheme.colorScheme.onSurface
+    } else {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+    }
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = shape,
+        color = if (enabled) AppStyle.surfaces.cardBackground else AppStyle.surfaces.cardBackground.copy(alpha = 0.5f),
+        border = AppStyle.hairlineBorder,
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+        modifier = modifier.size(size),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            CompositionLocalProvider(LocalContentColor provides contentColor) {
+                content()
+            }
+        }
+    }
+}
+
+/**
+ * 方案 B「封面沉浸 · 柔雾唱片」卡片容器：
+ * 16.dp 圆角 + 极细主题微光描边 + 右上角径向柔雾光晕，自动适配浅色、深色、纯黑与动态取色。
+ */
+@Composable
+fun SaltSoftHeroCard(
+    modifier: Modifier = Modifier,
+    shape: Shape = AppShapes.Medium,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val surfaces = AppStyle.surfaces
+    val isDark = colors.surface.luminance() < 0.5f
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = shape,
+        color = surfaces.cardBackground,
+        border = BorderStroke(Dp.Hairline, surfaces.activeRowBorder),
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    val glowRadius = (size.maxDimension * 0.72f).coerceAtLeast(1f)
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                colors.primary.copy(alpha = if (isDark) 0.18f else 0.14f),
+                                colors.primary.copy(alpha = if (isDark) 0.05f else 0.03f),
+                                Color.Transparent,
+                            ),
+                            center = Offset(size.width * 0.92f, size.height * 0.12f),
+                            radius = glowRadius,
+                        )
+                    )
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                colors.primary.copy(alpha = if (isDark) 0.05f else 0.04f),
+                            )
+                        )
+                    )
+                },
+            content = content,
+        )
     }
 }

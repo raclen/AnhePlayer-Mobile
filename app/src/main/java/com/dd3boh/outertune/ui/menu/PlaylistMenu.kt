@@ -4,11 +4,8 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBars
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
@@ -20,7 +17,6 @@ import androidx.compose.material.icons.rounded.PlaylistRemove
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -36,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -62,6 +59,7 @@ import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
 import com.dd3boh.outertune.ui.dialog.AddToQueueDialog
 import com.dd3boh.outertune.ui.dialog.DefaultDialog
 import com.dd3boh.outertune.ui.dialog.TextFieldDialog
+import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import com.dd3boh.outertune.utils.getDownloadState
 import com.dd3boh.outertune.utils.lmScannerCoroutine
 import com.dd3boh.outertune.utils.reportException
@@ -148,39 +146,8 @@ fun PlaylistMenu(
     }
 
 
-    PlaylistListItem(
-        playlist = playlist,
-        trailingContent = {
-            if (!playlist.playlist.isEditable) {
-                IconButton(
-                    onClick = {
-                        database.query {
-                            dbPlaylist?.playlist?.toggleLike()?.let { update(it) }
-                        }
-                    }
-                ) {
-                    Icon(
-                        painter = painterResource(if (dbPlaylist?.playlist?.bookmarkedAt != null) R.drawable.favorite else R.drawable.favorite_border),
-                        tint = if (dbPlaylist?.playlist?.bookmarkedAt != null) MaterialTheme.colorScheme.error else LocalContentColor.current,
-                        contentDescription = null
-                    )
-                }
-            }
-        },
-        showBadges = true
-    )
-
-    HorizontalDivider()
-
-    GridMenu(
-        contentPadding = PaddingValues(
-            start = 8.dp,
-            top = 8.dp,
-            end = 8.dp,
-            bottom = 8.dp + WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
-        )
-    ) {
-        GridMenuItem(
+    val actions = SongMenuActions().apply {
+        action(
             icon = Icons.Rounded.PlayArrow,
             title = R.string.play
         ) {
@@ -194,7 +161,7 @@ fun PlaylistMenu(
             )
         }
 
-        GridMenuItem(
+        action(
             icon = Icons.Rounded.Shuffle,
             title = R.string.shuffle
         ) {
@@ -209,7 +176,7 @@ fun PlaylistMenu(
             )
         }
 
-        GridMenuItem(
+        action(
             icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
             title = R.string.play_next
         ) {
@@ -219,14 +186,14 @@ fun PlaylistMenu(
             onDismiss()
         }
 
-        GridMenuItem(
+        action(
             icon = Icons.AutoMirrored.Rounded.QueueMusic,
             title = R.string.add_to_queue
         ) {
             showChooseQueueDialog = true
         }
 
-        GridMenuItem(
+        action(
             icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
             title = R.string.add_to_playlist
         ) {
@@ -234,7 +201,7 @@ fun PlaylistMenu(
         }
 
         if (songs.fastAny { com.dd3boh.outertune.source.SourceCapabilities.canDownload(it.song.source, it.song.isLocal) }) {
-            RemoveDownloadsGridMenu(
+            removeDownloadsAction(
                 state = downloadState,
                 onRemoveDownload = {
                     showRemoveDownloadDialog = true
@@ -243,14 +210,14 @@ fun PlaylistMenu(
         }
 
         if (editable) {
-            GridMenuItem(
+            action(
                 icon = Icons.Rounded.Edit,
                 title = R.string.edit
             ) {
                 showEditDialog = true
             }
         }
-        GridMenuItem(
+        action(
             icon = Icons.Rounded.PlaylistRemove,
             title = R.string.delete
         ) {
@@ -258,7 +225,7 @@ fun PlaylistMenu(
         }
 
         playlist.playlist.shareLink?.let { shareLink ->
-            GridMenuItem(
+            action(
                 icon = Icons.Rounded.Share,
                 title = R.string.share
             ) {
@@ -271,13 +238,51 @@ fun PlaylistMenu(
                 onDismiss()
             }
         }
-        GridMenuItem(
+        action(
             icon = Icons.Rounded.Output,
             title = R.string.m3u_export
         ) {
             m3uLauncher.launch("playlist.m3u")
         }
     }
+
+    val configuration = LocalConfiguration.current
+    val isWideLandscape = configuration.screenWidthDp >= 600 &&
+        configuration.screenWidthDp > configuration.screenHeightDp
+    ActionMenuLayout(
+        title = playlist.playlist.name,
+        isWideLandscape = isWideLandscape,
+        actionEntries = actions.playerEntries(isWideLandscape),
+        onDismiss = onDismiss,
+        infoContent = {
+            item {
+                SaltGroupedCard {
+                    PlaylistListItem(
+                        playlist = playlist,
+                        modifier = Modifier.fillMaxWidth(),
+                        trailingContent = {
+                            if (!playlist.playlist.isEditable) {
+                                IconButton(
+                                    onClick = {
+                                        database.query {
+                                            dbPlaylist?.playlist?.toggleLike()?.let { update(it) }
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        painter = painterResource(if (dbPlaylist?.playlist?.bookmarkedAt != null) R.drawable.favorite else R.drawable.favorite_border),
+                                        tint = if (dbPlaylist?.playlist?.bookmarkedAt != null) MaterialTheme.colorScheme.error else LocalContentColor.current,
+                                        contentDescription = null
+                                    )
+                                }
+                            }
+                        },
+                        showBadges = true
+                    )
+                }
+            }
+        },
+    )
 
     if (showEditDialog) {
         TextFieldDialog(

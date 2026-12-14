@@ -1,27 +1,26 @@
 package com.dd3boh.outertune.ui.screens.kugou
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -40,9 +39,12 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
+import com.dd3boh.outertune.ui.screens.online.SaltSoftBadge
+import com.dd3boh.outertune.ui.theme.AppStyle
+import com.dd3boh.outertune.ui.theme.SaltIconActionButton
 import com.dd3boh.outertune.ui.theme.SaltPrimaryActionButton
-import com.dd3boh.outertune.ui.theme.SaltSecondaryActionButton
+import com.dd3boh.outertune.ui.theme.SaltSectionTitle
+import com.dd3boh.outertune.ui.theme.SaltSoftHeroCard
 import com.dd3boh.outertune.ui.utils.LandscapeDetailSplit
 import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
 import com.dd3boh.outertune.ui.utils.isLandscapeTwoPane
@@ -66,73 +68,92 @@ fun KugouCollectionScreen(
     CancelOnKugouPageStop(viewModel::cancelLoading)
     val title = state.title.ifBlank { "酷狗合集" }
     val playAll = { viewModel.playAll { songs -> playback(songs, 0, title) } }
+    val playShuffled = { viewModel.playAll { songs -> playback(songs.shuffled(), 0, "$title（随机）") } }
     KugouScreenFrame(title, navController, scrollBehavior) {
         val headerBlock: @Composable (Boolean) -> Unit = { compactSplit ->
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = if (compactSplit) 8.dp else 16.dp, vertical = 12.dp),
+                    .padding(horizontal = if (compactSplit) 8.dp else 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    KugouCover(
-                        state.coverUrl,
-                        Modifier.size(if (compactSplit) 80.dp else 88.dp),
-                        cornerRadius = 12.dp,
-                    )
+                SaltSoftHeroCard {
                     Column(
-                        Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        Modifier.fillMaxWidth().padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Text(
-                            text = title,
-                            fontSize = 17.sp,
-                            lineHeight = 22.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "酷狗概念版 · 已加载 ${state.songs.size} 首${if (state.hasMore) "+" else ""}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-                if (state.description.isNotBlank()) {
-                    Text(
-                        text = state.description,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    SaltPrimaryActionButton(
-                        onClick = playAll,
-                        enabled = !state.loadingAll,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
-                        Text("播放全部")
-                    }
-                    SaltSecondaryActionButton(
-                        onClick = viewModel::refresh,
-                        enabled = !state.loading,
-                    ) {
-                        Icon(Icons.Rounded.Refresh, null, Modifier.size(17.dp))
-                        Text("刷新")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            KugouCover(
+                                state.coverUrl,
+                                Modifier
+                                    .size(if (compactSplit) 76.dp else 84.dp)
+                                    .border(AppStyle.hairlineBorder, RoundedCornerShape(12.dp)),
+                                cornerRadius = 12.dp,
+                            )
+                            Column(
+                                Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                SaltSoftBadge(text = "酷狗概念版")
+                                Text(
+                                    text = title,
+                                    fontSize = 17.sp,
+                                    lineHeight = 22.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "已加载 ${state.songs.size} 首${if (state.hasMore) "+" else ""}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (state.description.isNotBlank()) {
+                            Text(
+                                text = state.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            SaltPrimaryActionButton(
+                                onClick = playAll,
+                                enabled = !state.loadingAll,
+                                height = 36.dp,
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, null, Modifier.size(18.dp))
+                                Text("全部播放")
+                            }
+                            SaltIconActionButton(
+                                onClick = playShuffled,
+                                enabled = !state.loadingAll && state.songs.isNotEmpty(),
+                                size = 36.dp,
+                            ) {
+                                Icon(Icons.Rounded.Shuffle, "随机播放", Modifier.size(17.dp))
+                            }
+                            SaltIconActionButton(
+                                onClick = viewModel::refresh,
+                                enabled = !state.loading,
+                                size = 36.dp,
+                            ) {
+                                Icon(Icons.Rounded.Refresh, "刷新", Modifier.size(17.dp))
+                            }
+                        }
                     }
                 }
                 if (state.loadingAll) {
@@ -151,9 +172,6 @@ fun KugouCollectionScreen(
                     }
                 }
                 state.allError?.let { KugouMessage(it, playAll, isError = true) }
-                if (!compactSplit) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                }
             }
         }
 
@@ -162,11 +180,24 @@ fun KugouCollectionScreen(
                 if (includeHeader) {
                     item("header") { headerBlock(false) }
                 }
+                if (state.songs.isNotEmpty()) {
+                    item("songs_heading") {
+                        SaltSectionTitle(
+                            title = "歌曲列表 (${state.songs.size}${if (state.hasMore) "+" else ""})",
+                            modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp),
+                        )
+                    }
+                }
                 itemsIndexed(state.songs, key = { _, song -> song.id }) { index, song ->
-                    KugouSongRow(song, navController, onPlay = {
-                        viewModel.cancelAll()
-                        playback(state.songs, index, "$title（已加载列表）")
-                    }, trackNumber = index + 1)
+                    KugouSongRow(
+                        song = song,
+                        navController = navController,
+                        onPlay = {
+                            viewModel.cancelAll()
+                            playback(state.songs, index, "$title（已加载列表）")
+                        },
+                        trackNumber = index + 1,
+                    )
                 }
                 if (state.page > 0 && state.songs.isEmpty() && !state.loading) item("empty") { KugouMessage("合集暂无歌曲。") }
                 item("footer") { KugouPageFooter(state.loading, state.hasMore, state.error, viewModel::loadMore, page = state.page) }

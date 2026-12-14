@@ -3,10 +3,7 @@ package com.dd3boh.outertune.ui.menu
 import android.content.Intent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
@@ -15,7 +12,6 @@ import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.LibraryAddCheck
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +28,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -51,6 +48,7 @@ import com.dd3boh.outertune.ui.component.items.AlbumListItem
 import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
 import com.dd3boh.outertune.ui.dialog.AddToQueueDialog
 import com.dd3boh.outertune.ui.dialog.ArtistDialog
+import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import com.dd3boh.outertune.utils.getDownloadState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -124,58 +122,28 @@ fun AlbumMenu(
         mutableStateOf(false)
     }
 
-    AlbumListItem(
-        album = album,
-        showLikedIcon = false,
-        badges = {},
-        trailingContent = {
-            IconButton(
-                onClick = {
-                    database.query {
-                        update(album.album.toggleLike())
-                    }
-                }
-            ) {
-                Icon(
-                    painter = painterResource(if (album.album.bookmarkedAt != null) R.drawable.favorite else R.drawable.favorite_border),
-                    tint = if (album.album.bookmarkedAt != null) MaterialTheme.colorScheme.error else LocalContentColor.current,
-                    contentDescription = null
-                )
-            }
-        }
-    )
-
-    HorizontalDivider()
-
-    GridMenu(
-        contentPadding = PaddingValues(
-            start = 8.dp,
-            top = 8.dp,
-            end = 8.dp,
-            bottom = 8.dp + WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
-        )
-    ) {
-        GridMenuItem(
+    val actions = SongMenuActions().apply {
+        action(
             icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
             title = R.string.play_next
         ) {
             onDismiss()
             playerConnection.enqueueNext(songs.map { it.toMediaItem() })
         }
-        GridMenuItem(
+        action(
             icon = Icons.AutoMirrored.Rounded.QueueMusic,
             title = R.string.add_to_queue
         ) {
             showChooseQueueDialog = true
         }
-        GridMenuItem(
+        action(
             icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
             title = R.string.add_to_playlist
         ) {
             showChoosePlaylistDialog = true
         }
         if (allInLibrary) {
-            GridMenuItem(
+            action(
                 icon = Icons.Rounded.LibraryAddCheck,
                 title = R.string.remove_all_from_library
             ) {
@@ -186,7 +154,7 @@ fun AlbumMenu(
                 }
             }
         } else {
-            GridMenuItem(
+            action(
                 icon = Icons.Rounded.LibraryAdd,
                 title = R.string.add_all_to_library
             ) {
@@ -198,7 +166,7 @@ fun AlbumMenu(
             }
         }
         if (songs.any { com.dd3boh.outertune.source.SourceCapabilities.canDownload(it.song.source, it.song.isLocal) }) {
-            RemoveDownloadsGridMenu(
+            removeDownloadsAction(
                 state = downloadState,
                 onRemoveDownload = {
                     songs.forEach { song ->
@@ -207,7 +175,7 @@ fun AlbumMenu(
                 }
             )
         }
-        GridMenuItem(
+        action(
             icon = R.drawable.artist,
             title = R.string.view_artist
         ) {
@@ -219,6 +187,43 @@ fun AlbumMenu(
             }
         }
     }
+
+    val configuration = LocalConfiguration.current
+    val isWideLandscape = configuration.screenWidthDp >= 600 &&
+        configuration.screenWidthDp > configuration.screenHeightDp
+    ActionMenuLayout(
+        title = album.album.title,
+        isWideLandscape = isWideLandscape,
+        actionEntries = actions.playerEntries(isWideLandscape),
+        onDismiss = onDismiss,
+        infoContent = {
+            item {
+                SaltGroupedCard {
+                    AlbumListItem(
+                        album = album,
+                        modifier = Modifier.fillMaxWidth(),
+                        showLikedIcon = false,
+                        badges = {},
+                        trailingContent = {
+                            IconButton(
+                                onClick = {
+                                    database.query {
+                                        update(album.album.toggleLike())
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    painter = painterResource(if (album.album.bookmarkedAt != null) R.drawable.favorite else R.drawable.favorite_border),
+                                    tint = if (album.album.bookmarkedAt != null) MaterialTheme.colorScheme.error else LocalContentColor.current,
+                                    contentDescription = null
+                                )
+                            }
+                        }
+                    )
+                }
+            }
+        },
+    )
 
     /**
      * ---------------------------
