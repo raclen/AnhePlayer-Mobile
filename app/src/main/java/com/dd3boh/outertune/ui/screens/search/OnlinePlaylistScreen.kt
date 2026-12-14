@@ -21,7 +21,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
@@ -74,7 +73,6 @@ import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.ui.component.AdaptiveGlassBackdropBox
 import com.dd3boh.outertune.ui.component.AdaptiveTopBar
-import com.dd3boh.outertune.ui.component.AdaptiveTopBarIconButton
 import com.dd3boh.outertune.ui.component.BatchSelectionAction
 import com.dd3boh.outertune.ui.component.BatchSelectionBottomBar
 import com.dd3boh.outertune.ui.component.BatchSelectionTopBar
@@ -108,6 +106,7 @@ fun OnlinePlaylistScreen(
     viewModel: OnlinePlaylistViewModel = hiltViewModel(),
 ) {
     val state = viewModel.state.collectAsState().value
+    val isFavorite by viewModel.isFavorite.collectAsState()
     val displayTitle = state.accountTitle.ifBlank { viewModel.title }
     val database = LocalDatabase.current
     val playerConnection = LocalPlayerConnection.current ?: return
@@ -216,20 +215,6 @@ fun OnlinePlaylistScreen(
                     barHeight = barHeight,
                     scrollBehavior = scrollBehavior,
                     onBackLongClick = null,
-                    actions = { isGlass, backdrop ->
-                        if (!inSelectMode && distinctSongs.isNotEmpty()) {
-                            AdaptiveTopBarIconButton(
-                                isGlass = isGlass,
-                                backdrop = backdrop,
-                                onClick = { inSelectMode = true },
-                            ) {
-                                Icon(
-                                    Icons.AutoMirrored.Rounded.List,
-                                    contentDescription = "批量选中",
-                                )
-                            }
-                        }
-                    },
                 )
                 val allSelected = distinctSongs.isNotEmpty() && selection.size >= distinctSongs.size
                 BatchSelectionTopBar(
@@ -336,6 +321,16 @@ fun OnlinePlaylistScreen(
                     selectedSongIds = selectedSongIds,
                     onEnterSelectMode = { inSelectMode = true },
                     onToggleSong = onToggleSong,
+                    canFavorite = viewModel.canFavorite,
+                    isFavorite = isFavorite,
+                    onToggleFavorite = {
+                        viewModel.toggleFavorite { added ->
+                            scope.launch {
+                                snackbarHostState.currentSnackbarData?.dismiss()
+                                snackbarHostState.showSnackbar(if (added) "已收藏到歌单" else "已取消收藏")
+                            }
+                        }
+                    },
                     onPlayAll = playAll,
                     onSelectSong = { index ->
                         if (activeMetadata?.id == state.songs[index].id) playerConnection.player.togglePlayPause()

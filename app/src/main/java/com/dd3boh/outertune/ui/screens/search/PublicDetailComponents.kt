@@ -1,6 +1,7 @@
 package com.dd3boh.outertune.ui.screens.search
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,12 +25,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -77,6 +81,9 @@ internal fun PublicDetailHeader(
     loadedCount: Int,
     loadingAll: Boolean,
     compact: Boolean,
+    canFavorite: Boolean = false,
+    isFavorite: Boolean = false,
+    onToggleFavorite: () -> Unit = {},
     readDescription: suspend () -> String,
     onPlayAll: () -> Unit,
 ) {
@@ -113,14 +120,15 @@ internal fun PublicDetailHeader(
                     },
             ) {
                 // 大字体或窄屏将操作移至下一行，避免标题、说明和播放按钮互相挤压。
-                val inlinePlay = maxWidth / fontScale >= 330.dp
-                val playButton: @Composable () -> Unit = {
+                val inlinePlay = maxWidth / fontScale >= (if (canFavorite) 370.dp else 330.dp)
+                val playButton: @Composable (Modifier) -> Unit = { buttonModifier ->
                     SaltPrimaryActionButton(
                         onClick = onPlayAll,
                         enabled = loadedCount > 0 && !loadingAll,
                         height = 34.dp,
                         shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 13.dp, vertical = 0.dp),
+                        modifier = buttonModifier,
                     ) {
                         if (loadingAll) {
                             CircularProgressIndicator(
@@ -133,6 +141,33 @@ internal fun PublicDetailHeader(
                         } else {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(17.dp))
                             Text("播放全部", fontSize = 13.sp)
+                        }
+                    }
+                }
+                val favoriteButton: @Composable () -> Unit = {
+                    Surface(
+                        onClick = onToggleFavorite,
+                        shape = CircleShape,
+                        color = if (isFavorite) {
+                            colors.error.copy(alpha = 0.12f)
+                        } else {
+                            AppStyle.surfaces.cardBackground
+                        },
+                        border = BorderStroke(
+                            Dp.Hairline,
+                            if (isFavorite) colors.error.copy(alpha = 0.36f) else AppStyle.surfaces.hairlineColor,
+                        ),
+                        shadowElevation = 0.dp,
+                        tonalElevation = 0.dp,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                contentDescription = if (isFavorite) "取消收藏歌单" else "收藏歌单",
+                                tint = if (isFavorite) colors.error else colors.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
                         }
                     }
                 }
@@ -212,9 +247,26 @@ internal fun PublicDetailHeader(
                                 }
                             }
                         }
-                        if (inlinePlay) playButton()
+                        if (inlinePlay) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                playButton(Modifier)
+                                if (canFavorite) favoriteButton()
+                            }
+                        }
                     }
-                    if (!inlinePlay) playButton()
+                    if (!inlinePlay) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            playButton(if (canFavorite) Modifier.weight(1f) else Modifier)
+                            if (canFavorite) favoriteButton()
+                        }
+                    }
                     AnimatedVisibility(visible = showDescription && hasDescription) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             HorizontalDivider(thickness = Dp.Hairline, color = AppStyle.surfaces.hairlineColor)

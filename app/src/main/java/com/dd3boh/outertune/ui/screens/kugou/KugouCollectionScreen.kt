@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -53,7 +52,6 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
 import com.dd3boh.outertune.LocalDatabase
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
-import com.dd3boh.outertune.ui.component.AdaptiveTopBarIconButton
 import com.dd3boh.outertune.ui.component.BatchSelectionAction
 import com.dd3boh.outertune.ui.component.BatchSelectionBottomBar
 import com.dd3boh.outertune.ui.component.BatchSelectionTopBar
@@ -120,17 +118,6 @@ fun KugouCollectionScreen(
         title = title,
         navController = navController,
         scrollBehavior = scrollBehavior,
-        actions = { isGlass, backdrop ->
-            if (!inSelectMode && distinctSongs.isNotEmpty()) {
-                AdaptiveTopBarIconButton(
-                    isGlass = isGlass,
-                    backdrop = backdrop,
-                    onClick = { inSelectMode = true },
-                ) {
-                    Icon(Icons.AutoMirrored.Rounded.List, contentDescription = "批量选中")
-                }
-            }
-        },
         overlay = { screenBackdrop ->
             val allSelected = distinctSongs.isNotEmpty() && selection.size >= distinctSongs.size
             BatchSelectionTopBar(

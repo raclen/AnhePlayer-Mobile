@@ -45,11 +45,14 @@ interface DatabaseDao : SongsDao, AlbumsDao, ArtistsDao, PlaylistsDao, QueueDao 
     fun lyrics(id: String?): Flow<LyricsEntity?>
 
     @Transaction
-    @Query("SELECT * FROM event ORDER BY rowId DESC")
+    @Query("SELECT * FROM event ORDER BY timestamp DESC, rowId DESC")
     fun events(): Flow<List<EventWithSong>>
 
     @Query("DELETE FROM event")
     fun clearListenHistory()
+
+    @Query("DELETE FROM event WHERE songId = :songId")
+    fun deleteEventsBySongId(songId: String)
 
     @Query("SELECT * FROM search_history WHERE `query` LIKE :query || '%' ORDER BY id DESC")
     fun searchHistory(query: String = ""): Flow<List<SearchHistory>>
@@ -101,6 +104,12 @@ interface DatabaseDao : SongsDao, AlbumsDao, ArtistsDao, PlaylistsDao, QueueDao 
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     fun insert(event: Event)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    fun insertEvent(event: Event): Long
+
+    @Query("UPDATE event SET playTime = :playTime WHERE id = :id")
+    fun updateEventPlayTime(id: Long, playTime: Long)
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     fun insert(map: RelatedSongMap)

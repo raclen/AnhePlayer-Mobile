@@ -5,6 +5,7 @@ import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.source.kugou.KUGOU_CONCEPT_SOURCE
 import com.dd3boh.outertune.source.lx.LxPlaylistInfo
 import com.dd3boh.outertune.source.lx.toplistRouteSummary
+import com.dd3boh.outertune.source.playlist.FavoriteOnlinePlaylist
 import com.dd3boh.outertune.utils.urlEncode
 
 val NavController.canNavigateUp: Boolean
@@ -27,9 +28,31 @@ fun songSearchRoute(query: String, source: String? = null, playlists: Boolean = 
     }
 }
 
-fun onlinePlaylistRoute(playlist: LxPlaylistInfo): String = buildString {
-    append("online_playlist/${playlist.source.sourceId}/${playlist.id.urlEncode()}?title=${playlist.name.urlEncode()}")
-    appendOnlineSummary(cover = playlist.thumbnailUrl, subtitle = playlist.creator.takeIf { it.isNotBlank() }?.let { "创建者：$it" })
+fun onlinePlaylistRoute(playlist: LxPlaylistInfo): String = buildOnlinePlaylistRoute(
+    sourceId = playlist.source.sourceId,
+    playlistId = playlist.id,
+    title = playlist.name,
+    cover = playlist.thumbnailUrl,
+    subtitle = playlist.creator.takeIf { it.isNotBlank() }?.let { "创建者：$it" },
+)
+
+fun favoriteOnlinePlaylistRoute(playlist: FavoriteOnlinePlaylist): String = buildOnlinePlaylistRoute(
+    sourceId = playlist.sourceId,
+    playlistId = playlist.playlistId,
+    title = playlist.name,
+    cover = playlist.coverUrl,
+    subtitle = playlist.subtitle.takeIf { it.isNotBlank() },
+)
+
+private fun buildOnlinePlaylistRoute(
+    sourceId: String,
+    playlistId: String,
+    title: String,
+    cover: String? = null,
+    subtitle: String? = null,
+): String = buildString {
+    append("online_playlist/${sourceId.urlEncode()}/${playlistId.urlEncode()}?title=${title.urlEncode()}")
+    appendOnlineSummary(cover = cover, subtitle = subtitle)
 }
 
 // 私人歌单详情不把账号 ID、Cookie、标题或封面写入导航状态。

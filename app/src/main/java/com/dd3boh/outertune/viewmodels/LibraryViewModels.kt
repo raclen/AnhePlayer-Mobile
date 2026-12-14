@@ -14,6 +14,7 @@ package com.dd3boh.outertune.viewmodels
 import android.content.Context
 import android.util.Log
 import androidx.compose.runtime.mutableStateListOf
+import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -33,6 +34,7 @@ import com.dd3boh.outertune.constants.ArtistSortTypeKey
 import com.dd3boh.outertune.constants.LibrarySortDescendingKey
 import com.dd3boh.outertune.constants.LibrarySortType
 import com.dd3boh.outertune.constants.LibrarySortTypeKey
+import com.dd3boh.outertune.constants.OnlinePlaylistFavoritesKey
 import com.dd3boh.outertune.constants.PlaylistFilter
 import com.dd3boh.outertune.constants.PlaylistSortDescendingKey
 import com.dd3boh.outertune.constants.PlaylistSortType
@@ -49,6 +51,8 @@ import com.dd3boh.outertune.db.entities.Playlist
 import com.dd3boh.outertune.db.entities.Song
 import com.dd3boh.outertune.extensions.toEnum
 import com.dd3boh.outertune.models.DirectoryTree
+import com.dd3boh.outertune.source.playlist.FavoriteOnlinePlaylist
+import com.dd3boh.outertune.source.playlist.OnlinePlaylistFavorites
 import com.dd3boh.outertune.ui.utils.STORAGE_ROOT
 import com.dd3boh.outertune.ui.utils.cacheDirectoryTree
 import com.dd3boh.outertune.ui.utils.getDirectoryTree
@@ -198,6 +202,8 @@ class LibraryPlaylistsViewModel @Inject constructor(
     @ApplicationContext context: Context,
     database: MusicDatabase,
 ) : ViewModel() {
+    private val appContext = context
+
     val likedCount = database.likedSongsCount()
         .stateIn(viewModelScope, SharingStarted.Lazily, null)
 
@@ -211,6 +217,34 @@ class LibraryPlaylistsViewModel @Inject constructor(
             database.playlists(PlaylistFilter.LIBRARY, sortType, descending)
         }
         .stateIn(viewModelScope, SharingStarted.Lazily, null)
+
+    val favoriteOnlinePlaylists = context.dataStore.data
+        .map { OnlinePlaylistFavorites.restore(it[OnlinePlaylistFavoritesKey]) }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    fun removeFavoriteOnlinePlaylist(item: FavoriteOnlinePlaylist) {
+        viewModelScope.launch {
+            appContext.dataStore.edit { prefs ->
+                prefs[OnlinePlaylistFavoritesKey] = OnlinePlaylistFavorites.remove(
+                    encoded = prefs[OnlinePlaylistFavoritesKey],
+                    sourceId = item.sourceId,
+                    playlistId = item.playlistId,
+                )
+            }
+        }
+    }
+
+    fun restoreFavoriteOnlinePlaylist(item: FavoriteOnlinePlaylist) {
+        viewModelScope.launch {
+            appContext.dataStore.edit { prefs ->
+                prefs[OnlinePlaylistFavoritesKey] = OnlinePlaylistFavorites.upsert(
+                    encoded = prefs[OnlinePlaylistFavoritesKey],
+                    target = item,
+                )
+            }
+        }
+    }
 
 }
 

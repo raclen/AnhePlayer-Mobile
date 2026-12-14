@@ -73,6 +73,9 @@ internal fun PublicPlaylistContent(
     selectedSongIds: Set<String> = emptySet(),
     onEnterSelectMode: () -> Unit = {},
     onToggleSong: (String, Boolean) -> Unit = { _, _ -> },
+    canFavorite: Boolean = false,
+    isFavorite: Boolean = false,
+    onToggleFavorite: () -> Unit = {},
     onPlayAll: () -> Unit,
     onSelectSong: (Int) -> Unit,
 ) {
@@ -131,16 +134,22 @@ internal fun PublicPlaylistContent(
             horizontalArrangement = Arrangement.spacedBy(if (columns == 2) 12.dp else 0.dp),
         ) {
             item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
+                val resolvedCover = remember(viewModel.coverUrl, state.songs) {
+                    viewModel.coverUrl ?: state.songs.firstOrNull { !it.thumbnailUrl.isNullOrBlank() }?.thumbnailUrl
+                }
                 PublicDetailHeader(
                     title = viewModel.title,
                     sourceLabel = viewModel.sourceLabel,
                     subtitle = viewModel.subtitle,
                     description = viewModel.description,
-                    coverUrl = viewModel.coverUrl,
+                    coverUrl = resolvedCover,
                     isToplist = viewModel.isToplist,
                     loadedCount = state.songs.size,
                     loadingAll = loadingAll,
                     compact = compact,
+                    canFavorite = canFavorite,
+                    isFavorite = isFavorite,
+                    onToggleFavorite = onToggleFavorite,
                     readDescription = viewModel::expandedToplistDescription,
                     onPlayAll = onPlayAll,
                 )

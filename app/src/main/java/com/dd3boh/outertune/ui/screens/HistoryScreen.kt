@@ -432,7 +432,14 @@ fun HistoryScreen(
             }
 
             filteredEventsMap.forEach { (dateAgo, eventsGroup) ->
-                    stickyHeader {
+                    val headerKey = when (dateAgo) {
+                        DateAgo.Today -> "header_today"
+                        DateAgo.Yesterday -> "header_yesterday"
+                        DateAgo.ThisWeek -> "header_this_week"
+                        DateAgo.LastWeek -> "header_last_week"
+                        is DateAgo.Other -> "header_${dateAgo.date}"
+                    }
+                    stickyHeader(key = headerKey) {
                         NavigationTitle(
                             title = dateAgoToString(dateAgo),
                             modifier = Modifier
@@ -537,9 +544,9 @@ fun HistoryScreen(
                         TextButton(
                             onClick = {
                                 showDeleteHistoryDialog = false
-                                val eventsToDelete = selectedEvents.map { it.event }
+                                val songIdsToDelete = selectedEvents.map { it.song.id }.distinct()
                                 database.query {
-                                    eventsToDelete.forEach { delete(it) }
+                                    songIdsToDelete.forEach { deleteEventsBySongId(it) }
                                 }
                                 onExitSelectionMode()
                             },

@@ -36,7 +36,10 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -68,6 +71,7 @@ import androidx.navigation.NavController
 import coil3.compose.AsyncImage
 import com.dd3boh.outertune.LocalMenuState
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
+import com.dd3boh.outertune.LocalSnackbarHostState
 import com.dd3boh.outertune.MainActivity
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.CONTENT_TYPE_HEADER
@@ -78,12 +82,15 @@ import com.dd3boh.outertune.constants.PlaylistSortType
 import com.dd3boh.outertune.constants.PlaylistSortTypeKey
 import com.dd3boh.outertune.constants.ShowLikedAndDownloadedPlaylist
 import com.dd3boh.outertune.db.entities.Playlist
+import com.dd3boh.outertune.source.playlist.FavoriteOnlinePlaylist
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import com.dd3boh.outertune.ui.component.ScrollToTopManager
 import com.dd3boh.outertune.ui.component.SortHeader
 import com.dd3boh.outertune.ui.dialog.CreatePlaylistDialog
 import com.dd3boh.outertune.ui.dialog.ImportPlaylistDialog
+import com.dd3boh.outertune.ui.menu.FavoriteOnlinePlaylistMenu
 import com.dd3boh.outertune.ui.menu.PlaylistMenu
+import com.dd3boh.outertune.ui.screens.online.SaltSoftBadge
 import com.dd3boh.outertune.ui.theme.AppShapes
 import com.dd3boh.outertune.ui.theme.AppStyle
 import com.dd3boh.outertune.ui.theme.SaltGroupedCard
@@ -91,10 +98,12 @@ import com.dd3boh.outertune.ui.theme.SaltPrimaryActionButton
 import com.dd3boh.outertune.ui.theme.SaltSecondaryActionButton
 import com.dd3boh.outertune.ui.theme.SaltSectionTitle
 import com.dd3boh.outertune.ui.utils.MEDIA_PERMISSION_LEVEL
+import com.dd3boh.outertune.ui.utils.favoriteOnlinePlaylistRoute
 import com.dd3boh.outertune.utils.getThumbnailModel
 import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.utils.rememberPreference
 import com.dd3boh.outertune.viewmodels.LibraryPlaylistsViewModel
+import kotlinx.coroutines.launch
 
 /**
  * 一级目录「歌单」页面（SaltUI 风格）：
@@ -108,6 +117,7 @@ fun LibraryPlaylistsScreen(
 ) {
     val context = LocalContext.current
     val menuState = LocalMenuState.current
+    val snackbarHostState = LocalSnackbarHostState.current
     val coroutineScope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
 
@@ -117,7 +127,23 @@ fun LibraryPlaylistsScreen(
     val (showLikedPlaylist) = rememberPreference(ShowLikedAndDownloadedPlaylist, true)
 
     val playlists by viewModel.allPlaylists.collectAsState()
+    val favoriteOnlinePlaylists by viewModel.favoriteOnlinePlaylists.collectAsState()
     val likedCount by viewModel.likedCount.collectAsState()
+
+    val onRemoveFavoriteOnline: (FavoriteOnlinePlaylist) -> Unit = { item ->
+        viewModel.removeFavoriteOnlinePlaylist(item)
+        coroutineScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = "已取消收藏「${item.name}」",
+                actionLabel = "撤销",
+                duration = SnackbarDuration.Short,
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                viewModel.restoreFavoriteOnlinePlaylist(item)
+            }
+        }
+    }
 
     val lazyListState = rememberLazyListState()
 
@@ -355,6 +381,52 @@ fun LibraryPlaylistsScreen(
                     }
                 }
             }
+
+            if (favoriteOnlinePlaylists.isNotEmpty()) {
+                item(
+                    key = "online_favorites_header",
+                    contentType = CONTENT_TYPE_HEADER,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .widthIn(max = contentMaxWidth)
+                            .fillMaxWidth()
+                            .padding(top = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SaltSectionTitle(
+                            title = "收藏的在线歌单 (${favoriteOnlinePlaylists.size})",
+                            modifier = Modifier.padding(start = 4.dp, top = 0.dp, bottom = 0.dp),
+                        )
+                    }
+                }
+
+                items(
+                    items = favoriteOnlinePlaylists,
+                    key = { "online_fav_${it.key}" },
+                    contentType = { CONTENT_TYPE_PLAYLIST },
+                ) { item ->
+                    SaltFavoriteOnlinePlaylistRow(
+                        playlist = item,
+                        onClick = { navController.navigate(favoriteOnlinePlaylistRoute(item)) },
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            menuState.show {
+                                FavoriteOnlinePlaylistMenu(
+                                    playlist = item,
+                                    onOpen = { navController.navigate(favoriteOnlinePlaylistRoute(item)) },
+                                    onRemoveFavorite = { onRemoveFavoriteOnline(item) },
+                                    onDismiss = menuState::dismiss,
+                                )
+                            }
+                        },
+                        onRemoveClick = { onRemoveFavoriteOnline(item) },
+                        modifier = Modifier
+                            .widthIn(max = contentMaxWidth)
+                            .animateItem(),
+                    )
+                }
+            }
         }
 
         LazyColumnScrollbar(state = lazyListState)
@@ -405,6 +477,65 @@ private fun SaltLibraryPlaylistRow(
     }
 }
 
+@Composable
+private fun SaltFavoriteOnlinePlaylistRow(
+    playlist: FavoriteOnlinePlaylist,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onRemoveClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val sourceLabel = playlist.source?.displayName ?: "在线"
+    val metaText = listOfNotNull(
+        playlist.subtitle.takeIf { it.isNotBlank() },
+        playlist.songCount?.let { "$it 首" },
+    ).joinToString(" · ").ifBlank { "在线歌单" }
+
+    SaltPlaylistCardRow(
+        title = playlist.name,
+        subtitle = metaText,
+        badgeText = sourceLabel,
+        onClick = onClick,
+        onLongClick = onLongClick,
+        thumbnailBackground = colors.primary.copy(alpha = 0.08f),
+        thumbnailBorder = AppStyle.hairlineBorder,
+        trailingAction = {
+            IconButton(
+                onClick = onRemoveClick,
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Favorite,
+                    contentDescription = "取消收藏",
+                    tint = colors.error,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+        },
+        modifier = modifier,
+    ) {
+        val cover = playlist.coverUrl
+        if (cover.isNullOrBlank()) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                contentDescription = null,
+                tint = colors.primary,
+                modifier = Modifier.size(24.dp),
+            )
+        } else {
+            val density = LocalDensity.current
+            val px = with(density) { 52.dp.roundToPx() }
+            AsyncImage(
+                model = getThumbnailModel(cover, px, px),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
 /**
  * 统一的 SaltUI 歌单列表卡片行（对齐网易云推荐 MusicZonePlaylistRow 样式）。
  */
@@ -417,7 +548,9 @@ private fun SaltPlaylistCardRow(
     thumbnailBackground: Color,
     thumbnailBorder: BorderStroke,
     modifier: Modifier = Modifier,
+    badgeText: String? = null,
     onLongClick: (() -> Unit)? = null,
+    trailingAction: (@Composable () -> Unit)? = null,
     thumbnailContent: @Composable BoxScope.() -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -470,13 +603,25 @@ private fun SaltPlaylistCardRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = surfaces.subText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (!badgeText.isNullOrBlank()) {
+                        SaltSoftBadge(text = badgeText)
+                    }
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = surfaces.subText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            if (trailingAction != null) {
+                trailingAction()
             }
 
             Icon(

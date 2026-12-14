@@ -18,33 +18,42 @@ import javax.inject.Inject
 class HistoryViewModel @Inject constructor(
     val database: MusicDatabase,
 ) : ViewModel() {
-    private val today = LocalDate.now()
-    private val thisMonday = today.with(DayOfWeek.MONDAY)
-    private val lastMonday = thisMonday.minusDays(7)
     val events: StateFlow<Map<DateAgo, List<EventWithSong>>?> = database.events()
         .map { events ->
-            events.groupBy {
-                val date = it.event.timestamp.toLocalDate()
-                val daysAgo = ChronoUnit.DAYS.between(date, today).toInt()
-                when {
-                    daysAgo == 0 -> DateAgo.Today
-                    daysAgo == 1 -> DateAgo.Yesterday
-                    date >= thisMonday -> DateAgo.ThisWeek
-                    date >= lastMonday -> DateAgo.LastWeek
-                    else -> DateAgo.Other(date.withDayOfMonth(1))
-                }
-            }.toSortedMap(compareBy { dateAgo ->
-                when (dateAgo) {
-                    DateAgo.Today -> 0L
-                    DateAgo.Yesterday -> 1L
-                    DateAgo.ThisWeek -> 2L
-                    DateAgo.LastWeek -> 3L
-                    is DateAgo.Other -> ChronoUnit.DAYS.between(dateAgo.date, today)
-                }
-            })
+            groupDistinctHistoryEvents(events)
         }
         .stateIn(viewModelScope, SharingStarted.Lazily, null)
+}
 
+/** 按歌曲 ID 去重并保留最近一次播放记录，再按播放日期分组排序。 */
+internal fun groupDistinctHistoryEvents(
+    events: List<EventWithSong>,
+    today: LocalDate = LocalDate.now(),
+): Map<DateAgo, List<EventWithSong>> {
+    val thisMonday = today.with(DayOfWeek.MONDAY)
+    val lastMonday = thisMonday.minusDays(7)
+    return events
+        .distinctBy { it.song.id }
+        .groupBy {
+            val date = it.event.timestamp.toLocalDate()
+            val daysAgo = ChronoUnit.DAYS.between(date, today).toInt()
+            when {
+                daysAgo <= 0 -> DateAgo.Today
+                daysAgo == 1 -> DateAgo.Yesterday
+                date >= thisMonday -> DateAgo.ThisWeek
+                date >= lastMonday -> DateAgo.LastWeek
+                else -> DateAgo.Other(date.withDayOfMonth(1))
+            }
+        }
+        .toSortedMap(compareBy { dateAgo ->
+            when (dateAgo) {
+                DateAgo.Today -> 0L
+                DateAgo.Yesterday -> 1L
+                DateAgo.ThisWeek -> 2L
+                DateAgo.LastWeek -> 3L
+                is DateAgo.Other -> ChronoUnit.DAYS.between(dateAgo.date, today)
+            }
+        })
 }
 
 sealed class DateAgo {

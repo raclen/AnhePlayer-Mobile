@@ -201,6 +201,7 @@ class MusicService : MediaLibraryService(),
     lateinit var database: MusicDatabase
     private val scope = CoroutineScope(Dispatchers.Main)
     private val offloadScope = CoroutineScope(playerCoroutine)
+    private val historyDispatcher = Dispatchers.IO.limitedParallelism(1)
     private var audioFocusJob: Job? = null
     private var queueLoadJob: Job? = null
     private var kugouRadioAutoLoadJob: Job? = null
@@ -315,6 +316,7 @@ class MusicService : MediaLibraryService(),
     private var sourceRecoveryDeadlineJob: Job? = null
     private val playbackPathTracker = PlaybackPathTracker<MusicTarget>()
     val playbackPath = playbackPathTracker.state
+    private val playbackHistoryTracker = PlaybackHistoryTracker<MusicTarget>()
     private var refreshedLxTarget: MusicTarget? = null
     private var suppressedRecoveryTarget: MusicTarget? = null
 
@@ -1573,6 +1575,7 @@ class MusicService : MediaLibraryService(),
                         playbackErrorDialogInfo.value = null
                         // 原生时间轴真正推进后才算换源成功，保留当前内存路由。
                         sourceRecovery?.takeIf { it.token.target == target }?.let(::confirmSourceRecovery)
+                        recordPlaybackStartedIfNeeded(target)
                     }
                     if (sourceRecovery?.confirmedPlayback == true && attempt.progress.hasStablePlayback(SystemClock.elapsedRealtime())) {
                         cancelSourceRecovery()
@@ -1762,7 +1765,19 @@ class MusicService : MediaLibraryService(),
             ensurePlaybackPath(pathTarget)
             if (isPlaying && pathTarget.usesOnlineStream() != true) {
                 playbackPathTracker.step(pathTarget, playbackPlatform(pathTarget), PlaybackPathStatus.PLAYING)
-            } else if (!isPlaying && !player.playWhenReady) playbackPathTracker.pause(pathTarget)
+                recordPlaybackStartedIfNeeded(pathTarget)
+            } else if (!isPlaying) {
+                if (pathTarget.usesOnlineStream() == true) {
+                    val attempt = onlineAttempt?.takeIf { it.target == pathTarget }
+                    if (attempt != null && !attempt.progress.hasPlayed) {
+                        attempt.progress.sample(SystemClock.elapsedRealtime(), player.currentPosition, true)
+                        if (attempt.progress.hasPlayed) {
+                            recordPlaybackStartedIfNeeded(pathTarget)
+                        }
+                    }
+                }
+                if (!player.playWhenReady) playbackPathTracker.pause(pathTarget)
+            }
         }
         // 普通在线项等时间轴推进后再清除失败状态。
         if (isPlaying && currentMusicTarget()?.usesOnlineStream() != true) {
@@ -1931,6 +1946,10 @@ class MusicService : MediaLibraryService(),
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         super.onMediaItemTransition(mediaItem, reason)
+        playbackHistoryTracker.onTransition(
+            currentKey = currentMusicTarget(),
+            resetCurrentSession = reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED,
+        )
         playbackPathTracker.clear()
         currentMusicTarget()?.let(::ensurePlaybackPath)
         cancelSourceRecovery()
@@ -2043,9 +2062,45 @@ class MusicService : MediaLibraryService(),
         ) reconcileMusicWatchdog()
     }
 
+    private fun recordPlaybackStartedIfNeeded(target: MusicTarget) {
+        if (isShuttingDownForExit || playbackHandoff.isRadioSelected) return
+        val currentItem = player.currentMediaItem ?: return
+        if (currentItem.mediaId != target.mediaId) return
+        val session = playbackHistoryTracker.claimStartRecord(target, target.mediaId) ?: return
+        val metadata = currentItem.metadata
+            ?: queueBoard.value.getCurrentQueue()?.findSong(target.mediaId)
+        offloadScope.launch(historyDispatcher) {
+            if (dataStore.get(PauseListenHistoryKey, false)) return@launch
+            database.withTransaction {
+                metadata?.let { database.insert(it) }
+                val id = try {
+                    database.insertEvent(
+                        Event(
+                            songId = target.mediaId,
+                            timestamp = LocalDateTime.now(),
+                            playTime = 0L,
+                        )
+                    )
+                } catch (_: SQLException) {
+                    -1L
+                }
+                if (id > 0L) {
+                    session.eventId = id
+                }
+            }
+        }
+    }
+
     override fun onPlaybackStatsReady(eventTime: AnalyticsListener.EventTime, playbackStats: PlaybackStats) {
-        offloadScope.launch {
-            val mediaItem = eventTime.timeline.getWindow(eventTime.windowIndex, Timeline.Window()).mediaItem
+        if (eventTime.windowIndex !in 0 until eventTime.timeline.windowCount) return
+        val window = eventTime.timeline.getWindow(eventTime.windowIndex, Timeline.Window())
+        val mediaItem = window.mediaItem
+        val target = MusicTarget(window.uid, mediaItem.mediaId, mediaItem.localConfiguration?.uri)
+        val trackedSession = playbackHistoryTracker.consumeForStats(target, mediaItem.mediaId)
+        val metadata = mediaItem.metadata
+            ?: queueBoard.value.getCurrentQueue()?.findSong(mediaItem.mediaId)
+        val timelineDurationMs = window.durationMs.takeIf { it > 0 }
+        offloadScope.launch(historyDispatcher) {
             var minPlaybackDur = (dataStore.get(minPlaybackDurKey, 30).toFloat() / 100)
             // ensure within bounds
             if (minPlaybackDur >= 1f) {
@@ -2054,34 +2109,45 @@ class MusicService : MediaLibraryService(),
                 minPlaybackDur = 0.01f // Still want "spam skipping" to not count as plays
             }
 
-            val metadataDurationMs = mediaItem.metadata?.duration
+            val metadataDurationMs = metadata?.duration
                 ?.takeIf { it > 0 }
                 ?.times(1000L)
-            val timelineDurationMs = eventTime.timeline
-                .getWindow(eventTime.windowIndex, Timeline.Window())
-                .durationMs
-                .takeIf { it > 0 }
             val playRatio = metadataDurationMs?.let { playbackStats.totalPlayTimeMs.toFloat() / it }
                 ?: timelineDurationMs?.let { playbackStats.totalPlayTimeMs.toFloat() / it }
                 ?: 1f
             Log.d(TAG, "Playback ratio: $playRatio Min threshold: $minPlaybackDur")
-            if (playRatio >= minPlaybackDur && !dataStore.get(PauseListenHistoryKey, false)) {
-                database.query {
-                    mediaItem.metadata?.let { insert(it) }
-                    incrementPlayCount(mediaItem.mediaId)
+            if (dataStore.get(PauseListenHistoryKey, false)) return@launch
+
+            val existingEventId = trackedSession?.eventId
+            if (existingEventId != null) {
+                database.withTransaction {
+                    database.updateEventPlayTime(existingEventId, playbackStats.totalPlayTimeMs)
+                    if (playRatio >= minPlaybackDur && !trackedSession.playCountIncremented) {
+                        trackedSession.playCountIncremented = true
+                        try {
+                            database.incrementPlayCount(mediaItem.mediaId)
+                        } catch (_: SQLException) {
+                        }
+                    }
+                }
+            } else if (playRatio >= minPlaybackDur) {
+                database.withTransaction {
+                    metadata?.let { database.insert(it) }
                     try {
-                        insert(
+                        database.incrementPlayCount(mediaItem.mediaId)
+                    } catch (_: SQLException) {
+                    }
+                    try {
+                        database.insertEvent(
                             Event(
                                 songId = mediaItem.mediaId,
                                 timestamp = LocalDateTime.now(),
-                                playTime = playbackStats.totalPlayTimeMs
+                                playTime = playbackStats.totalPlayTimeMs,
                             )
                         )
                     } catch (_: SQLException) {
                     }
                 }
-
-                // TODO: support playlist id
             }
         }
     }
@@ -2207,6 +2273,7 @@ class MusicService : MediaLibraryService(),
         if (::exoPlayer.isInitialized) {
             exoPlayer.release()
         }
+        playbackHistoryTracker.clear()
         releaseSelfController()
         super.onDestroy()
         Log.i(TAG, "Terminated MusicService.")

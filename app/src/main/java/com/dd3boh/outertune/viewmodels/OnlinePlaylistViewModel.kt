@@ -1,9 +1,11 @@
 package com.dd3boh.outertune.viewmodels
 
 import android.app.Application
+import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.dd3boh.outertune.constants.OnlinePlaylistFavoritesKey
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.source.lx.LxDiscoverClient
 import com.dd3boh.outertune.source.lx.LxPage
@@ -14,24 +16,34 @@ import com.dd3boh.outertune.source.netease.NETEASE_PLAYLIST_PAGE_SIZE
 import com.dd3boh.outertune.source.netease.NeteaseAccountStore
 import com.dd3boh.outertune.source.netease.NeteaseApi
 import com.dd3boh.outertune.source.netease.NeteaseLoginExpired
+import com.dd3boh.outertune.source.playlist.FavoriteOnlinePlaylist
+import com.dd3boh.outertune.source.playlist.OnlinePlaylistFavorites
 import com.dd3boh.outertune.source.qq.QqAccountApi
 import com.dd3boh.outertune.source.qq.QqAccountStore
 import com.dd3boh.outertune.source.qq.QqLoginExpired
 import com.dd3boh.outertune.source.qishui.QishuiAccountApi
 import com.dd3boh.outertune.source.qishui.QishuiAccountStore
 import com.dd3boh.outertune.source.qishui.QishuiLoginExpired
+import com.dd3boh.outertune.utils.dataStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
 class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHandle, application: Application) : ViewModel() {
+    private val appContext = application
     private val source = LxSearchSource.entries.firstOrNull { it.sourceId == savedStateHandle.get<String>("source") }
     private val playlistId = savedStateHandle.get<String>("id").orEmpty()
     val isToplist = savedStateHandle.get<String>("kind") == "toplist"
@@ -52,6 +64,16 @@ class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHa
     val coverUrl = savedStateHandle.get<String>("cover")?.takeIf { it.startsWith("https://") }
     val subtitle = savedStateHandle.get<String>("subtitle").orEmpty()
     val description = savedStateHandle.get<String>("description").orEmpty()
+    val canFavorite: Boolean = !isToplist && !isAccountPlaylist && source != null &&
+        LxPlaylistClient.supports(source) && playlistId.isNotBlank()
+    val isFavorite: StateFlow<Boolean> = if (canFavorite && source != null) {
+        application.dataStore.data
+            .map { prefs -> OnlinePlaylistFavorites.isFavorite(prefs[OnlinePlaylistFavoritesKey], source.sourceId, playlistId) }
+            .distinctUntilChanged()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+    } else {
+        MutableStateFlow(false)
+    }
     private val mutableState = MutableStateFlow(OnlinePlaylistState(loading = isAccountPlaylist))
     val state = mutableState.asStateFlow()
     private val publicPager = if (!isAccountPlaylist) PublicPlaylistPager(
@@ -72,7 +94,29 @@ class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHa
     } else null
 
     init {
-        if (!isAccountPlaylist) loadMore() else viewModelScope.launch {
+        if (!isAccountPlaylist) {
+            loadMore()
+            if (canFavorite && source != null) {
+                viewModelScope.launch {
+                    combine(mutableState, isFavorite) { current, fav -> current to fav }.collect { (current, fav) ->
+                        if (!fav) return@collect
+                        val fallbackCover = coverUrl ?: current.songs.firstOrNull { !it.thumbnailUrl.isNullOrBlank() }?.thumbnailUrl
+                        val fullCount = current.songs.size.takeIf { current.page > 0 && !current.hasMore && it > 0 }
+                        if (fallbackCover == null && fullCount == null) return@collect
+                        appContext.dataStore.edit { prefs ->
+                            val updated = OnlinePlaylistFavorites.updateMetadataIfChanged(
+                                encoded = prefs[OnlinePlaylistFavoritesKey],
+                                sourceId = source.sourceId,
+                                playlistId = playlistId,
+                                coverUrl = fallbackCover,
+                                songCount = fullCount,
+                            )
+                            if (updated != null) prefs[OnlinePlaylistFavoritesKey] = updated
+                        }
+                    }
+                }
+            }
+        } else viewModelScope.launch {
             neteaseAccount?.awaitSession()
             qqAccount?.awaitSession()
             qishuiAccount?.awaitSession()
@@ -209,6 +253,33 @@ class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHa
     suspend fun expandedToplistDescription(): String = if (isToplist && source != null) {
         LxDiscoverClient.expandedToplistDescription(source, playlistId, description)
     } else description
+
+    fun toggleFavorite(onResult: (Boolean) -> Unit = {}) {
+        val selectedSource = source ?: return
+        if (!canFavorite) return
+        val current = mutableState.value
+        val resolvedCover = coverUrl ?: current.songs.firstOrNull { !it.thumbnailUrl.isNullOrBlank() }?.thumbnailUrl
+        val fullCount = current.songs.size.takeIf { current.page > 0 && !current.hasMore && it > 0 }
+        viewModelScope.launch {
+            var added = false
+            appContext.dataStore.edit { prefs ->
+                val (next, nowFavorite) = OnlinePlaylistFavorites.toggle(
+                    encoded = prefs[OnlinePlaylistFavoritesKey],
+                    target = FavoriteOnlinePlaylist(
+                        sourceId = selectedSource.sourceId,
+                        playlistId = playlistId,
+                        name = title,
+                        coverUrl = resolvedCover,
+                        subtitle = subtitle,
+                        songCount = fullCount,
+                    ),
+                )
+                prefs[OnlinePlaylistFavoritesKey] = next
+                added = nowFavorite
+            }
+            onResult(added)
+        }
+    }
 }
 
 data class OnlinePlaylistState(
