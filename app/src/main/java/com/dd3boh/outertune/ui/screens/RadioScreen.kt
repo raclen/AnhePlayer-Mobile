@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -179,6 +180,7 @@ internal fun RadioScreen(
     onExit: () -> Unit,
     onList: (categoryId: Int, region: String, query: String, favorites: Boolean) -> Unit,
     onGlobalList: (countryCode: String, genreTag: String?, query: String) -> Unit,
+    onRecentList: (global: Boolean) -> Unit,
 ) {
     val palette = radioPalette()
     val radioMode by viewModel.radioMode.collectAsStateWithLifecycle()
@@ -203,18 +205,10 @@ internal fun RadioScreen(
         }
     }
     val recentStations = remember(recentCards) { recentCards.mapNotNull { it.second } }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(isCurrentDestination, recentCards, lifecycle) {
-        if (!isCurrentDestination || recentCards.isEmpty()) return@LaunchedEffect
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (true) {
-                val tick = System.currentTimeMillis()
-                now = tick
-                delay(recentCards.minOf { (entry, _) -> 60_000L - (tick - entry.playedAt).coerceAtLeast(0L) % 60_000L })
-            }
-        }
-    }
+    val now = rememberRecentClockTick(
+        enabled = isCurrentDestination,
+        entries = remember(recentCards) { recentCards.map { it.first } },
+    )
 
     BackHandler(enabled = isCurrentDestination, onBack = onExit)
     RadioPage(
@@ -242,6 +236,7 @@ internal fun RadioScreen(
                 recentStations = recentStations,
                 now = now,
                 onList = onGlobalList,
+                onViewAllRecent = { onRecentList(true) },
             )
         } else {
             DomesticRadioContent(
@@ -255,6 +250,7 @@ internal fun RadioScreen(
                 favoriteIds = favoriteIds,
                 now = now,
                 onList = onList,
+                onViewAllRecent = { onRecentList(false) },
             )
         }
     }
@@ -272,6 +268,7 @@ private fun DomesticRadioContent(
     favoriteIds: Set<String>,
     now: Long,
     onList: (categoryId: Int, region: String, query: String, favorites: Boolean) -> Unit,
+    onViewAllRecent: () -> Unit,
 ) {
     val featured = remember { DomesticRadioCatalog.networkStations().take(4) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -308,7 +305,7 @@ private fun DomesticRadioContent(
             }
         }
         if (recentCards.isNotEmpty()) {
-            item { RadioHeading("最近播放", palette, Modifier.padding(top = 6.dp)) }
+            item { RecentRadioSectionHeader(palette, Modifier.padding(top = 6.dp), onViewAllRecent) }
             item {
                 RecentRadioRow(
                     recentCards = recentCards,
@@ -386,6 +383,7 @@ private fun GlobalRadioContent(
     recentStations: List<RadioStation>,
     now: Long,
     onList: (countryCode: String, genreTag: String?, query: String) -> Unit,
+    onViewAllRecent: () -> Unit,
 ) {
     val filters by viewModel.globalFilters.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
@@ -450,7 +448,7 @@ private fun GlobalRadioContent(
         }
 
         if (recentCards.isNotEmpty()) {
-            item { RadioHeading("最近播放", palette, Modifier.padding(top = 4.dp)) }
+            item { RecentRadioSectionHeader(palette, Modifier.padding(top = 4.dp), onViewAllRecent) }
             item {
                 RecentRadioRow(
                     recentCards = recentCards,
@@ -475,7 +473,7 @@ private fun GlobalRadioContent(
                         row.forEach { genre ->
                             val selected = selectedGenreTag == genre.tag
                             Column(
-                                modifier = Modifier.weight(1f).clip(tileShape)
+                                modifier = Modifier.weight(1f).aspectRatio(1f).clip(tileShape)
                                     .background(if (selected) palette.accent else palette.tile)
                                     .selectable(selected = selected, role = Role.RadioButton) {
                                         keyboard?.hide()
@@ -483,7 +481,7 @@ private fun GlobalRadioContent(
                                         selectedGenreTag = genre.tag
                                         onList(filters.countryCode, genre.tag, "")
                                     }
-                                    .heightIn(min = 80.dp).padding(horizontal = 2.dp, vertical = 8.dp),
+                                    .padding(horizontal = 4.dp, vertical = 4.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
                             ) {
@@ -494,7 +492,6 @@ private fun GlobalRadioContent(
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                     textAlign = TextAlign.Center,
-                                    minLines = 2,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -650,6 +647,41 @@ private fun GlobalRadioListScreen(
 }
 
 @Composable
+private fun RecentRadioSectionHeader(
+    palette: RadioPalette,
+    modifier: Modifier = Modifier,
+    onViewAll: () -> Unit,
+) {
+    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        RadioHeading("最近播放", palette, Modifier.weight(1f))
+        TextButton(onClick = onViewAll) {
+            Text("全部", color = palette.accent)
+            Icon(Icons.Rounded.ChevronRight, null, tint = palette.accent)
+        }
+    }
+}
+
+@Composable
+private fun rememberRecentClockTick(
+    enabled: Boolean,
+    entries: List<RadioRecentHistory.Entry>,
+): Long {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(enabled, entries, lifecycle) {
+        if (!enabled || entries.isEmpty()) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                val tick = System.currentTimeMillis()
+                now = tick
+                delay(entries.minOf { entry -> 60_000L - (tick - entry.playedAt).coerceAtLeast(0L) % 60_000L })
+            }
+        }
+    }
+    return now
+}
+
+@Composable
 private fun RecentRadioRow(
     recentCards: List<Pair<RadioRecentHistory.Entry, RadioStation?>>,
     now: Long,
@@ -683,16 +715,115 @@ private fun RecentRadioRow(
 }
 
 @Composable
+private fun RecentRadioListScreen(
+    viewModel: RadioViewModel,
+    isGlobalMode: Boolean,
+    onBack: () -> Unit,
+) {
+    val palette = radioPalette()
+    val recentEntries by (if (isGlobalMode) viewModel.globalRecent else viewModel.recent).collectAsStateWithLifecycle()
+    val favorites by (if (isGlobalMode) viewModel.globalFavoriteStations else viewModel.domesticFavoriteStations).collectAsStateWithLifecycle()
+    val favoriteIds = remember(favorites) { favorites.map(RadioStation::stationUuid).toSet() }
+    val current by RadioPlayerManager.currentStation.collectAsStateWithLifecycle()
+    val recentItems = remember(recentEntries, favorites, isGlobalMode) {
+        recentEntries.map { entry ->
+            val playable = if (isGlobalMode) {
+                RadioRecentHistory.resolveGlobalForPlayback(entry.station, favorites)
+            } else {
+                RadioRecentHistory.resolveForPlayback(entry.station, favorites)
+            }
+            entry to playable
+        }
+    }
+    val playableStations = remember(recentItems) { recentItems.mapNotNull { it.second } }
+    val now = rememberRecentClockTick(enabled = true, entries = recentEntries)
+
+    RadioPage(
+        palette = palette,
+        title = "最近播放",
+        subtitle = if (isGlobalMode) RadioMode.INTERNATIONAL.label else RadioMode.DOMESTIC.label,
+        navIcon = Icons.AutoMirrored.Rounded.ArrowBack,
+        navLabel = "返回电台首页",
+        onBack = onBack,
+        viewModel = viewModel,
+    ) { modifier, layout ->
+        val stationColumns = if (layout.isWide) 2 else 1
+        LazyColumn(
+            modifier = modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (recentItems.isEmpty()) {
+                item {
+                    RadioEmptyState(
+                        title = "暂无最近播放",
+                        message = "收听电台后会在这里保留最近 ${RadioRecentHistory.MAX_ENTRIES} 条记录",
+                        palette = palette,
+                        modifier = Modifier.fillParentMaxHeight(0.9f),
+                    )
+                }
+            } else {
+                items(recentItems.chunked(stationColumns), key = { row -> row.first().first.station.stationUuid }) { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        row.forEach { (entry, playable) ->
+                            val targetStation = playable ?: entry.station
+                            val subtitle = if (playable == null) {
+                                "直播地址不可用"
+                            } else {
+                                val detail = if (isGlobalMode) {
+                                    RadioConstants.formatGlobalSubtitle(playable)
+                                } else {
+                                    playable.country?.takeIf { it.isNotBlank() }.orEmpty()
+                                }
+                                listOf(recentTime(entry.playedAt, now), detail)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" · ")
+                            }
+                            StationListRow(
+                                station = targetStation,
+                                isCurrent = current?.stationUuid == targetStation.stationUuid,
+                                isFavorite = targetStation.stationUuid in favoriteIds,
+                                subtitle = subtitle,
+                                canPlay = playable != null,
+                                palette = palette,
+                                modifier = Modifier.weight(1f),
+                                onPlay = { playable?.let { viewModel.play(it, playableStations, isGlobalMode = isGlobalMode) } },
+                                onFavorite = {
+                                    if (playable != null || targetStation.stationUuid in favoriteIds) {
+                                        viewModel.toggleFavorite(targetStation)
+                                    }
+                                },
+                            )
+                        }
+                        repeat(stationColumns - row.size) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun RadioListScreen(
     viewModel: RadioViewModel,
     categoryId: Int,
     region: String,
     initialQuery: String,
     favorites: Boolean,
+    recent: Boolean = false,
     global: Boolean,
     genreTag: String?,
     onBack: () -> Unit,
 ) {
+    if (recent) {
+        RecentRadioListScreen(viewModel, global, onBack)
+        return
+    }
     if (global && !favorites) {
         GlobalRadioListScreen(viewModel, region, genreTag, initialQuery, onBack)
         return

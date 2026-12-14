@@ -43,14 +43,31 @@ class RadioRecentHistoryTest {
     }
 
     @Test
-    fun historyRetainsOnlyTheLastTwentyStations() {
-        val encoded = (1..21).fold<Int, String?>(null) { history, id ->
+    fun historyRetainsOnlyTheLastTenStations() {
+        val encoded = (1..12).fold<Int, String?>(null) { history, id ->
             RadioRecentHistory.record(history, station(id), id.toLong())
         }
-        assertEquals((21 downTo 2).map { station(it).stationUuid }, ids(encoded))
+        assertEquals((12 downTo 3).map { station(it).stationUuid }, ids(encoded))
+    }
+
+    @Test
+    fun globalHistoryRetainsOnlyTheLastTenStations() {
+        val encoded = (1..12).fold<Int, String?>(null) { history, id ->
+            RadioRecentHistory.recordGlobal(history, globalStation(id), id.toLong())
+        }
+        assertEquals((12 downTo 3).map { globalStation(it).stationUuid }, globalIds(encoded))
     }
 
     private fun ids(encoded: String?) = RadioRecentHistory.restore(encoded).map { it.station.stationUuid }
 
+    private fun globalIds(encoded: String?) = RadioRecentHistory.restoreGlobal(encoded).map { it.station.stationUuid }
+
     private fun station(id: Int) = RadioStation("wyfm:$id", "电台 $id", requiresStreamLookup = true)
+
+    private fun globalStation(id: Int) = RadioStation(
+        stationUuid = String.format("960e57c5-0601-11e8-ae97-%012d", id),
+        name = "Global $id",
+        requiresStreamLookup = true,
+        lastCheckOk = 1,
+    )
 }

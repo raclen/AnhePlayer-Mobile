@@ -852,15 +852,23 @@ class MainActivity : ComponentActivity() {
                                                     }
                                                 }
                                             },
+                                            onRecentList = { global ->
+                                                if (navController.currentBackStackEntry == entry) {
+                                                    navController.navigate("$RADIO_LIST_ROUTE?recent=true&global=$global") {
+                                                        launchSingleTop = true
+                                                    }
+                                                }
+                                            },
                                         )
                                     }
                                     composable(
-                                        "$RADIO_LIST_ROUTE?category={category}&region={region}&query={query}&favorites={favorites}&global={global}&genre={genre}",
+                                        "$RADIO_LIST_ROUTE?category={category}&region={region}&query={query}&favorites={favorites}&recent={recent}&global={global}&genre={genre}",
                                         arguments = listOf(
                                             navArgument("category") { type = NavType.IntType; defaultValue = 0 },
                                             navArgument("region") { type = NavType.StringType; defaultValue = "全国" },
                                             navArgument("query") { type = NavType.StringType; defaultValue = "" },
                                             navArgument("favorites") { type = NavType.BoolType; defaultValue = false },
+                                            navArgument("recent") { type = NavType.BoolType; defaultValue = false },
                                             navArgument("global") { type = NavType.BoolType; defaultValue = false },
                                             navArgument("genre") { type = NavType.StringType; defaultValue = "" },
                                         ),
@@ -874,6 +882,7 @@ class MainActivity : ComponentActivity() {
                                                 else entry.arguments?.getString("region")?.takeIf { it in DomesticRadioCatalog.regions } ?: "全国",
                                             initialQuery = entry.arguments?.getString("query").orEmpty(),
                                             favorites = entry.arguments?.getBoolean("favorites") == true,
+                                            recent = entry.arguments?.getBoolean("recent") == true,
                                             global = global,
                                             genreTag = entry.arguments?.getString("genre")?.takeIf { tag -> RadioConstants.GENRE_FILTERS.any { it.tag == tag } },
                                             onBack = { if (navController.currentBackStackEntry == entry) navController.popBackStack() },

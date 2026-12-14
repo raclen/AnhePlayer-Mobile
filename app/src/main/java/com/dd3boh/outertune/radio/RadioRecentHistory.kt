@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 internal object RadioRecentHistory {
-    private const val MAX_ENTRIES = 20
+    internal const val MAX_ENTRIES = 10
     private val json = Json { ignoreUnknownKeys = true }
 
     @Serializable
