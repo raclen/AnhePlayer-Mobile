@@ -1,5 +1,6 @@
 package com.dd3boh.outertune.viewmodels
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dd3boh.outertune.db.MusicDatabase
@@ -8,7 +9,9 @@ import com.dd3boh.outertune.db.entities.Artist
 import com.dd3boh.outertune.db.entities.LocalItem
 import com.dd3boh.outertune.db.entities.Playlist
 import com.dd3boh.outertune.db.entities.Song
+import com.dd3boh.outertune.utils.hiddenSongsFlow
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -22,14 +25,15 @@ import javax.inject.Inject
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class LocalSearchViewModel @Inject constructor(
+    @ApplicationContext context: Context,
     database: MusicDatabase,
 ) : ViewModel() {
     val query = MutableStateFlow("")
     val filter = MutableStateFlow(LocalFilter.ALL)
 
-    val result = combine(query, filter) { query, filter ->
-        query to filter
-    }.flatMapLatest { (query, filter) ->
+    val result = combine(query, filter, context.hiddenSongsFlow()) { query, filter, hiddenState ->
+        Triple(query, filter, hiddenState)
+    }.flatMapLatest { (query, filter, hiddenState) ->
         if (query.isEmpty()) {
             flowOf(LocalSearchResult("", filter, emptyMap()))
         } else {
@@ -41,14 +45,16 @@ class LocalSearchViewModel @Inject constructor(
                     database.searchArtistSongs(query, PREVIEW_SIZE),
                     database.searchPlaylists(query, PREVIEW_SIZE),
                 ) { songs, albums, artists, artistSongs, playlists ->
-                    val list = songs + albums + artists + artistSongs + playlists
+                    val visibleSongs = hiddenState.filterVisible(songs)
+                    val visibleArtistSongs = hiddenState.filterVisible(artistSongs)
+                    val list = visibleSongs + albums + artists + visibleArtistSongs + playlists
                     list.distinctBy { it.id }
                 }
                 LocalFilter.SONG -> combine(
                     database.searchSongs(query),
                     database.searchArtistSongs(query),
                 ) { songs, artistSongs ->
-                    val list = songs + artistSongs
+                    val list = hiddenState.filterVisible(songs + artistSongs)
                     list.distinctBy { it.id }
                 }
                 LocalFilter.ALBUM -> database.searchAlbums(query)

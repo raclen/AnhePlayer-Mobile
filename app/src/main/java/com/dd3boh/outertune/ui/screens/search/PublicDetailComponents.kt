@@ -1,9 +1,11 @@
 package com.dd3boh.outertune.ui.screens.search
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -53,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dd3boh.outertune.extensions.toMediaItem
 import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.ui.component.CircleSelectionIndicator
 import com.dd3boh.outertune.ui.component.SwipeToQueueBox
 import com.dd3boh.outertune.ui.component.items.ItemThumbnail
 import com.dd3boh.outertune.ui.screens.online.SaltSoftBadge
@@ -230,6 +233,7 @@ internal fun PublicDetailHeader(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun PublicDetailSongRow(
     song: MediaMetadata,
@@ -240,6 +244,10 @@ internal fun PublicDetailSongRow(
     swipeEnabled: Boolean,
     snackbarHostState: SnackbarHostState,
     compact: Boolean,
+    inSelectMode: Boolean = false,
+    isSelected: Boolean = false,
+    onSelectedChange: (Boolean) -> Unit = {},
+    onLongClick: (() -> Unit)? = null,
     onPlay: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -252,7 +260,7 @@ internal fun PublicDetailSongRow(
     Box(Modifier.fillMaxWidth().clipToBounds()) {
         SwipeToQueueBox(
             item = song.toMediaItem(),
-            swipeEnabled = swipeEnabled,
+            swipeEnabled = swipeEnabled && !inSelectMode,
             snackbarHostState = snackbarHostState,
         ) {
             Row(
@@ -261,16 +269,32 @@ internal fun PublicDetailSongRow(
                     .padding(horizontal = 8.dp, vertical = 1.dp)
                     .clip(rowShape)
                     .then(
-                        if (active) {
-                            Modifier
+                        when {
+                            inSelectMode && isSelected -> Modifier
                                 .background(surfaces.activeRowBackground, rowShape)
                                 .border(Dp.Hairline, surfaces.activeRowBorder, rowShape)
-                        } else {
-                            Modifier
+                            active -> Modifier
+                                .background(surfaces.activeRowBackground, rowShape)
+                                .border(Dp.Hairline, surfaces.activeRowBorder, rowShape)
+                            else -> Modifier
                         }
                     )
                     .heightIn(min = if (compact) 48.dp else 62.dp)
-                    .clickable(onClickLabel = if (active) "播放或暂停" else "播放", onClick = onPlay)
+                    .combinedClickable(
+                        onClickLabel = when {
+                            inSelectMode -> if (isSelected) "取消选中" else "选中"
+                            active -> "播放或暂停"
+                            else -> "播放"
+                        },
+                        onClick = {
+                            if (inSelectMode) {
+                                onSelectedChange(!isSelected)
+                            } else {
+                                onPlay()
+                            }
+                        },
+                        onLongClick = onLongClick,
+                    )
                     .padding(horizontal = 10.dp, vertical = if (compact) 4.dp else 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -315,7 +339,12 @@ internal fun PublicDetailSongRow(
                         )
                     }
                 }
-                if (song.duration >= 0) {
+                if (inSelectMode) {
+                    CircleSelectionIndicator(
+                        isSelected = isSelected,
+                        onToggle = { onSelectedChange(!isSelected) },
+                    )
+                } else if (song.duration >= 0) {
                     Text(
                         text = makeTimeString(song.duration * 1000L),
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),

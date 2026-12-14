@@ -343,6 +343,13 @@
     <string name="queue_clear">清除</string>
     <string name="queue_clear_confirm_title">清空播放队列</string>
     <string name="queue_clear_confirm_message">确定要清空当前播放队列并停止播放吗？</string>
+    <string name="queue_history">历史播放列表</string>
+    <string name="queue_history_empty">暂无历史播放列表</string>
+    <string name="queue_select_all">全选</string>
+    <string name="queue_deselect_all">取消全选</string>
+    <string name="queue_remove_selected">移除</string>
+    <string name="queue_add_selected_playlist">加歌单</string>
+    <string name="queue_add_selected_queue">加队列</string>
     <string name="sleep_timer_cancelled">已取消睡眠定时</string>
     <string name="equalizer_unavailable">未找到可用的系统均衡器</string>
     <string name="player_previous">上一首</string>

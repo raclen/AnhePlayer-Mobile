@@ -67,7 +67,14 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @Composable
-fun OnlineSearchResult(navController: NavController, viewModel: OnlineSearchViewModel = hiltViewModel()) {
+fun OnlineSearchResult(
+    navController: NavController,
+    requestedType: OnlineSearchType? = null,
+    requestedSource: LxSearchSource? = null,
+    onTypeChange: ((OnlineSearchType) -> Unit)? = null,
+    onSourceChange: ((LxSearchSource) -> Unit)? = null,
+    viewModel: OnlineSearchViewModel = hiltViewModel(),
+) {
     val density = LocalDensity.current
     val playerConnection = LocalPlayerConnection.current ?: return
     val state by viewModel.viewState.collectAsState()
@@ -83,6 +90,11 @@ fun OnlineSearchResult(navController: NavController, viewModel: OnlineSearchView
         pageCount = { sources.size },
     )
     val currentSource by rememberUpdatedState(state.source)
+
+    LaunchedEffect(requestedType, requestedSource) {
+        requestedSource?.let(viewModel::selectSource)
+        requestedType?.let(viewModel::selectType)
+    }
 
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }
@@ -103,7 +115,8 @@ fun OnlineSearchResult(navController: NavController, viewModel: OnlineSearchView
     }
 
     val insets = LocalPlayerAwareWindowInsets.current
-    val topHeaderInsets = insets.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+    // 搜索页外层已经为输入框处理状态栏安全区，结果区只需保留横向内边距，避免顶部重复留白。
+    val topHeaderInsets = insets.only(WindowInsetsSides.Horizontal)
     val listContentPadding = insets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal).asPaddingValues()
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -118,7 +131,7 @@ fun OnlineSearchResult(navController: NavController, viewModel: OnlineSearchView
                 selectedSource = state.source,
                 playlistsMode = !searchingSongs,
                 onSelectSource = { source ->
-                    viewModel.selectSource(source)
+                    onSourceChange?.invoke(source) ?: viewModel.selectSource(source)
                     val targetPage = sources.indexOf(source)
                     if (targetPage >= 0 && pagerState.currentPage != targetPage) {
                         scope.launch { pagerState.animateScrollToPage(targetPage) }
@@ -127,7 +140,7 @@ fun OnlineSearchResult(navController: NavController, viewModel: OnlineSearchView
             )
             SearchTypeStatusBar(
                 state = state,
-                onSelectType = viewModel::selectType,
+                onSelectType = { type -> onTypeChange?.invoke(type) ?: viewModel.selectType(type) },
             )
         }
 

@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -119,4 +120,35 @@ fun EditQueueDialog(
             queueBoard.renameQueue(queue, name)
         }
     )
+}
+
+@Composable
+internal fun QueueHistoryDialog(onDismiss: () -> Unit) {
+    val playerConnection = LocalPlayerConnection.current ?: return
+    val queueBoard by playerConnection.queueBoard.collectAsState()
+    val currentQueue = queueBoard.getCurrentQueue()
+    val queues = queueBoard.getAllQueues().asReversed()
+    ListDialog(onDismiss = onDismiss, title = stringResource(R.string.queue_history), showCancelButton = true) {
+        if (queues.isEmpty()) {
+            item {
+                ListItem(
+                    title = stringResource(R.string.queue_history_empty),
+                    thumbnailContent = {
+                        Image(imageVector = Icons.Rounded.History, contentDescription = null, modifier = Modifier.size(ListThumbnailSize))
+                    },
+                )
+            }
+        } else {
+            items(queues, key = { it.id }) { queue ->
+                QueueListItem(
+                    queue = queue,
+                    isActive = queue === currentQueue,
+                    modifier = Modifier.clickable {
+                        if (queue !== currentQueue) playerConnection.service.switchToQueue(queue)
+                        onDismiss()
+                    },
+                )
+            }
+        }
+    }
 }

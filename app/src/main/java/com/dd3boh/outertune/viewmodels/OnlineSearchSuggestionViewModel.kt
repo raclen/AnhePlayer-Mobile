@@ -25,15 +25,22 @@ class OnlineSearchSuggestionViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             query.flatMapLatest { value ->
-                if (value.isBlank()) database.searchHistory()
-                else database.searchHistory(value).map { it.take(8) }
-            }.collect { history ->
-                _viewState.value = SearchSuggestionViewState(history = history)
+                database.searchHistory(value).map { history ->
+                    SearchSuggestionViewState(
+                        query = value,
+                        history = if (value.isBlank()) history else history.take(8),
+                        initialized = true,
+                    )
+                }
+            }.collect { state ->
+                _viewState.value = state
             }
         }
     }
 }
 
 data class SearchSuggestionViewState(
+    val query: String = "",
     val history: List<SearchHistory> = emptyList(),
+    val initialized: Boolean = false,
 )

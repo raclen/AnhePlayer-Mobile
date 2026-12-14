@@ -141,7 +141,9 @@ object RadioPlayerManager {
                 .writeTimeout(30, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
                 .followRedirects(true)
-                .followSslRedirects(false)
+                .followSslRedirects(true)
+                .addInterceptor(RadioStreamPolicy.initializeRequest)
+                .addNetworkInterceptor(RadioStreamPolicy)
                 .build()
 
             val okHttpDataSourceFactory = OkHttpDataSource.Factory(httpClient)
@@ -349,9 +351,9 @@ object RadioPlayerManager {
             retryJob?.cancel()
             stopStallWatchdog()
         }
-        if (!isDomesticId && (!allowGlobal || station.playUrl.isNotBlank())) {
+        if (!isDomesticId && (!allowGlobal || (!isRetry && station.playUrl.isNotBlank()))) {
             playbackHandoff.selectRadio()
-            playResolved(player, station, isRetry)
+            playResolved(player, if (allowGlobal) RadioStreamPolicy.prepareGlobalStation(station) else station, isRetry)
             return
         }
         // 目录和收藏只有来源 ID；切台、退出和停播都会取消旧解析，重试重新取流。
@@ -376,15 +378,21 @@ object RadioPlayerManager {
                         playResolved(player, station.copy(url = "", urlResolved = resolved, hls = 0), isRetry)
                     }
                 } else {
-                    val resolvedStation = withTimeoutOrNull(8_000L) {
-                        RadioBrowserClient.resolveStreamByUuid(station.stationUuid)
-                    }
+                    val resolvedStation = try {
+                        withTimeoutOrNull(8_000L) {
+                            RadioBrowserClient.resolveStreamByUuid(station.stationUuid)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    } ?: station.takeIf { RadioBrowserClient.isSafeStreamUrl(it.playUrl) }
                     ensureActive()
                     if (resolvedStation == null) {
                         _playbackState.value = RadioPlaybackState.ERROR
                         _errorMessage.value = "全球电台直播地址获取失败，请尝试切换电台"
                     } else {
-                        playResolved(player, resolvedStation, isRetry)
+                        playResolved(player, RadioStreamPolicy.prepareGlobalStation(resolvedStation), isRetry)
                     }
                 }
             } catch (e: CancellationException) {
@@ -528,6 +536,13 @@ object RadioPlayerManager {
 
     private fun handlePlaybackError(error: PlaybackException) {
         stopStallWatchdog()
+        val restrictionMessage = RadioStreamPolicy.restrictionMessage(error)
+        if (restrictionMessage != null) {
+            retryJob?.cancel()
+            _playbackState.value = RadioPlaybackState.ERROR
+            _errorMessage.value = restrictionMessage
+            return
+        }
         val station = _currentStation.value
         val canRetry = appContext?.dataStore?.get(RadioAutoReconnectKey, true) ?: true
         if (canRetry && station != null && retryCount < MAX_RETRIES) {

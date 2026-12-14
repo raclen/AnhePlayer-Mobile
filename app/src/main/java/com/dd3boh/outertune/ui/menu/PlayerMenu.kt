@@ -17,7 +17,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Bedtime
@@ -100,7 +99,6 @@ import com.dd3boh.outertune.ui.component.LyricsFontSizeControlBar
 import com.dd3boh.outertune.ui.component.showLyricsMenu
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
-import com.dd3boh.outertune.ui.dialog.AddToQueueDialog
 import com.dd3boh.outertune.ui.dialog.ArtistDialog
 import com.dd3boh.outertune.ui.dialog.AudioFadeDialog
 import com.dd3boh.outertune.ui.dialog.CoverMenuDialog
@@ -167,7 +165,6 @@ fun PlayerMenu(
     val nativePlaybackState by playerConnection.playbackState.collectAsState()
     var showPlaybackPathDialog by rememberSaveable(mediaMetadata.id) { mutableStateOf(false) }
     val playerVolume = playerConnection.service.playerVolume.collectAsState()
-    val queueBoard by playerConnection.queueBoard.collectAsState()
     val currentFormatState = database.format(mediaMetadata.id).collectAsState(initial = null)
     val currentFormat = currentFormatState.value
     val librarySong by database.song(mediaMetadata.id).collectAsState(initial = null)
@@ -177,9 +174,6 @@ fun PlayerMenu(
     val lxDownloadId = KugouLxDownloadAdapter.downloadId(mediaMetadata)
     val lxDownload by downloadUtil.getDownload(lxDownloadId.orEmpty()).collectAsState(initial = null)
 
-    var showChooseQueueDialog by rememberSaveable {
-        mutableStateOf(false)
-    }
     var showChoosePlaylistDialog by rememberSaveable {
         mutableStateOf(false)
     }
@@ -309,16 +303,6 @@ fun PlayerMenu(
                 compact = isWideLandscape,
             ) {
                 showChoosePlaylistDialog = true
-            }
-        }
-        add { itemModifier ->
-            PlayerMenuAction(
-                icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                title = R.string.add_to_queue,
-                modifier = itemModifier,
-                compact = isWideLandscape,
-            ) {
-                showChooseQueueDialog = true
             }
         }
         if (KugouLxDownloadAdapter.isConceptSong(mediaMetadata)) {
@@ -607,26 +591,6 @@ fun PlayerMenu(
      * Dialogs
      * ---------------------------
      */
-
-    if (showChooseQueueDialog) {
-        AddToQueueDialog(
-            onAdd = { queueName ->
-                val q = queueBoard.addQueue(
-                    queueName,
-                    listOf(mediaMetadata),
-                    forceInsert = true,
-                    delta = false
-                )
-                q?.let {
-                    queueBoard.setCurrQueue(it)
-                }
-            },
-            onDismiss = {
-                showChooseQueueDialog = false
-                onDismiss() // here we dismiss since we switch to the queue anyways
-            }
-        )
-    }
 
     if (showChoosePlaylistDialog) {
         AddToPlaylistDialog(

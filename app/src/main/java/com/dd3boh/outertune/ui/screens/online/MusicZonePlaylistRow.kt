@@ -1,8 +1,10 @@
 package com.dd3boh.outertune.ui.screens.online
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -55,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.common.MediaItem
 import coil3.compose.AsyncImage
 import com.dd3boh.outertune.source.lx.LxPlaylistInfo
+import com.dd3boh.outertune.ui.component.CircleSelectionIndicator
 import com.dd3boh.outertune.ui.component.SwipeToQueueBox
 import com.dd3boh.outertune.ui.component.items.ItemThumbnail
 import com.dd3boh.outertune.ui.theme.AppShapes
@@ -571,6 +574,7 @@ internal fun MusicZoneEmptyCard(
  * 统一的 SaltUI 在线歌曲行（对齐方案 B）：
  * 14.dp 柔光高亮框 + 48.dp 8dp 圆角封面（含播放中波形指示）+ 可选推荐理由胶囊 + 等宽数字时长 + 右滑加入队列。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SaltZoneSongRow(
     mediaItem: MediaItem,
@@ -584,6 +588,10 @@ internal fun SaltZoneSongRow(
     snackbarHostState: SnackbarHostState,
     index: Int? = null,
     badgeText: String? = null,
+    inSelectMode: Boolean = false,
+    isSelected: Boolean = false,
+    onSelectedChange: (Boolean) -> Unit = {},
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -593,7 +601,7 @@ internal fun SaltZoneSongRow(
     Box(modifier = Modifier.fillMaxWidth().clipToBounds()) {
         SwipeToQueueBox(
             item = mediaItem,
-            swipeEnabled = swipeEnabled,
+            swipeEnabled = swipeEnabled && !inSelectMode,
             snackbarHostState = snackbarHostState,
         ) {
             Row(
@@ -601,15 +609,26 @@ internal fun SaltZoneSongRow(
                     .fillMaxWidth()
                     .clip(rowShape)
                     .then(
-                        if (isActive) {
-                            Modifier
+                        when {
+                            inSelectMode && isSelected -> Modifier
                                 .background(surfaces.activeRowBackground, rowShape)
                                 .border(Dp.Hairline, surfaces.activeRowBorder, rowShape)
-                        } else {
-                            Modifier
+                            isActive -> Modifier
+                                .background(surfaces.activeRowBackground, rowShape)
+                                .border(Dp.Hairline, surfaces.activeRowBorder, rowShape)
+                            else -> Modifier
                         }
                     )
-                    .clickable(onClick = onClick)
+                    .combinedClickable(
+                        onClick = {
+                            if (inSelectMode) {
+                                onSelectedChange(!isSelected)
+                            } else {
+                                onClick()
+                            }
+                        },
+                        onLongClick = onLongClick,
+                    )
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(11.dp),
@@ -682,7 +701,12 @@ internal fun SaltZoneSongRow(
                     }
                 }
 
-                if (durationSeconds > 0) {
+                if (inSelectMode) {
+                    CircleSelectionIndicator(
+                        isSelected = isSelected,
+                        onToggle = { onSelectedChange(!isSelected) },
+                    )
+                } else if (durationSeconds > 0) {
                     Text(
                         text = makeTimeString(durationSeconds * 1000L),
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),

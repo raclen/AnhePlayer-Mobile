@@ -34,7 +34,6 @@ import com.dd3boh.outertune.constants.LibrarySortDescendingKey
 import com.dd3boh.outertune.constants.LibrarySortType
 import com.dd3boh.outertune.constants.LibrarySortTypeKey
 import com.dd3boh.outertune.constants.PlaylistFilter
-import com.dd3boh.outertune.constants.PlaylistFilterKey
 import com.dd3boh.outertune.constants.PlaylistSortDescendingKey
 import com.dd3boh.outertune.constants.PlaylistSortType
 import com.dd3boh.outertune.constants.PlaylistSortTypeKey
@@ -199,17 +198,17 @@ class LibraryPlaylistsViewModel @Inject constructor(
     @ApplicationContext context: Context,
     database: MusicDatabase,
 ) : ViewModel() {
+    val likedCount = database.likedSongsCount()
+        .stateIn(viewModelScope, SharingStarted.Lazily, null)
+
     val allPlaylists = context.dataStore.data
         .map {
-            Triple(
-                it[PlaylistFilterKey].toEnum(PlaylistFilter.LIBRARY),
-                it[PlaylistSortTypeKey].toEnum(PlaylistSortType.CREATE_DATE),
-                it[PlaylistSortDescendingKey] ?: true
-            )
+            it[PlaylistSortTypeKey].toEnum(PlaylistSortType.CREATE_DATE) to
+                (it[PlaylistSortDescendingKey] ?: true)
         }
         .distinctUntilChanged()
-        .flatMapLatest { (filter, sortType, descending) ->
-            database.playlists(filter, sortType, descending)
+        .flatMapLatest { (sortType, descending) ->
+            database.playlists(PlaylistFilter.LIBRARY, sortType, descending)
         }
         .stateIn(viewModelScope, SharingStarted.Lazily, null)
 

@@ -59,6 +59,7 @@ import com.dd3boh.outertune.db.entities.Song
 import com.dd3boh.outertune.extensions.toMediaItem
 import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.models.DirectoryTree
+import com.dd3boh.outertune.ui.component.CircleSelectionIndicator
 import com.dd3boh.outertune.ui.component.PlayingIndicatorBox
 import com.dd3boh.outertune.ui.component.SwipeToQueueBox
 import com.dd3boh.outertune.ui.component.button.IconButton
@@ -95,6 +96,7 @@ fun SongListItem(
     showInLibraryIcon: Boolean = true,
     showDownloadIcon: Boolean = true,
     usePlayerMenuStyle: Boolean = true,
+    useCircleSelection: Boolean = false,
 
     thumbnailSize: Int,
     onPlay: () -> Unit,
@@ -141,10 +143,17 @@ fun SongListItem(
             },
             trailingContent = {
                 if (inSelectMode == true) {
-                    Checkbox(
-                        checked = isSelected,
-                        onCheckedChange = onSelectedChange
-                    )
+                    if (useCircleSelection) {
+                        CircleSelectionIndicator(
+                            isSelected = isSelected,
+                            onToggle = { onSelectedChange(!isSelected) },
+                        )
+                    } else {
+                        Checkbox(
+                            checked = isSelected,
+                            onCheckedChange = onSelectedChange
+                        )
+                    }
                 } else {
                     trailingBadge()
                     IconButton(

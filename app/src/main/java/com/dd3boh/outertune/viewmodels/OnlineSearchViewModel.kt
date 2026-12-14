@@ -1,5 +1,6 @@
 package com.dd3boh.outertune.viewmodels
 
+import android.content.Context
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -13,7 +14,9 @@ import com.dd3boh.outertune.source.lx.LxPlaylistInfo
 import com.dd3boh.outertune.source.lx.LxSearchClient
 import com.dd3boh.outertune.source.lx.LxSearchSource
 import com.dd3boh.outertune.source.lx.toMediaMetadata
+import com.dd3boh.outertune.utils.hiddenSongsFlow
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -26,6 +29,7 @@ import javax.inject.Inject
 
 @HiltViewModel
 class OnlineSearchViewModel @Inject constructor(
+    @ApplicationContext context: Context,
     savedStateHandle: SavedStateHandle,
     database: MusicDatabase,
 ) : ViewModel() {
@@ -34,21 +38,27 @@ class OnlineSearchViewModel @Inject constructor(
     private val initialSource = LxSearchSource.entries.firstOrNull {
         it.sourceId == savedStateHandle.get<String>("source")
     } ?: LxSearchSource.KUWO
-    private val remoteViewState = MutableStateFlow(LxSearchViewState(source = initialSource))
+    private val initialType = if (savedStateHandle.get<String>("type") == "playlists") {
+        OnlineSearchType.PLAYLISTS
+    } else {
+        OnlineSearchType.SONGS
+    }
+    private val remoteViewState = MutableStateFlow(LxSearchViewState(source = initialSource, type = initialType))
     private var searchJob: Job? = null
     private var generation = 0
     private val localSongs = combine(
         database.searchSongsAllLocal(query),
         database.searchLocalArtistSongs(query),
         database.searchLocalAlbumSongs(query),
-    ) { titleMatches, artistMatches, albumMatches ->
-        (titleMatches + artistMatches + albumMatches).distinctBy { it.id }
+        context.hiddenSongsFlow(),
+    ) { titleMatches, artistMatches, albumMatches, hiddenState ->
+        hiddenState.filterVisible((titleMatches + artistMatches + albumMatches).distinctBy { it.id })
     }
     val viewState = combine(remoteViewState, localSongs, database.searchPlaylists(query)) { remote, songs, playlists ->
         remote.copy(localSongs = songs, localPlaylists = playlists)
     }.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5_000),
-        LxSearchViewState(source = initialSource, isLoading = true),
+        LxSearchViewState(source = initialSource, type = initialType, isLoading = true),
     )
 
     init { loadMore() }

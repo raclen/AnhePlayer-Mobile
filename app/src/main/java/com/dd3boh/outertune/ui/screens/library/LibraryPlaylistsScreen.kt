@@ -1,54 +1,46 @@
 package com.dd3boh.outertune.ui.screens.library
 
 import android.content.pm.PackageManager
-import android.util.Log
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Input
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FilterAlt
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,92 +52,77 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
+import coil3.compose.AsyncImage
 import com.dd3boh.outertune.LocalMenuState
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.MainActivity
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.CONTENT_TYPE_HEADER
 import com.dd3boh.outertune.constants.CONTENT_TYPE_PLAYLIST
-import com.dd3boh.outertune.constants.GridThumbnailHeight
-import com.dd3boh.outertune.constants.LibraryViewType
-import com.dd3boh.outertune.constants.LibraryViewTypeKey
 import com.dd3boh.outertune.constants.LocalLibraryEnableKey
-import com.dd3boh.outertune.constants.PlaylistFilter
-import com.dd3boh.outertune.constants.PlaylistFilterKey
 import com.dd3boh.outertune.constants.PlaylistSortDescendingKey
 import com.dd3boh.outertune.constants.PlaylistSortType
 import com.dd3boh.outertune.constants.PlaylistSortTypeKey
-import com.dd3boh.outertune.constants.PlaylistViewTypeKey
 import com.dd3boh.outertune.constants.ShowLikedAndDownloadedPlaylist
-import com.dd3boh.outertune.db.entities.PlaylistEntity
-import com.dd3boh.outertune.ui.component.EmptyPlaceholder
+import com.dd3boh.outertune.db.entities.Playlist
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
-import com.dd3boh.outertune.ui.component.LazyVerticalGridScrollbar
-import com.dd3boh.outertune.ui.component.LibraryPlaylistGridItem
-import com.dd3boh.outertune.ui.component.LibraryPlaylistListItem
-import com.dd3boh.outertune.ui.component.LiquidGlassPill
-import com.dd3boh.outertune.ui.component.NavigationTitle
 import com.dd3boh.outertune.ui.component.ScrollToTopManager
 import com.dd3boh.outertune.ui.component.SortHeader
-import com.dd3boh.outertune.ui.component.items.AutoPlaylistGridItem
-import com.dd3boh.outertune.ui.component.items.AutoPlaylistListItem
 import com.dd3boh.outertune.ui.dialog.CreatePlaylistDialog
-import com.dd3boh.outertune.ui.dialog.ImportM3uDialog
 import com.dd3boh.outertune.ui.dialog.ImportPlaylistDialog
-import com.dd3boh.outertune.ui.menu.ActionDropdown
-import com.dd3boh.outertune.ui.menu.DropdownItem
-import com.dd3boh.outertune.ui.theme.LocalLiquidGlassEnabled
-import com.dd3boh.outertune.ui.theme.SaltListHeaderCard
-import com.dd3boh.outertune.ui.theme.liquidGlassBackdrop
-import com.dd3boh.outertune.ui.theme.rememberLiquidGlassBackdropState
+import com.dd3boh.outertune.ui.menu.PlaylistMenu
+import com.dd3boh.outertune.ui.theme.AppShapes
+import com.dd3boh.outertune.ui.theme.AppStyle
+import com.dd3boh.outertune.ui.theme.SaltGroupedCard
+import com.dd3boh.outertune.ui.theme.SaltPrimaryActionButton
+import com.dd3boh.outertune.ui.theme.SaltSecondaryActionButton
+import com.dd3boh.outertune.ui.theme.SaltSectionTitle
 import com.dd3boh.outertune.ui.utils.MEDIA_PERMISSION_LEVEL
+import com.dd3boh.outertune.utils.getThumbnailModel
 import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.utils.rememberPreference
 import com.dd3boh.outertune.viewmodels.LibraryPlaylistsViewModel
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * 一级目录「歌单」页面（SaltUI 风格）：
+ * 顶部保留「新建歌单」「导入歌单」主次操作按钮，下方采用与网易云推荐歌单一致的单列卡片布局。
+ */
 @Composable
 fun LibraryPlaylistsScreen(
     navController: NavController,
     viewModel: LibraryPlaylistsViewModel = hiltViewModel(),
     libraryFilterContent: @Composable() (() -> Unit)? = null,
 ) {
-    Log.v("LibraryPlaylistsScreen", "LP_RC-1")
     val context = LocalContext.current
     val menuState = LocalMenuState.current
     val coroutineScope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
 
-    var filter by rememberEnumPreference(PlaylistFilterKey, PlaylistFilter.LIBRARY)
-    libraryFilterContent?.let { filter = PlaylistFilter.LIBRARY }
     val localLibEnable by rememberPreference(LocalLibraryEnableKey, defaultValue = true)
-
-    var playlistViewType by rememberEnumPreference(PlaylistViewTypeKey, LibraryViewType.GRID)
-    val libraryViewType by rememberEnumPreference(LibraryViewTypeKey, LibraryViewType.GRID)
-    val viewType = if (libraryFilterContent != null) libraryViewType else playlistViewType
-
     val (sortType, onSortTypeChange) = rememberEnumPreference(PlaylistSortTypeKey, PlaylistSortType.CREATE_DATE)
     val (sortDescending, onSortDescendingChange) = rememberPreference(PlaylistSortDescendingKey, true)
-    val (showLikedAndDownloadedPlaylist) = rememberPreference(ShowLikedAndDownloadedPlaylist, true)
+    val (showLikedPlaylist) = rememberPreference(ShowLikedAndDownloadedPlaylist, true)
 
     val playlists by viewModel.allPlaylists.collectAsState()
-
-    val likedPlaylist = PlaylistEntity(id = "liked", name = stringResource(id = R.string.liked_songs))
-    val downloadedPlaylist = PlaylistEntity(id = "downloaded", name = stringResource(id = R.string.downloaded_songs))
+    val likedCount by viewModel.likedCount.collectAsState()
 
     val lazyListState = rememberLazyListState()
-    val lazyGridState = rememberLazyGridState()
 
-    var showImportM3uDialog by rememberSaveable { mutableStateOf(false) }
-    var showImportPlaylistDialog by rememberSaveable { mutableStateOf(false) }
     var showCreatePlaylistDialog by rememberSaveable { mutableStateOf(false) }
+    var showImportPlaylistDialog by rememberSaveable { mutableStateOf(false) }
 
     if (showCreatePlaylistDialog) {
         CreatePlaylistDialog(
@@ -153,28 +130,34 @@ fun LibraryPlaylistsScreen(
         )
     }
 
+    if (showImportPlaylistDialog) {
+        ImportPlaylistDialog(
+            onDismiss = { showImportPlaylistDialog = false },
+            onPlaylistImported = { playlistId ->
+                navController.navigate("local_playlist/$playlistId")
+            }
+        )
+    }
+
     val permissionContent = @Composable {
         var showStoragePerm by remember {
             mutableStateOf(context.checkSelfPermission(MEDIA_PERMISSION_LEVEL) != PackageManager.PERMISSION_GRANTED)
         }
-        Column {
-            if (localLibEnable && showStoragePerm) {
-                TextButton(
-                    onClick = {
-                        showStoragePerm =
-                            false // allow user to hide error when clicked. This also makes the code a lot nicer too...
-                        (context as MainActivity).permissionLauncher.launch(MEDIA_PERMISSION_LEVEL)
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.error)
-                ) {
-                    Text(
-                        text = stringResource(R.string.missing_media_permission_warning),
-                        color = Color.White,
-                        style = MaterialTheme.typography.bodyLarge
-                    )
-                }
+        if (localLibEnable && showStoragePerm) {
+            TextButton(
+                onClick = {
+                    showStoragePerm = false
+                    (context as? MainActivity)?.permissionLauncher?.launch(MEDIA_PERMISSION_LEVEL)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.error)
+            ) {
+                Text(
+                    text = stringResource(R.string.missing_media_permission_warning),
+                    color = Color.White,
+                    style = MaterialTheme.typography.bodyLarge
+                )
             }
         }
     }
@@ -187,377 +170,321 @@ fun LibraryPlaylistsScreen(
         }
     }
 
-    val playlistDropdownActions = listOf(
-        DropdownItem(
-            title = stringResource(R.string.library_filter),
-            leadingIcon = { Icon(Icons.Rounded.FilterAlt, null) },
-            action = {},
-            secondaryDropdown = listOf(
-                DropdownItem(
-                    title = stringResource(R.string.filter_library),
-                    leadingIcon = null,
-                    action = { filter = PlaylistFilter.LIBRARY }
-                ),
-                DropdownItem(
-                    title = stringResource(R.string.filter_downloaded),
-                    leadingIcon = null,
-                    action = { filter = PlaylistFilter.DOWNLOADED }
-                ),
-            )
-        ),
-        DropdownItem(
-            title = stringResource(R.string.create_playlist),
-            leadingIcon = { Icon(Icons.Rounded.Add, null) },
-            action = { showCreatePlaylistDialog = true }
-        ),
-        DropdownItem(
-            title = stringResource(R.string.import_online_playlist),
-            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, null) },
-            action = { showImportPlaylistDialog = true }
-        ),
-        DropdownItem(
-            title = stringResource(R.string.m3u_import_playlist),
-            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Input, null) },
-            action = { showImportM3uDialog = true }
-        ),
+    val systemBottom = WindowInsets.systemBars.only(WindowInsetsSides.Bottom)
+    val insets = LocalPlayerAwareWindowInsets.current.exclude(systemBottom).asPaddingValues()
+    val direction = LocalLayoutDirection.current
+    val contentPadding = PaddingValues(
+        start = insets.calculateStartPadding(direction) + 16.dp,
+        end = insets.calculateEndPadding(direction) + 16.dp,
+        top = insets.calculateTopPadding() + 8.dp,
+        bottom = insets.calculateBottomPadding() + 24.dp,
     )
-
-    val headerContent = @Composable {
-        SaltListHeaderCard {
-            FlowRow(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                itemVerticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
-            ) {
-                SortHeader(
-                    sortType = sortType,
-                    sortDescending = sortDescending,
-                    onSortTypeChange = onSortTypeChange,
-                    onSortDescendingChange = onSortDescendingChange,
-                    sortTypeText = sortTypeLabelRes,
-                )
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    playlists?.let { playlists ->
-                        Text(
-                            text = if (showLikedAndDownloadedPlaylist) {
-                                stringResource(R.string.library_user_playlist_count, playlists.size)
-                            } else {
-                                pluralStringResource(R.plurals.n_playlist, playlists.size, playlists.size)
-                            },
-                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    ActionDropdown(actions = playlistDropdownActions)
-                }
-            }
-        }
-    }
-
-    val liquidGlassEnabled = LocalLiquidGlassEnabled.current
-    val showFloatingGlassHeader = liquidGlassEnabled && libraryFilterContent == null
-    val screenBackdrop = rememberLiquidGlassBackdropState()
 
     BoxWithConstraints(
         modifier = Modifier
-            .fillMaxSize(),
+            .fillMaxSize()
+            .windowInsetsPadding(systemBottom)
     ) {
-        val wideGrid = maxWidth >= 840.dp
-        val layoutDirection = LocalLayoutDirection.current
-        val baseInsets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
-        val listContentPadding = PaddingValues(
-            start = baseInsets.calculateStartPadding(layoutDirection),
-            end = baseInsets.calculateEndPadding(layoutDirection),
-            top = baseInsets.calculateTopPadding() + if (showFloatingGlassHeader) 52.dp else 0.dp,
-            bottom = baseInsets.calculateBottomPadding(),
-        )
+        val contentMaxWidth = 960.dp
         ScrollToTopManager(navController, lazyListState)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .liquidGlassBackdrop(screenBackdrop, enabled = showFloatingGlassHeader)
-                .background(MaterialTheme.colorScheme.background)
+
+        LazyColumn(
+            state = lazyListState,
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.fillMaxSize()
         ) {
-            when (viewType) {
-                LibraryViewType.LIST -> {
-                    LazyColumn(
-                        state = lazyListState,
-                        contentPadding = listContentPadding,
+            if (libraryFilterContent != null || localLibEnable) {
+                item(
+                    key = "filter_or_permission",
+                    contentType = CONTENT_TYPE_HEADER
+                ) {
+                    Box(modifier = Modifier.widthIn(max = contentMaxWidth).fillMaxWidth()) {
+                        libraryFilterContent?.invoke() ?: permissionContent()
+                    }
+                }
+            }
+
+            item(
+                key = "actions",
+                contentType = CONTENT_TYPE_HEADER
+            ) {
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = contentMaxWidth)
+                        .fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SaltPrimaryActionButton(
+                        onClick = { showCreatePlaylistDialog = true },
+                        modifier = Modifier.weight(1f),
                     ) {
-                        item(
-                            key = "filter",
-                            contentType = CONTENT_TYPE_HEADER
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(text = stringResource(R.string.create_playlist))
+                    }
+
+                    SaltSecondaryActionButton(
+                        onClick = { showImportPlaylistDialog = true },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(text = stringResource(R.string.import_online_playlist))
+                    }
+                }
+            }
+
+            item(
+                key = "section_header",
+                contentType = CONTENT_TYPE_HEADER
+            ) {
+                Row(
+                    modifier = Modifier
+                        .widthIn(max = contentMaxWidth)
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    val countText = playlists?.let { " (${it.size})" }.orEmpty()
+                    SaltSectionTitle(
+                        title = "我的歌单$countText",
+                        modifier = Modifier.padding(start = 4.dp, top = 0.dp, bottom = 0.dp),
+                    )
+
+                    if (playlists?.isNotEmpty() == true) {
+                        SortHeader(
+                            sortType = sortType,
+                            sortDescending = sortDescending,
+                            onSortTypeChange = onSortTypeChange,
+                            onSortDescendingChange = onSortDescendingChange,
+                            sortTypeText = sortTypeLabelRes,
+                            modifier = Modifier.padding(vertical = 0.dp),
+                        )
+                    }
+                }
+            }
+
+            if (showLikedPlaylist) {
+                item(
+                    key = "liked",
+                    contentType = { CONTENT_TYPE_PLAYLIST }
+                ) {
+                    val colors = MaterialTheme.colorScheme
+                    val surfaces = AppStyle.surfaces
+                    val likedTitle = stringResource(id = R.string.liked_songs)
+                    val likedSubtitle = likedCount?.let { count ->
+                        "${stringResource(id = R.string.auto_playlist)} · $count 首"
+                    } ?: stringResource(id = R.string.auto_playlist)
+
+                    SaltPlaylistCardRow(
+                        title = likedTitle,
+                        subtitle = likedSubtitle,
+                        onClick = { navController.navigate("auto_playlist/liked") },
+                        thumbnailBackground = colors.primary.copy(alpha = 0.11f),
+                        thumbnailBorder = BorderStroke(Dp.Hairline, surfaces.activeRowBorder),
+                        modifier = Modifier
+                            .widthIn(max = contentMaxWidth)
+                            .animateItem(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Favorite,
+                            contentDescription = null,
+                            tint = colors.primary,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+            }
+
+            playlists?.let { userPlaylists ->
+                if (userPlaylists.isEmpty()) {
+                    item(key = "empty_playlists") {
+                        SaltGroupedCard(
+                            modifier = Modifier
+                                .widthIn(max = contentMaxWidth)
+                                .animateItem()
                         ) {
-                            libraryFilterContent?.invoke() ?: permissionContent()
-                        }
-
-                        if (!showFloatingGlassHeader) {
-                            item(
-                                key = "header",
-                                contentType = CONTENT_TYPE_HEADER
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 22.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                headerContent()
-                            }
-                        }
-
-                        if (showLikedAndDownloadedPlaylist) {
-                            item(
-                                key = likedPlaylist.id,
-                                contentType = { CONTENT_TYPE_PLAYLIST }
-                            ) {
-                                AutoPlaylistListItem(
-                                    playlist = likedPlaylist,
-                                    thumbnail = Icons.Rounded.Favorite,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            navController.navigate("auto_playlist/${likedPlaylist.id}")
-                                        }
-                                        .animateItem()
-                                )
-                            }
-
-                            item(
-                                key = downloadedPlaylist.id,
-                                contentType = { CONTENT_TYPE_PLAYLIST }
-                            ) {
-                                AutoPlaylistListItem(
-                                    playlist = downloadedPlaylist,
-                                    thumbnail = Icons.Rounded.CloudDownload,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            navController.navigate("auto_playlist/${downloadedPlaylist.id}")
-                                        }
-                                        .animateItem()
+                                Text(
+                                    text = stringResource(R.string.library_playlist_empty),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
-
-                        playlists?.let { playlists ->
-                            if (playlists.isEmpty() && !showLikedAndDownloadedPlaylist) {
-                                item {
-                                    EmptyPlaceholder(
-                                        icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                                        text = stringResource(R.string.library_playlist_empty),
-                                        modifier = Modifier.animateItem()
+                    }
+                } else {
+                    items(
+                        items = userPlaylists,
+                        key = { it.id },
+                        contentType = { CONTENT_TYPE_PLAYLIST }
+                    ) { playlist ->
+                        SaltLibraryPlaylistRow(
+                            playlist = playlist,
+                            onClick = { navController.navigate("local_playlist/${playlist.id}") },
+                            onLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                menuState.show {
+                                    PlaylistMenu(
+                                        navController = navController,
+                                        playlist = playlist,
+                                        coroutineScope = coroutineScope,
+                                        onDismiss = menuState::dismiss,
                                     )
                                 }
-                            }
-                            items(
-                                items = playlists,
-                                key = { it.id },
-                                contentType = { CONTENT_TYPE_PLAYLIST }
-                            ) { playlist ->
-                                LibraryPlaylistListItem(
-                                    navController = navController,
-                                    menuState = menuState,
-                                    coroutineScope = coroutineScope,
-                                    playlist = playlist,
-                                    modifier = Modifier.animateItem()
-                                )
-                            }
-                        }
-                    }
-                    LazyColumnScrollbar(
-                        state = lazyListState,
-                    )
-                }
-
-                LibraryViewType.GRID -> {
-                    LazyVerticalGrid(
-                        state = lazyGridState,
-                        columns = GridCells.Adaptive(minSize = if (wideGrid) 196.dp else GridThumbnailHeight + 24.dp),
-                        contentPadding = listContentPadding,
-                    ) {
-                        item(
-                            key = "filter",
-                            span = { GridItemSpan(maxLineSpan) },
-                            contentType = CONTENT_TYPE_HEADER
-                        ) {
-                            libraryFilterContent?.invoke() ?: permissionContent()
-                        }
-
-                        if (!showFloatingGlassHeader) {
-                            item(
-                                key = "header",
-                                span = { GridItemSpan(maxLineSpan) },
-                                contentType = CONTENT_TYPE_HEADER
-                            ) {
-                                headerContent()
-                            }
-                        }
-
-                    if (showLikedAndDownloadedPlaylist) {
-                        if (wideGrid) {
-                            item(key = "auto_playlists_heading", span = { GridItemSpan(maxLineSpan) }) {
-                                NavigationTitle(title = stringResource(R.string.library_auto_playlists_heading))
-                            }
-                        }
-                        item(
-                            key = likedPlaylist.id,
-                            contentType = { CONTENT_TYPE_PLAYLIST }
-                        ) {
-                            AutoPlaylistGridItem(
-                                playlist = likedPlaylist,
-                                thumbnail = Icons.Rounded.Favorite,
-                                fillMaxWidth = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        navController.navigate("auto_playlist/${likedPlaylist.id}")
-                                    }
-                                    .animateItem()
-                            )
-                        }
-
-                        item(
-                            key = downloadedPlaylist.id,
-                            contentType = { CONTENT_TYPE_PLAYLIST }
-                        ) {
-                            AutoPlaylistGridItem(
-                                playlist = downloadedPlaylist,
-                                thumbnail = Icons.Rounded.CloudDownload,
-                                fillMaxWidth = true,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        navController.navigate("auto_playlist/${downloadedPlaylist.id}")
-                                    }
-                                    .animateItem()
-                            )
-                        }
-                    }
-
-                    playlists?.let { playlists ->
-                        if (wideGrid && showLikedAndDownloadedPlaylist && playlists.isNotEmpty()) {
-                            item(key = "saved_playlists_heading", span = { GridItemSpan(maxLineSpan) }) {
-                                NavigationTitle(title = stringResource(R.string.library_saved_playlists_heading))
-                            }
-                        }
-                        if (playlists.isEmpty() && !showLikedAndDownloadedPlaylist) {
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                EmptyPlaceholder(
-                                    icon = R.drawable.queue_music,
-                                    text = stringResource(R.string.library_playlist_empty),
-                                    modifier = Modifier.animateItem()
-                                )
-                            }
-                        }
-                        items(
-                            items = playlists,
-                            key = { it.id },
-                            contentType = { CONTENT_TYPE_PLAYLIST }
-                        ) { playlist ->
-                            LibraryPlaylistGridItem(
-                                navController = navController,
-                                menuState = menuState,
-                                coroutineScope = coroutineScope,
-                                playlist = playlist,
-                                modifier = Modifier.animateItem()
-                            )
-                        }
+                            },
+                            modifier = Modifier
+                                .widthIn(max = contentMaxWidth)
+                                .animateItem()
+                        )
                     }
                 }
-                LazyVerticalGridScrollbar(
-                    state = lazyGridState,
+            }
+        }
+
+        LazyColumnScrollbar(state = lazyListState)
+    }
+}
+
+@Composable
+private fun SaltLibraryPlaylistRow(
+    playlist: Playlist,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val count = if (playlist.songCount == 0 && playlist.playlist.remoteSongCount != null) {
+        playlist.playlist.remoteSongCount
+    } else {
+        playlist.songCount
+    }
+    val thumbnail = playlist.playlist.thumbnailUrl ?: playlist.thumbnails.firstOrNull()
+
+    SaltPlaylistCardRow(
+        title = playlist.playlist.name,
+        subtitle = "$count 首",
+        onClick = onClick,
+        onLongClick = onLongClick,
+        thumbnailBackground = colors.primary.copy(alpha = 0.08f),
+        thumbnailBorder = AppStyle.hairlineBorder,
+        modifier = modifier,
+    ) {
+        if (thumbnail.isNullOrBlank()) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                contentDescription = null,
+                tint = colors.primary,
+                modifier = Modifier.size(24.dp),
+            )
+        } else {
+            val density = LocalDensity.current
+            val px = with(density) { 52.dp.roundToPx() }
+            AsyncImage(
+                model = getThumbnailModel(thumbnail, px, px),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+/**
+ * 统一的 SaltUI 歌单列表卡片行（对齐网易云推荐 MusicZonePlaylistRow 样式）。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SaltPlaylistCardRow(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    thumbnailBackground: Color,
+    thumbnailBorder: BorderStroke,
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
+    thumbnailContent: @Composable BoxScope.() -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val surfaces = AppStyle.surfaces
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(AppShapes.Medium)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
+        shape = AppShapes.Medium,
+        color = surfaces.cardBackground,
+        border = AppStyle.hairlineBorder,
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Surface(
+                modifier = Modifier.size(52.dp),
+                shape = AppShapes.Small,
+                color = thumbnailBackground,
+                border = thumbnailBorder,
+                shadowElevation = 0.dp,
+                tonalElevation = 0.dp,
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                    content = thumbnailContent,
                 )
             }
-        }
-        }
 
-        // 流光玻璃顶部悬浮胶囊（左侧新建歌单+数量，右侧排序与筛选/导入菜单）
-        AnimatedVisibility(
-            visible = showFloatingGlassHeader,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .windowInsetsPadding(LocalPlayerAwareWindowInsets.current.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                .padding(horizontal = 14.dp, vertical = 4.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth(),
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                LiquidGlassPill(
-                    backdrop = screenBackdrop,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable { showCreatePlaylistDialog = true },
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Add,
-                        contentDescription = stringResource(R.string.create_playlist),
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "${playlists?.size ?: 0}",
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontFeatureSettings = "tnum",
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                    )
-                }
-
-                LiquidGlassPill(backdrop = screenBackdrop) {
-                    SortHeader(
-                        sortType = sortType,
-                        sortDescending = sortDescending,
-                        onSortTypeChange = onSortTypeChange,
-                        onSortDescendingChange = onSortDescendingChange,
-                        sortTypeText = sortTypeLabelRes,
-                        compactIconMode = true,
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    ActionDropdown(
-                        actions = playlistDropdownActions,
-                        extraContent = {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-                                    contentDescription = stringResource(R.string.library_filter),
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        },
-                    )
-                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = surfaces.subText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-        }
 
-        /**
-         * Dialog
-         */
-
-        if (showImportPlaylistDialog) {
-            ImportPlaylistDialog(
-                onDismiss = { showImportPlaylistDialog = false },
-                onPlaylistImported = { playlistId ->
-                    navController.navigate("local_playlist/$playlistId")
-                }
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = colors.onSurfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.size(20.dp),
             )
         }
-
-        if (showImportM3uDialog) {
-            ImportM3uDialog(
-                navController = navController,
-                onDismiss = { showImportM3uDialog = false }
-            )
-        }
-
-
     }
 }

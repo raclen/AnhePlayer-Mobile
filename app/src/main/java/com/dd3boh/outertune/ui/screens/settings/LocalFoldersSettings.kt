@@ -51,6 +51,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,15 +71,23 @@ import com.dd3boh.outertune.constants.ScanPathsKey
 import com.dd3boh.outertune.constants.ScannerImpl
 import com.dd3boh.outertune.constants.ScannerMatchCriteria
 import com.dd3boh.outertune.constants.TopBarInsets
+import com.dd3boh.outertune.db.entities.Song
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.utils.MEDIA_PERMISSION_LEVEL
 import com.dd3boh.outertune.ui.utils.backToMain
+import com.dd3boh.outertune.utils.HiddenSongsState
+import com.dd3boh.outertune.utils.hiddenSongsFlow
 import com.dd3boh.outertune.utils.rememberPreference
 import com.dd3boh.outertune.utils.scanners.MusicFolderDiscovery
 import com.dd3boh.outertune.utils.scanners.MusicFolderInfo
 import com.dd3boh.outertune.utils.scanners.stringFromUriList
 import com.dd3boh.outertune.utils.scanners.uriListFromString
+import com.dd3boh.outertune.utils.unhideAllSongs
+import com.dd3boh.outertune.utils.unhideSong
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 本地媒体 - 音乐文件夹
@@ -102,6 +111,19 @@ fun LocalFoldersSettings(
     val scannedDirs by MusicFolderDiscovery.scannedDirCount.collectAsState()
     val scannedSongs by MusicFolderDiscovery.scannedSongCount.collectAsState()
     val scanFailed by MusicFolderDiscovery.scanFailed.collectAsState()
+    val scope = rememberCoroutineScope()
+    val hiddenSongsState by remember(context) { context.hiddenSongsFlow() }.collectAsState(initial = HiddenSongsState())
+    var hiddenSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
+
+    LaunchedEffect(hiddenSongsState) {
+        hiddenSongs = if (hiddenSongsState.isEmpty) {
+            emptyList()
+        } else {
+            withContext(Dispatchers.IO) {
+                database.allLocalDbSongs().filter { hiddenSongsState.isHidden(it) }
+            }
+        }
+    }
 
     val hiddenKeys = remember(hiddenFolders) {
         uriListFromString(hiddenFolders).map { it.toString() }.toSet()
@@ -234,6 +256,79 @@ fun LocalFoldersSettings(
         Box(modifier = Modifier.fillMaxHeight()) {
             val lazyListState = rememberLazyListState()
             LazyColumn(state = lazyListState) {
+                if (!hiddenSongsState.isEmpty) {
+                    item(key = "hidden_songs_header") {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = if (hiddenSongs.isNotEmpty()) {
+                                    "已隐藏的歌曲（${hiddenSongs.size}）"
+                                } else {
+                                    "已隐藏的歌曲"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            TextButton(
+                                onClick = {
+                                    scope.launch { context.unhideAllSongs() }
+                                },
+                            ) {
+                                Text("全部取消隐藏")
+                            }
+                        }
+                    }
+                    itemsIndexed(hiddenSongs, key = { _, song -> "hidden_${song.id}" }) { _, song ->
+                        SaltGroupedCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                        ) {
+                            ListItem(
+                                headlineContent = {
+                                    Text(
+                                        text = song.song.title,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                supportingContent = {
+                                    val artistText = song.artists.joinToString { it.name }.ifBlank { null }
+                                    val sub = listOfNotNull(artistText, song.song.localPath).joinToString(" · ")
+                                    if (sub.isNotBlank()) {
+                                        Text(
+                                            text = sub,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.secondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            fontSize = 11.sp,
+                                        )
+                                    }
+                                },
+                                trailingContent = {
+                                    TextButton(
+                                        onClick = {
+                                            scope.launch {
+                                                context.unhideSong(song.id, song.song.localPath)
+                                            }
+                                        },
+                                    ) {
+                                        Text("取消隐藏")
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    item(key = "hidden_songs_divider") {
+                        Spacer(Modifier.height(12.dp))
+                    }
+                }
                 itemsIndexed(folders) { _, folder ->
                     SaltGroupedCard(
                         modifier = Modifier

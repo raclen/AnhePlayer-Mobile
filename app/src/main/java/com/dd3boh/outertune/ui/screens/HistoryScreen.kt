@@ -27,6 +27,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.List
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Search
@@ -36,6 +40,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
@@ -67,7 +72,6 @@ import androidx.compose.ui.util.fastForEachReversed
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
 import com.dd3boh.outertune.LocalDatabase
-import com.dd3boh.outertune.LocalMenuState
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.LocalSnackbarHostState
@@ -81,14 +85,18 @@ import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.ui.component.AdaptiveGlassBackdropBox
 import com.dd3boh.outertune.ui.component.AdaptiveTopBar
 import com.dd3boh.outertune.ui.component.AdaptiveTopBarIconButton
-import com.dd3boh.outertune.ui.component.FloatingFooter
+import com.dd3boh.outertune.ui.component.BatchSelectionAction
+import com.dd3boh.outertune.ui.component.BatchSelectionBottomBar
+import com.dd3boh.outertune.ui.component.BatchSelectionTopBar
+import com.dd3boh.outertune.ui.component.BatchSelectionTriggerIconButton
 import com.dd3boh.outertune.ui.component.ContentEmptyState
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import com.dd3boh.outertune.ui.component.NavigationTitle
 import com.dd3boh.outertune.ui.component.ScrollToTopManager
-import com.dd3boh.outertune.ui.component.SelectHeader
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.component.items.SongListItem
+import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
+import com.dd3boh.outertune.ui.dialog.DefaultDialog
 import com.dd3boh.outertune.ui.utils.adaptiveListColumns
 import com.dd3boh.outertune.ui.utils.backToMain
 import com.dd3boh.outertune.ui.utils.itemsInGridRows
@@ -111,7 +119,6 @@ fun HistoryScreen(
     val database = LocalDatabase.current
     val density = LocalDensity.current
     val context = LocalContext.current
-    val menuState = LocalMenuState.current
     val playerConnection = LocalPlayerConnection.current ?: return
     val isPlaying by playerConnection.isPlaying.collectAsState()
     val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
@@ -166,6 +173,9 @@ fun HistoryScreen(
     if (inSelectMode) {
         BackHandler(onBack = onExitSelectionMode)
     }
+
+    var showChoosePlaylistDialog by rememberSaveable { mutableStateOf(false) }
+    var showDeleteHistoryDialog by rememberSaveable { mutableStateOf(false) }
 
     fun dateAgoToString(dateAgo: DateAgo): String {
         return when (dateAgo) {
@@ -229,7 +239,19 @@ fun HistoryScreen(
                         },
                         onBackLongClick = if (!isSearching) { { navController.backToMain() } } else null,
                         actions = { isGlass, backdrop ->
-                            if (!isSearching) {
+                            if (!isSearching && !inSelectMode) {
+                                if (filteredEventIndex.isNotEmpty()) {
+                                    AdaptiveTopBarIconButton(
+                                        isGlass = isGlass,
+                                        backdrop = backdrop,
+                                        onClick = { inSelectMode = true },
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Rounded.List,
+                                            contentDescription = "批量选中"
+                                        )
+                                    }
+                                }
                                 AdaptiveTopBarIconButton(
                                     isGlass = isGlass,
                                     backdrop = backdrop,
@@ -244,6 +266,61 @@ fun HistoryScreen(
                         },
                     )
                 }
+
+                val selectedEvents = selection.mapNotNull { filteredEventIndex[it] }
+                val allSelected = filteredEventIndex.isNotEmpty() && selection.size >= filteredEventIndex.size
+                BatchSelectionTopBar(
+                    visible = inSelectMode && loadedEvents != null,
+                    selectedCount = selection.size,
+                    totalCount = filteredEventIndex.size,
+                    onToggleSelectAll = {
+                        if (allSelected) {
+                            selection.clear()
+                        } else {
+                            selection.clear()
+                            selection.addAll(filteredEventIndex.keys)
+                        }
+                    },
+                    onDismiss = onExitSelectionMode,
+                    backdrop = screenBackdrop,
+                )
+
+                val hasSelection = selectedEvents.isNotEmpty()
+                BatchSelectionBottomBar(
+                    visible = inSelectMode && loadedEvents != null,
+                    backdrop = screenBackdrop,
+                    actions = listOf(
+                        BatchSelectionAction(
+                            icon = Icons.Outlined.Delete,
+                            label = "删除",
+                            enabled = hasSelection,
+                            onClick = { showDeleteHistoryDialog = true },
+                        ),
+                        BatchSelectionAction(
+                            icon = Icons.Rounded.Add,
+                            label = "添加到歌单",
+                            enabled = hasSelection,
+                            onClick = { showChoosePlaylistDialog = true },
+                        ),
+                        BatchSelectionAction(
+                            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                            label = "播放选中队列",
+                            enabled = hasSelection,
+                            onClick = {
+                                val items = selectedEvents.map { it.song.toMediaMetadata() }
+                                if (items.isNotEmpty()) {
+                                    playerConnection.playQueue(
+                                        ListQueue(
+                                            title = "选中队列",
+                                            items = items,
+                                        )
+                                    )
+                                    onExitSelectionMode()
+                                }
+                            },
+                        ),
+                    ),
+                )
             }
         ) {
         LazyColumn(
@@ -257,7 +334,10 @@ fun HistoryScreen(
                     LocalPlayerAwareWindowInsets.current
                         .only(WindowInsetsSides.Top)
                 )
-                .padding(bottom = if (inSelectMode) 64.dp else 0.dp)
+                .padding(
+                    top = if (inSelectMode) 52.dp else 0.dp,
+                    bottom = if (inSelectMode) 84.dp else 0.dp,
+                )
         ) {
             stickyHeader(
                 key = "searchbar"
@@ -332,6 +412,25 @@ fun HistoryScreen(
                 }
             }
 
+            if (!isSearching && !inSelectMode && filteredEventIndex.isNotEmpty()) {
+                item(key = "history_action_header") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = "共 ${filteredEventIndex.size} 条播放记录",
+                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        BatchSelectionTriggerIconButton(onClick = { inSelectMode = true })
+                    }
+                }
+            }
+
             filteredEventsMap.forEach { (dateAgo, eventsGroup) ->
                     stickyHeader {
                         NavigationTitle(
@@ -367,6 +466,7 @@ fun HistoryScreen(
                             },
                             swipeEnabled = swipeEnabled,
                             usePlayerMenuStyle = true,
+                            useCircleSelection = true,
 
                             thumbnailSize = thumbnailSize,
                             onPlay = {
@@ -397,31 +497,61 @@ fun HistoryScreen(
             state = lazyListState,
         )
 
-        FloatingFooter(
-            visible = inSelectMode
-        ) {
-            SelectHeader(
-                navController = navController,
-                selectedItems = filteredEventIndex.values.filter { it.event.id in selection }.map { it.song.toMediaMetadata() },
-                totalItemCount = filteredEventIndex.size,
-                onSelectAll = {
-                    selection.clear()
-                    selection.addAll(filteredEventIndex.keys)
-                },
-                onDeselectAll = { selection.clear() },
-                menuState = menuState,
-                onDismiss = onExitSelectionMode,
-                onRemoveFromHistory = {
-                    val sel = selection.mapNotNull { eventId ->
-                        filteredEventIndex[eventId]?.event
-                    }
-                    database.query {
-                        sel.forEach {
-                            delete(it)
+        val selectedEvents = selection.mapNotNull { filteredEventIndex[it] }
+        if (showChoosePlaylistDialog) {
+            val selectedSongs = selectedEvents.map { it.song }.distinctBy { it.id }
+            if (selectedSongs.isEmpty()) {
+                showChoosePlaylistDialog = false
+            } else {
+                AddToPlaylistDialog(
+                    navController = navController,
+                    songIds = selectedSongs.map { it.id },
+                    onPreAdd = {
+                        selectedSongs.forEach { song ->
+                            database.insert(song.toMediaMetadata())
                         }
-                    }
-                },
-            )
+                        emptyList()
+                    },
+                    onDismiss = { showChoosePlaylistDialog = false },
+                )
+            }
+        }
+
+        if (showDeleteHistoryDialog) {
+            if (selectedEvents.isEmpty()) {
+                showDeleteHistoryDialog = false
+            } else {
+                DefaultDialog(
+                    onDismiss = { showDeleteHistoryDialog = false },
+                    content = {
+                        Text(
+                            text = "确定从最近播放移除选中的 ${selectedEvents.size} 条记录吗？",
+                            style = MaterialTheme.typography.bodyLarge,
+                            modifier = Modifier.padding(horizontal = 18.dp),
+                        )
+                    },
+                    buttons = {
+                        TextButton(onClick = { showDeleteHistoryDialog = false }) {
+                            Text(text = stringResource(android.R.string.cancel))
+                        }
+                        TextButton(
+                            onClick = {
+                                showDeleteHistoryDialog = false
+                                val eventsToDelete = selectedEvents.map { it.event }
+                                database.query {
+                                    eventsToDelete.forEach { delete(it) }
+                                }
+                                onExitSelectionMode()
+                            },
+                        ) {
+                            Text(
+                                text = stringResource(android.R.string.ok),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    },
+                )
+            }
         }
         SnackbarHost(
             hostState = snackbarHostState,

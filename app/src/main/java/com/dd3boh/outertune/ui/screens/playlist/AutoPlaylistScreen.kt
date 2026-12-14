@@ -24,7 +24,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.MusicNote
@@ -108,15 +111,18 @@ import com.dd3boh.outertune.ui.component.AdaptiveGlassBackdropBox
 import com.dd3boh.outertune.ui.component.AdaptiveTopBar
 import com.dd3boh.outertune.ui.component.AdaptiveTopBarIconButton
 import com.dd3boh.outertune.ui.component.AutoResizeText
+import com.dd3boh.outertune.ui.component.BatchSelectionAction
+import com.dd3boh.outertune.ui.component.BatchSelectionBottomBar
+import com.dd3boh.outertune.ui.component.BatchSelectionTopBar
+import com.dd3boh.outertune.ui.component.BatchSelectionTriggerIconButton
 import com.dd3boh.outertune.ui.component.EmptyPlaceholder
 import com.dd3boh.outertune.ui.component.ContentEmptyState
-import com.dd3boh.outertune.ui.component.FloatingFooter
 import com.dd3boh.outertune.ui.component.FontSizeRange
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import com.dd3boh.outertune.ui.component.ScrollToTopManager
-import com.dd3boh.outertune.ui.component.SelectHeader
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.component.items.SongListItem
+import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
 import com.dd3boh.outertune.ui.dialog.DefaultDialog
 import com.dd3boh.outertune.ui.theme.SaltPrimaryActionButton
 import com.dd3boh.outertune.ui.theme.SaltSecondaryActionButton
@@ -214,6 +220,9 @@ fun AutoPlaylistScreen(
         }
     }
 
+
+    var showChoosePlaylistDialog by rememberSaveable { mutableStateOf(false) }
+    var showBatchRemoveDownloadDialog by rememberSaveable { mutableStateOf(false) }
 
     val playlistId = viewModel.playlistId
     val playlistType = when (playlistId) {
@@ -491,7 +500,10 @@ fun AutoPlaylistScreen(
                 LazyColumn(
                     state = lazyListState,
                     contentPadding = listPadding,
-                    modifier = Modifier.padding(bottom = if (inSelectMode) 64.dp else 0.dp)
+                    modifier = Modifier.padding(
+                        top = if (inSelectMode) 52.dp else 0.dp,
+                        bottom = if (inSelectMode) 84.dp else 0.dp,
+                    )
                 ) {
                     if (includeHeader) {
                         item {
@@ -506,13 +518,19 @@ fun AutoPlaylistScreen(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 16.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
                             ) {
                                 Text(
                                     text = pluralStringResource(R.plurals.n_song, songs.size, songs.size),
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.secondary
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.weight(1f),
                                 )
+                                if (!inSelectMode && !isSearching) {
+                                    BatchSelectionTriggerIconButton(onClick = { inSelectMode = true })
+                                }
                             }
                         }
                     } else {
@@ -558,6 +576,7 @@ fun AutoPlaylistScreen(
                             },
                             inSelectMode = inSelectMode,
                             isSelected = selection.contains(song.id),
+                            useCircleSelection = true,
                             swipeEnabled = swipeEnabled,
 
                             showLikedIcon = playlistType != PlaylistType.LIKE,
@@ -650,21 +669,125 @@ fun AutoPlaylistScreen(
                     },
                 )
 
-                FloatingFooter(inSelectMode) {
-                    SelectHeader(
-                        navController = navController,
-                        selectedItems = selection.mapNotNull { id ->
-                            songs.find { it.song.id == id }
-                        }.map { it.toMediaMetadata() },
-                        totalItemCount = songs.size,
-                        onSelectAll = {
+                val visibleSongs = if (isSearching) filteredSongs else mutableSongs
+                val visibleById = remember(visibleSongs) { visibleSongs.associateBy { it.id } }
+                val selectedSongs = selection.mapNotNull { visibleById[it] }
+                val allSelected = visibleSongs.isNotEmpty() && selection.size >= visibleSongs.size
+
+                BatchSelectionTopBar(
+                    visible = inSelectMode,
+                    selectedCount = selection.size,
+                    totalCount = visibleSongs.size,
+                    onToggleSelectAll = {
+                        if (allSelected) {
                             selection.clear()
-                            selection.addAll(songs.map { it.song.id })
-                        },
-                        onDeselectAll = { selection.clear() },
-                        menuState = menuState,
-                        onDismiss = onExitSelectionMode
-                    )
+                        } else {
+                            selection.clear()
+                            selection.addAll(visibleSongs.map { it.id })
+                        }
+                    },
+                    onDismiss = onExitSelectionMode,
+                    backdrop = screenBackdrop,
+                )
+
+                val hasSelection = selectedSongs.isNotEmpty()
+                BatchSelectionBottomBar(
+                    visible = inSelectMode,
+                    backdrop = screenBackdrop,
+                    actions = buildList {
+                        if (playlistType == PlaylistType.DOWNLOAD) {
+                            add(
+                                BatchSelectionAction(
+                                    icon = Icons.Outlined.Delete,
+                                    label = "删除",
+                                    enabled = hasSelection,
+                                    onClick = { showBatchRemoveDownloadDialog = true },
+                                )
+                            )
+                        }
+                        add(
+                            BatchSelectionAction(
+                                icon = Icons.Rounded.Add,
+                                label = "添加到歌单",
+                                enabled = hasSelection,
+                                onClick = { showChoosePlaylistDialog = true },
+                            )
+                        )
+                        add(
+                            BatchSelectionAction(
+                                icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                                label = "播放选中队列",
+                                enabled = hasSelection,
+                                onClick = {
+                                    val items = selectedSongs.map { it.toMediaMetadata() }
+                                    if (items.isNotEmpty()) {
+                                        playerConnection.playQueue(
+                                            ListQueue(
+                                                title = "选中队列",
+                                                items = items,
+                                            )
+                                        )
+                                        onExitSelectionMode()
+                                    }
+                                },
+                            )
+                        )
+                    },
+                )
+
+                if (showChoosePlaylistDialog) {
+                    val songIds = selectedSongs.map { it.id }
+                    if (songIds.isEmpty()) {
+                        showChoosePlaylistDialog = false
+                    } else {
+                        AddToPlaylistDialog(
+                            navController = navController,
+                            songIds = songIds,
+                            onPreAdd = {
+                                selectedSongs.forEach { song ->
+                                    database.insert(song.toMediaMetadata())
+                                }
+                                emptyList()
+                            },
+                            onDismiss = { showChoosePlaylistDialog = false },
+                        )
+                    }
+                }
+
+                if (showBatchRemoveDownloadDialog) {
+                    if (selectedSongs.isEmpty()) {
+                        showBatchRemoveDownloadDialog = false
+                    } else {
+                        DefaultDialog(
+                            onDismiss = { showBatchRemoveDownloadDialog = false },
+                            content = {
+                                Text(
+                                    text = "确定删除选中的 ${selectedSongs.size} 首已下载歌曲的离线文件吗？",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    modifier = Modifier.padding(horizontal = 18.dp),
+                                )
+                            },
+                            buttons = {
+                                TextButton(onClick = { showBatchRemoveDownloadDialog = false }) {
+                                    Text(text = stringResource(android.R.string.cancel))
+                                }
+                                TextButton(
+                                    onClick = {
+                                        showBatchRemoveDownloadDialog = false
+                                        selectedSongs.forEach { song ->
+                                            downloadUtil.delete(song.id)
+                                        }
+                                        onExitSelectionMode()
+                                    },
+                                ) {
+                                    Text(
+                                        text = stringResource(android.R.string.ok),
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            },
+                        )
+                    }
                 }
                 SnackbarHost(
                     hostState = snackbarHostState,

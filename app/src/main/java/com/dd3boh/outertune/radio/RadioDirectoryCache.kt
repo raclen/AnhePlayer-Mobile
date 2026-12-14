@@ -45,17 +45,18 @@ internal class RadioDirectoryCache(
         val tags: String?,
         val codec: String?,
         val bitrate: Int,
+        val state: String? = null,
     ) {
         constructor(station: RadioStation) : this(
             station.stationUuid, station.displayTitle.take(160), station.country?.take(48),
             station.countryCode?.take(2), station.language?.take(60), station.tags?.take(512),
-            station.codec?.take(20), station.bitrate.coerceIn(0, 10_000),
+            station.codec?.take(20), station.bitrate.coerceIn(0, 10_000), station.state?.take(64),
         )
 
         fun toStation() = RadioStation(
             stationUuid = uuid, name = name, country = country, countryCode = countryCode,
             language = language, tags = tags, codec = codec, bitrate = bitrate,
-            requiresStreamLookup = true,
+            requiresStreamLookup = true, state = state,
         )
     }
 
@@ -65,6 +66,7 @@ internal class RadioDirectoryCache(
         limit: Int,
         force: Boolean = false,
         onCached: (Result) -> Unit = {},
+        normalizeStations: (List<RadioStation>) -> List<RadioStation> = { it },
         fetch: suspend () -> RadioStationPage,
     ): Result {
         val cached = withContext(Dispatchers.IO) {
@@ -75,13 +77,17 @@ internal class RadioDirectoryCache(
         if (cached != null) {
             val age = clock() - cached.savedAt
             if (age in 0..RETENTION_MS) {
-                val result = cached.toResult()
+                val cachedResult = cached.toResult()
+                val result = cachedResult.copy(
+                    page = cachedResult.page.copy(stations = normalizeStations(cachedResult.page.stations)),
+                )
                 if (!force && age < FRESHNESS_MS) return result
                 onCached(result)
             }
         }
 
-        val page = fetch()
+        val fetched = fetch()
+        val page = fetched.copy(stations = normalizeStations(fetched.stations))
         withContext(Dispatchers.IO) {
             diskMutex.withLock { update(key, page) }
         }

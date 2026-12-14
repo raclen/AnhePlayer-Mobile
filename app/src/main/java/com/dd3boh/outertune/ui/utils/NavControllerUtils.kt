@@ -14,12 +14,16 @@ fun NavController.backToMain() {
     do { navigateUp() } while (canNavigateUp)
 }
 
-fun songSearchRoute(query: String, source: String? = null): String {
+fun songSearchRoute(query: String, source: String? = null, playlists: Boolean = false): String {
     val keyword = query.urlEncode()
-    return if (source == KUGOU_CONCEPT_SOURCE) {
-        "kugou/search?query=$keyword"
-    } else {
-        "search/$keyword" + (source?.takeIf { it.isNotBlank() }?.let { "?source=${it.urlEncode()}" } ?: "")
+    if (source == KUGOU_CONCEPT_SOURCE) return "kugou/search?query=$keyword"
+    return buildString {
+        append("search/$keyword")
+        val arguments = buildList {
+            source?.takeIf { it.isNotBlank() }?.let { add("source=${it.urlEncode()}") }
+            if (playlists) add("type=playlists")
+        }
+        if (arguments.isNotEmpty()) append("?").append(arguments.joinToString("&"))
     }
 }
 

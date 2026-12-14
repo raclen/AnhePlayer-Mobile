@@ -26,7 +26,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
@@ -103,23 +105,25 @@ import com.dd3boh.outertune.constants.SwipeToQueueKey
 import com.dd3boh.outertune.db.entities.Playlist
 import com.dd3boh.outertune.db.entities.PlaylistSong
 import com.dd3boh.outertune.extensions.move
-import com.dd3boh.outertune.extensions.toMediaItem
 import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.ui.component.AdaptiveGlassBackdropBox
 import com.dd3boh.outertune.ui.component.AdaptiveTopBar
 import com.dd3boh.outertune.ui.component.AdaptiveTopBarIconButton
 import com.dd3boh.outertune.ui.component.AutoResizeText
+import com.dd3boh.outertune.ui.component.BatchSelectionAction
+import com.dd3boh.outertune.ui.component.BatchSelectionBottomBar
+import com.dd3boh.outertune.ui.component.BatchSelectionTopBar
+import com.dd3boh.outertune.ui.component.BatchSelectionTriggerIconButton
 import com.dd3boh.outertune.ui.component.EmptyPlaceholder
-import com.dd3boh.outertune.ui.component.FloatingFooter
 import com.dd3boh.outertune.ui.component.FontSizeRange
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import com.dd3boh.outertune.ui.component.ScrollToTopManager
-import com.dd3boh.outertune.ui.component.SelectHeader
 import com.dd3boh.outertune.ui.component.SortHeader
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.component.items.PlaylistThumbnail
 import com.dd3boh.outertune.ui.component.items.SongListItem
+import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
 import com.dd3boh.outertune.ui.dialog.DefaultDialog
 import com.dd3boh.outertune.ui.dialog.TextFieldDialog
 import com.dd3boh.outertune.ui.theme.SaltPrimaryActionButton
@@ -218,6 +222,9 @@ fun LocalPlaylistScreen(
             query = TextFieldValue()
         }
     }
+
+    var showChoosePlaylistDialog by rememberSaveable { mutableStateOf(false) }
+    var showRemoveSongsDialog by rememberSaveable { mutableStateOf(false) }
 
     val editable = true
 
@@ -335,7 +342,10 @@ fun LocalPlaylistScreen(
                 LazyColumn(
                     state = lazyListState,
                     contentPadding = listPadding,
-                    modifier = Modifier.padding(bottom = if (inSelectMode) 64.dp else 0.dp)
+                    modifier = Modifier.padding(
+                        top = if (inSelectMode) 52.dp else 0.dp,
+                        bottom = if (inSelectMode) 84.dp else 0.dp,
+                    )
                 ) {
                     Log.v("LocalPlaylistScreen", "P_RC-2.2")
                     playlistWithSongs.first?.let { playlist ->
@@ -390,16 +400,21 @@ fun LocalPlaylistScreen(
                                         modifier = Modifier.weight(1f)
                                     )
 
-                                    if (editable && !(inSelectMode || isSearching)) {
-                                        IconButton(
-                                            onClick = { locked = !locked },
-                                            modifier = Modifier.padding(horizontal = 6.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = if (locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                                                contentDescription = null
-                                            )
+                                    if (!(inSelectMode || isSearching) && visibleSongs.isNotEmpty()) {
+                                        if (editable) {
+                                            IconButton(
+                                                onClick = { locked = !locked },
+                                                modifier = Modifier.padding(horizontal = 6.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (locked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                                    contentDescription = null
+                                                )
+                                            }
                                         }
+                                        BatchSelectionTriggerIconButton(
+                                            onClick = { inSelectMode = true },
+                                        )
                                     }
                                 }
                             }
@@ -439,6 +454,7 @@ fun LocalPlaylistScreen(
                                 },
                                 inSelectMode = inSelectMode,
                                 isSelected = selection.contains(song.selectionKey),
+                                useCircleSelection = true,
 
                                 onPlay = {
                                     AppLogManager.crashTrail.play(SongListEntry.PLAYLIST, visibleSongs.size, index)
@@ -451,7 +467,7 @@ fun LocalPlaylistScreen(
                                         )
                                     )
                                 },
-                                dragHandleModifier = if (sortType == PlaylistSongSortType.CUSTOM && !locked && !isSearching && editable) Modifier.draggableHandle() else null,
+                                dragHandleModifier = if (sortType == PlaylistSongSortType.CUSTOM && !locked && !isSearching && !inSelectMode && editable) Modifier.draggableHandle() else null,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .background(MaterialTheme.colorScheme.background),
@@ -530,21 +546,128 @@ fun LocalPlaylistScreen(
                     },
                 )
 
-                FloatingFooter(inSelectMode) {
-                    // 和歌曲列表共用筛选结果；按歌单条目 ID 区分重复歌曲。
-                    val visibleSongsByKey = remember(visibleSongs) { visibleSongs.associateBy { it.selectionKey } }
-                    SelectHeader(
-                        navController = navController,
-                        selectedItems = selection.mapNotNull { visibleSongsByKey[it]?.song?.toMediaMetadata() },
-                        totalItemCount = visibleSongs.size,
-                        onSelectAll = {
+                // 和歌曲列表共用筛选结果；按歌单条目 ID 区分重复歌曲。
+                val visibleSongsByKey = remember(visibleSongs) { visibleSongs.associateBy { it.selectionKey } }
+                val selectedEntries = selection.mapNotNull { visibleSongsByKey[it] }
+                val allSelected = visibleSongs.isNotEmpty() && selection.size >= visibleSongs.size
+                BatchSelectionTopBar(
+                    visible = inSelectMode,
+                    selectedCount = selection.size,
+                    totalCount = visibleSongs.size,
+                    onToggleSelectAll = {
+                        if (allSelected) {
+                            selection.clear()
+                        } else {
                             selection.clear()
                             selection.addAll(visibleSongsByKey.keys)
-                        },
-                        onDeselectAll = { selection.clear() },
-                        menuState = menuState,
-                        onDismiss = onExitSelectionMode
-                    )
+                        }
+                    },
+                    onDismiss = onExitSelectionMode,
+                    backdrop = screenBackdrop,
+                )
+
+                val hasSelection = selectedEntries.isNotEmpty()
+                BatchSelectionBottomBar(
+                    visible = inSelectMode,
+                    backdrop = screenBackdrop,
+                    actions = buildList {
+                        if (editable) {
+                            add(
+                                BatchSelectionAction(
+                                    icon = Icons.Outlined.Delete,
+                                    label = "移出歌单",
+                                    enabled = hasSelection,
+                                    onClick = { showRemoveSongsDialog = true },
+                                )
+                            )
+                        }
+                        add(
+                            BatchSelectionAction(
+                                icon = Icons.Rounded.Add,
+                                label = "添加到歌单",
+                                enabled = hasSelection,
+                                onClick = { showChoosePlaylistDialog = true },
+                            )
+                        )
+                        add(
+                            BatchSelectionAction(
+                                icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                                label = "播放选中队列",
+                                enabled = hasSelection,
+                                onClick = {
+                                    val items = selectedEntries.map { it.song.toMediaMetadata() }
+                                    if (items.isNotEmpty()) {
+                                        playerConnection.playQueue(
+                                            ListQueue(
+                                                title = "选中队列",
+                                                items = items,
+                                            )
+                                        )
+                                        onExitSelectionMode()
+                                    }
+                                },
+                            )
+                        )
+                    },
+                )
+
+                if (showChoosePlaylistDialog) {
+                    val distinctSongs = selectedEntries.map { it.song }.distinctBy { it.id }
+                    if (distinctSongs.isEmpty()) {
+                        showChoosePlaylistDialog = false
+                    } else {
+                        AddToPlaylistDialog(
+                            navController = navController,
+                            songIds = distinctSongs.map { it.id },
+                            onPreAdd = {
+                                distinctSongs.forEach { song ->
+                                    database.insert(song.toMediaMetadata())
+                                }
+                                emptyList()
+                            },
+                            onDismiss = { showChoosePlaylistDialog = false },
+                        )
+                    }
+                }
+
+                if (showRemoveSongsDialog) {
+                    if (selectedEntries.isEmpty()) {
+                        showRemoveSongsDialog = false
+                    } else {
+                        DefaultDialog(
+                            onDismiss = { showRemoveSongsDialog = false },
+                            content = {
+                                Text(
+                                    text = "确定从当前歌单移出选中的 ${selectedEntries.size} 首歌曲吗？",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    modifier = Modifier.padding(horizontal = 18.dp),
+                                )
+                            },
+                            buttons = {
+                                TextButton(onClick = { showRemoveSongsDialog = false }) {
+                                    Text(text = stringResource(android.R.string.cancel))
+                                }
+                                TextButton(
+                                    onClick = {
+                                        showRemoveSongsDialog = false
+                                        val entriesToRemove = selectedEntries.sortedByDescending { it.map.position }
+                                        database.transaction {
+                                            entriesToRemove.forEach { entry ->
+                                                move(entry.map.playlistId, entry.map.position, Int.MAX_VALUE)
+                                                delete(entry.map.copy(position = Int.MAX_VALUE))
+                                            }
+                                        }
+                                        onExitSelectionMode()
+                                    },
+                                ) {
+                                    Text(
+                                        text = stringResource(android.R.string.ok),
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            },
+                        )
+                    }
                 }
                 SnackbarHost(
                     hostState = snackbarHostState,
@@ -661,22 +784,6 @@ fun LocalPlaylistHeader(
                             contentDescription = stringResource(R.string.edit_playlist),
                             modifier = Modifier.size(18.dp),
                         )
-                    }
-
-                    if (songs.any { !it.song.song.isLocal }) {
-                        IconButton(
-                            onClick = {
-                                playerConnection.enqueueEnd(
-                                    items = songs.map { it.song.toMediaItem() }
-                                )
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
                     }
                 }
             }

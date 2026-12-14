@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Output
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -56,7 +55,6 @@ import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.component.items.PlaylistListItem
 import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
-import com.dd3boh.outertune.ui.dialog.AddToQueueDialog
 import com.dd3boh.outertune.ui.dialog.DefaultDialog
 import com.dd3boh.outertune.ui.dialog.TextFieldDialog
 import com.dd3boh.outertune.ui.theme.SaltGroupedCard
@@ -79,7 +77,6 @@ fun PlaylistMenu(
     val database = LocalDatabase.current
     val downloadUtil = LocalDownloadUtil.current
     val playerConnection = LocalPlayerConnection.current ?: return
-    val queueBoard by playerConnection.queueBoard.collectAsState()
     val isNetworkConnected = LocalNetworkConnected.current
     val dbPlaylist by database.playlist(playlist.id).collectAsState(initial = playlist)
     var songs by remember {
@@ -128,9 +125,6 @@ fun PlaylistMenu(
         mutableStateOf(false)
     }
     var showDeletePlaylistDialog by remember {
-        mutableStateOf(false)
-    }
-    var showChooseQueueDialog by rememberSaveable {
         mutableStateOf(false)
     }
     var showChoosePlaylistDialog by rememberSaveable {
@@ -184,13 +178,6 @@ fun PlaylistMenu(
                 playerConnection.enqueueNext(songs.map { it.toMediaItem() })
             }
             onDismiss()
-        }
-
-        action(
-            icon = Icons.AutoMirrored.Rounded.QueueMusic,
-            title = R.string.add_to_queue
-        ) {
-            showChooseQueueDialog = true
         }
 
         action(
@@ -373,24 +360,6 @@ fun PlaylistMenu(
                 ) {
                     Text(text = stringResource(android.R.string.ok))
                 }
-            }
-        )
-    }
-
-    if (showChooseQueueDialog) {
-        AddToQueueDialog(
-
-            onAdd = { queueName ->
-                val q = queueBoard.addQueue(
-                    queueName, songs.map { it.toMediaMetadata() },
-                    forceInsert = true, delta = false
-                )
-                q?.let {
-                    queueBoard.setCurrQueue(it)
-                }
-            },
-            onDismiss = {
-                showChooseQueueDialog = false
             }
         )
     }

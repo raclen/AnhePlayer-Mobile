@@ -115,6 +115,7 @@ import com.dd3boh.outertune.extensions.collectLatest
 import com.dd3boh.outertune.extensions.currentMetadata
 import com.dd3boh.outertune.extensions.findNextMediaItemById
 import com.dd3boh.outertune.extensions.metadata
+import com.dd3boh.outertune.extensions.toMediaItem
 import com.dd3boh.outertune.extensions.setOffloadEnabled
 import com.dd3boh.outertune.lyrics.LyricsHelper
 import com.dd3boh.outertune.models.HybridCacheDataSinkFactory
@@ -669,6 +670,71 @@ class MusicService : MediaLibraryService(),
 
 // Queue
 
+    private fun rememberQueuePosition() {
+        val current = queueBoard.value.getCurrentQueue() ?: return
+        if (player.currentMediaItem != null && player.mediaItemCount == current.getSize()) {
+            current.setCurrentQueuePos(player.currentMediaItemIndex)
+            current.lastSongPos = player.currentPosition
+        }
+    }
+
+    internal fun switchToQueue(queue: MultiQueueObject) {
+        val board = queueBoard.value
+        if (board.getCurrentQueue() === queue || queue.queue.isEmpty() || board.masterQueues.none { it === queue }) return
+        val resume = player.playWhenReady
+        rememberQueuePosition()
+        queueLoadJob?.cancel()
+        kugouRadioAutoLoadJob?.cancel()
+        playbackHandoff.selectMusic()
+        val start = board.prepareQueueForPlayback(queue, QueueStartOrder.RESTORE)
+        queuePlaylistId = queue.playlistId
+        player.setMediaItems(queue.getCurrentQueueShuffled().map { it.toMediaItem() }, start, queue.lastSongPos)
+        player.prepare()
+        player.playWhenReady = resume
+    }
+
+    internal fun clearCurrentQueue(queue: MultiQueueObject) {
+        val board = queueBoard.value
+        if (board.getCurrentQueue() !== queue) return
+        queueLoadJob?.cancel()
+        kugouRadioAutoLoadJob?.cancel()
+        player.pause()
+        player.clearMediaItems()
+        board.deleteQueue(queue)
+        board.getCurrentQueue()?.let { previous ->
+            queuePlaylistId = previous.playlistId
+            board.setCurrQueue(previous, false)
+            player.pause()
+        }
+    }
+
+    internal fun removeCurrentQueueSongs(indices: Set<Int>): Boolean {
+        val board = queueBoard.value
+        val queue = board.getCurrentQueue() ?: return false
+        if (indices.isEmpty() || indices.any { it !in queue.getCurrentQueueShuffled().indices }) return false
+        if (indices.size == queue.getSize()) {
+            clearCurrentQueue(queue)
+            return true
+        }
+
+        val wasPlaying = player.playWhenReady
+        val currentIndex = if (player.mediaItemCount > 0) player.currentMediaItemIndex else queue.getQueuePosShuffled()
+        val currentRemoved = currentIndex in indices
+        val oldPosition = player.currentPosition
+        val timelineMatches = player.mediaItemCount == queue.getSize()
+        if (!board.removeSongs(queue, indices)) return false
+        if (timelineMatches) {
+            indices.sortedDescending().forEach(player::removeMediaItem)
+            if (currentRemoved) player.seekTo(queue.getQueuePosShuffled().coerceIn(0, queue.getSize() - 1), C.TIME_UNSET)
+            queue.lastSongPos = if (currentRemoved) C.TIME_UNSET else oldPosition
+        } else {
+            queue.lastSongPos = if (currentRemoved) C.TIME_UNSET else oldPosition
+            board.syncCurrentQueueAfterRemoval(queue)
+        }
+        player.playWhenReady = wasPlaying
+        return true
+    }
+
     /**
      * Play a queue.
      *
@@ -688,6 +754,7 @@ class MusicService : MediaLibraryService(),
         isRadio: Boolean = false,
         title: String? = null
     ) {
+        rememberQueuePosition()
         if (playWhenReady) playbackHandoff.selectMusic()
         queueLoadJob?.cancel()
         kugouRadioAutoLoadJob?.cancel()

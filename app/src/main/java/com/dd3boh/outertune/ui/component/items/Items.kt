@@ -375,6 +375,7 @@ fun QueueListItem(
     queue: MultiQueueObject,
     modifier: Modifier = Modifier,
     number: Int? = null,
+    isActive: Boolean = false,
 ) = ListItem(
     title = (if (number != null) "$number. " else "") + (queue.title ?: "Queue"),
     subtitle = joinByBullet(
@@ -392,7 +393,8 @@ fun QueueListItem(
             modifier = Modifier.size(48.dp)
         )
     },
-    modifier = modifier
+    modifier = modifier,
+    isActive = isActive,
 )
 
 @SuppressLint("UnusedBoxWithConstraintsScope")

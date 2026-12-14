@@ -9,7 +9,10 @@
 package com.dd3boh.outertune.playback
 
 import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.util.fastForEachIndexed
 import androidx.media3.common.C
 import androidx.media3.common.Player
@@ -56,6 +59,8 @@ class QueueBoard(
     private var masterIndex: Int // current queue index
     var detachedHead = false
     var queueRevision: Long = 0L
+        private set
+    var removalRevision by mutableLongStateOf(0L)
         private set
     private var lastLoadedQueue: MultiQueueObject? = null
 
@@ -385,6 +390,14 @@ class QueueBoard(
         }
 
         saveQueueSongs(item)
+        removalRevision++
+        return true
+    }
+
+    fun removeSongs(item: MultiQueueObject, indices: Set<Int>): Boolean {
+        if (!item.removeSongsAtDisplayIndices(indices)) return false
+        saveQueueSongs(item)
+        removalRevision++
         return true
     }
 
@@ -587,6 +600,17 @@ class QueueBoard(
      */
     fun setCurrQueue(item: MultiQueueObject?, shouldResume: Boolean = true): Int? =
         loadQueue(item, shouldResume, QueueStartOrder.RESTORE)
+
+    internal fun syncCurrentQueueAfterRemoval(item: MultiQueueObject) {
+        if (getCurrentQueue() !== item) return
+        val songs = item.getCurrentQueueShuffled()
+        if (songs.isEmpty()) {
+            player.player.clearMediaItems()
+            return
+        }
+        player.player.setMediaItems(songs.map { it.toMediaItem() }, item.getQueuePosShuffled(), item.lastSongPos)
+        player.player.prepare()
+    }
 
     internal fun prepareQueueForPlayback(item: MultiQueueObject, startOrder: QueueStartOrder): Int {
         val orderChanged = item.applyPlaybackOrder(player.player.shuffleModeEnabled, startOrder)

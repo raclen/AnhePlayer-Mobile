@@ -341,6 +341,13 @@
     <string name="player_next">下一首</string>
     <string name="player_pause">暂停</string>
     <string name="lyrics_badge" translatable="false">词</string>
+    <string name="queue_history">历史播放列表</string>
+    <string name="queue_history_empty">暂无历史播放列表</string>
+    <string name="queue_select_all">全选</string>
+    <string name="queue_deselect_all">取消全选</string>
+    <string name="queue_remove_selected">移除</string>
+    <string name="queue_add_selected_playlist">加歌单</string>
+    <string name="queue_add_selected_queue">加队列</string>
     <string name="lyrics_source_embedded" translatable="false">EMBEDDED</string>
     <string name="lyrics_source_local" translatable="false">LOCAL</string>
     <string name="lyrics_source_online" translatable="false">ONLINE</string>

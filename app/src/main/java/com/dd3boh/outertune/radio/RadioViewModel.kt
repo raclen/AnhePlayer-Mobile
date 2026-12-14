@@ -226,6 +226,7 @@ internal class RadioViewModel @Inject constructor(
                     offset = 0,
                     limit = RadioBrowserClient.DEFAULT_PAGE_SIZE,
                     force = force,
+                    normalizeStations = RadioStationDeduplicator::deduplicate,
                     onCached = { cached ->
                         if (generation == globalRequestGeneration) {
                             _globalDirectory.update {
@@ -281,7 +282,7 @@ internal class RadioViewModel @Inject constructor(
                 currentCoroutineContext().ensureActive()
                 if (generation != globalRequestGeneration) return@launch
                 _globalDirectory.update { latest ->
-                    val merged = (latest.stations + page.stations).distinctBy(RadioStation::stationUuid)
+                    val merged = RadioStationDeduplicator.deduplicate(latest.stations + page.stations)
                     latest.copy(
                         stations = merged,
                         loadingMore = false,

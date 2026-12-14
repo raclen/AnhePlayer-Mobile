@@ -1,9 +1,13 @@
 package com.dd3boh.outertune.ui.screens.kugou
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -45,6 +49,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarScrollBehavior
 import com.dd3boh.outertune.ui.component.AdaptiveGlassScreen
+import com.dd3boh.outertune.ui.component.CircleSelectionIndicator
+import com.dd3boh.outertune.ui.theme.LiquidGlassBackdropState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -103,14 +109,17 @@ import kotlinx.coroutines.withContext
 internal fun collectionRoute(type: String, id: String) = "kugou/collection/$type/${android.net.Uri.encode(id)}"
 
 @Composable
-internal fun kugouContentPadding(): PaddingValues {
+internal fun kugouContentPadding(
+    extraTop: Dp = 0.dp,
+    extraBottom: Dp = 0.dp,
+): PaddingValues {
     val insets = LocalPlayerAwareWindowInsets.current.asPaddingValues()
     val direction = LocalLayoutDirection.current
     return PaddingValues(
         start = insets.calculateStartPadding(direction),
         end = insets.calculateEndPadding(direction),
-        top = insets.calculateTopPadding() + 8.dp,
-        bottom = insets.calculateBottomPadding() + 24.dp,
+        top = insets.calculateTopPadding() + 8.dp + extraTop,
+        bottom = insets.calculateBottomPadding() + 24.dp + extraBottom,
     )
 }
 
@@ -121,6 +130,8 @@ internal fun KugouScreenFrame(
     navController: NavController,
     scrollBehavior: TopAppBarScrollBehavior,
     maxContentWidth: Dp = 1120.dp,
+    actions: @Composable RowScope.(isGlass: Boolean, backdrop: LiquidGlassBackdropState?) -> Unit = { _, _ -> },
+    overlay: @Composable BoxScope.(backdrop: LiquidGlassBackdropState?) -> Unit = {},
     content: @Composable () -> Unit,
 ) {
     KugouTheme {
@@ -128,6 +139,8 @@ internal fun KugouScreenFrame(
             title = title,
             navController = navController,
             scrollBehavior = scrollBehavior,
+            actions = actions,
+            overlay = overlay,
         ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                 Box(Modifier.widthIn(max = maxContentWidth).fillMaxWidth()) { content() }
@@ -455,8 +468,19 @@ internal class KugouPlayback(
 
 private class KugouPlaybackPreparation(var job: Job? = null)
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun KugouSongRow(song: MediaMetadata, navController: NavController, onPlay: () -> Unit, sourceLabel: String? = null, trackNumber: Int? = null) {
+internal fun KugouSongRow(
+    song: MediaMetadata,
+    navController: NavController,
+    onPlay: () -> Unit,
+    sourceLabel: String? = null,
+    trackNumber: Int? = null,
+    inSelectMode: Boolean = false,
+    isSelected: Boolean = false,
+    onSelectedChange: (Boolean) -> Unit = {},
+    onLongClick: (() -> Unit)? = null,
+) {
     val database = LocalDatabase.current
     val menuState = LocalMenuState.current
     val lxDownloadId = remember(song) { KugouLxDownloadAdapter.downloadId(song) }
@@ -518,15 +542,26 @@ internal fun KugouSongRow(song: MediaMetadata, navController: NavController, onP
             .padding(horizontal = 8.dp, vertical = 1.dp)
             .clip(rowShape)
             .then(
-                if (isActive) {
-                    Modifier
+                when {
+                    inSelectMode && isSelected -> Modifier
                         .background(surfaces.activeRowBackground, rowShape)
                         .border(Dp.Hairline, surfaces.activeRowBorder, rowShape)
-                } else {
-                    Modifier
+                    isActive -> Modifier
+                        .background(surfaces.activeRowBackground, rowShape)
+                        .border(Dp.Hairline, surfaces.activeRowBorder, rowShape)
+                    else -> Modifier
                 }
             )
-            .clickable(onClick = onPlay)
+            .combinedClickable(
+                onClick = {
+                    if (inSelectMode) {
+                        onSelectedChange(!isSelected)
+                    } else {
+                        onPlay()
+                    }
+                },
+                onLongClick = onLongClick,
+            )
             .heightIn(min = 64.dp)
             .padding(start = 10.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -586,26 +621,34 @@ internal fun KugouSongRow(song: MediaMetadata, navController: NavController, onP
                 Text(it, style = MaterialTheme.typography.labelSmall, color = surfaces.subText)
             }
         }
-        Box {
-            IconButton(
-                onClick = {
-                    menuState.show(playerMenu = true) {
-                        KugouSongMenu(
-                            song = song,
-                            lxDownloadId = lxDownloadId,
-                            onDismiss = menuState::dismiss,
-                            saving = savingState,
-                            onSaveAndAct = { action -> saveAndActState.value(action) },
-                            onEnqueue = { next -> enqueueState.value(next) },
-                            onAddToPlaylist = { saveAndActState.value { showPlaylist = true } },
-                        )
-                    }
-                },
-                enabled = !saving,
-                modifier = Modifier.size(48.dp),
-            ) {
-                if (saving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                else Icon(Icons.Rounded.MoreVert, "${song.title}的操作")
+        if (inSelectMode) {
+            CircleSelectionIndicator(
+                isSelected = isSelected,
+                onToggle = { onSelectedChange(!isSelected) },
+                modifier = Modifier.padding(end = 6.dp),
+            )
+        } else {
+            Box {
+                IconButton(
+                    onClick = {
+                        menuState.show(playerMenu = true) {
+                            KugouSongMenu(
+                                song = song,
+                                lxDownloadId = lxDownloadId,
+                                onDismiss = menuState::dismiss,
+                                saving = savingState,
+                                onSaveAndAct = { action -> saveAndActState.value(action) },
+                                onEnqueue = { next -> enqueueState.value(next) },
+                                onAddToPlaylist = { saveAndActState.value { showPlaylist = true } },
+                            )
+                        }
+                    },
+                    enabled = !saving,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    if (saving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Rounded.MoreVert, "${song.title}的操作")
+                }
             }
         }
     }
@@ -666,16 +709,6 @@ private fun KugouSongMenu(
         }
         add { modifier ->
             PlayerMenuAction(
-                title = "加入播放队列",
-                modifier = modifier,
-                enabled = !saving.value,
-                compact = isWideLandscape,
-                icon = { Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = null, modifier = Modifier.size(actionIconSize)) },
-                onClick = { onDismiss(); onEnqueue(false) },
-            )
-        }
-        add { modifier ->
-            PlayerMenuAction(
                 title = if (liked) "取消本地喜欢" else "喜欢（保存在本地）",
                 modifier = modifier,
                 enabled = !saving.value,
@@ -697,7 +730,7 @@ private fun KugouSongMenu(
         }
         add { modifier ->
             PlayerMenuAction(
-                title = "加入本地歌单",
+                title = "加入歌单",
                 modifier = modifier,
                 enabled = !saving.value,
                 compact = isWideLandscape,

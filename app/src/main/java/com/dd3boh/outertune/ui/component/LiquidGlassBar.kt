@@ -406,6 +406,7 @@ fun AdaptiveGlassScreen(
     scrollBehavior: TopAppBarScrollBehavior? = null,
     modifier: Modifier = Modifier,
     actions: @Composable RowScope.(isGlass: Boolean, backdrop: LiquidGlassBackdropState?) -> Unit = { _, _ -> },
+    overlay: @Composable BoxScope.(backdrop: LiquidGlassBackdropState?) -> Unit = {},
     content: @Composable BoxScope.() -> Unit,
 ) {
     val isGlass = LocalLiquidGlassEnabled.current
@@ -432,5 +433,6 @@ fun AdaptiveGlassScreen(
             scrollBehavior = scrollBehavior,
             actions = actions,
         )
+        overlay(screenBackdrop)
     }
 }

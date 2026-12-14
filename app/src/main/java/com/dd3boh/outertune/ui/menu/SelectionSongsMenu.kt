@@ -38,7 +38,6 @@ import com.dd3boh.outertune.extensions.toMediaItem
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
-import com.dd3boh.outertune.ui.dialog.AddToQueueDialog
 import com.dd3boh.outertune.ui.dialog.DefaultDialog
 import com.dd3boh.outertune.ui.utils.DeleteLocalSongsConfirmDialog
 import com.dd3boh.outertune.ui.utils.rememberLocalMediaDeleter
@@ -61,7 +60,6 @@ fun SelectionMediaMetadataMenu(
     val database = LocalDatabase.current
     val downloadUtil = LocalDownloadUtil.current
     val playerConnection = LocalPlayerConnection.current ?: return
-    val queueBoard by playerConnection.queueBoard.collectAsState()
 
     val allInLibrary by remember(selection) { // exclude local songs
         mutableStateOf(selection.isNotEmpty() && selection.all { !it.isLocal && it.inLibrary != null })
@@ -78,9 +76,6 @@ fun SelectionMediaMetadataMenu(
         mutableIntStateOf(Download.STATE_STOPPED)
     }
 
-    var showChooseQueueDialog by rememberSaveable {
-        mutableStateOf(false)
-    }
     var showChoosePlaylistDialog by rememberSaveable {
         mutableStateOf(false)
     }
@@ -148,13 +143,6 @@ fun SelectionMediaMetadataMenu(
                 )
             )
             clearAction()
-        }
-
-        action(
-            icon = R.drawable.queue_music,
-            title = R.string.add_to_queue
-        ) {
-            showChooseQueueDialog = true
         }
 
         action(
@@ -257,26 +245,6 @@ fun SelectionMediaMetadataMenu(
      * Dialogs
      * ---------------------------
      */
-
-    if (showChooseQueueDialog) {
-        AddToQueueDialog(
-            onAdd = { queueName ->
-                val q = queueBoard.addQueue(
-                    queueName,
-                    selection,
-                    forceInsert = true,
-                    delta = false
-                )
-                q?.let {
-                    queueBoard.setCurrQueue(it)
-                }
-            },
-            onDismiss = {
-                showChooseQueueDialog = false
-            }
-        )
-    }
-
 
     if (showChoosePlaylistDialog) {
         AddToPlaylistDialog(

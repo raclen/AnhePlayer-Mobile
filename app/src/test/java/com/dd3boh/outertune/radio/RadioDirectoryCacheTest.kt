@@ -53,6 +53,50 @@ class RadioDirectoryCacheTest {
     }
 
     @Test
+    fun globalDirectoryCacheNormalizesLegacyDuplicateSnapshotsWithoutChangingRawCursor() = runBlocking {
+        val pageKey = key("legacy-global")
+        val first = globalStation("960e57c5-0601-11e8-ae97-52543be04c81", "LOVE 972")
+        val duplicate = globalStation("9617a958-0601-11e8-ae97-52543be04c81", "Love 972 Radio")
+        val another = globalStation("8b90726c-f093-4a3d-83cf-3ca85722de48", "Class 95")
+
+        // 先按旧版路径写入重复目录，再从同一缓存入口恢复。
+        open().load(pageKey, 0, 3) {
+            RadioStationPage(listOf(first, duplicate, another), nextOffset = 3, hasMore = true)
+        }
+        val restored = open().load(
+            key = pageKey,
+            offset = 0,
+            limit = 3,
+            normalizeStations = RadioStationDeduplicator::deduplicate,
+        ) { error("旧缓存仍新鲜，不应联网") }
+
+        assertEquals(listOf(first.stationUuid, another.stationUuid), restored.page.stations.map(RadioStation::stationUuid))
+        assertEquals(3, restored.page.nextOffset)
+        assertTrue(restored.page.hasMore)
+    }
+
+    @Test
+    fun globalDirectoryCacheNormalizesFetchedPageAndKeepsRawPagination() = runBlocking {
+        val first = globalStation("960e57c5-0601-11e8-ae97-52543be04c81", "LOVE 972", "California")
+        val duplicate = globalStation("9617a958-0601-11e8-ae97-52543be04c81", "Love 972 Radio", "California")
+        val another = globalStation("8b90726c-f093-4a3d-83cf-3ca85722de48", "Class 95", "California")
+
+        val result = open().load(
+            key = key("network-global"),
+            offset = 0,
+            limit = 3,
+            normalizeStations = RadioStationDeduplicator::deduplicate,
+        ) {
+            RadioStationPage(listOf(first, duplicate, another), nextOffset = 3, hasMore = true)
+        }
+
+        assertEquals(listOf(first.stationUuid, another.stationUuid), result.page.stations.map(RadioStation::stationUuid))
+        assertEquals("California", result.page.stations.first().state)
+        assertEquals(3, result.page.nextOffset)
+        assertTrue(result.page.hasMore)
+    }
+
+    @Test
     fun staleSnapshotIsDeliveredBeforeNetworkAndNotOverwrittenByFailures() = runBlocking {
         val pageKey = key("分页", offset = 80)
         open().load(pageKey, 80, 80) { page(1, 80) }
@@ -135,5 +179,13 @@ class RadioDirectoryCacheTest {
         homepage = "https://example.com/home",
         favicon = "https://example.com/image.png",
         hls = 1,
+    )
+
+    private fun globalStation(uuid: String, name: String, state: String? = null) = RadioStation(
+        stationUuid = uuid,
+        name = name,
+        country = "Singapore",
+        countryCode = "SG",
+        state = state,
     )
 }

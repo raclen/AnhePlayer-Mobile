@@ -13,12 +13,14 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.navigation.NavController
@@ -175,42 +177,81 @@ fun LibraryAlbumGridItem(
         )
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LibraryPlaylistListItem(
     navController: NavController,
     menuState: MenuState,
     coroutineScope: CoroutineScope,
     playlist: Playlist,
-    modifier: Modifier = Modifier
-) = PlaylistListItem(
-    playlist = playlist,
-    trailingContent = {
-        val haptic = LocalHapticFeedback.current
-        IconButton(
-            onClick = {
-                menuState.show {
-                    PlaylistMenu(
-                        navController = navController,
-                        playlist = playlist,
-                        coroutineScope = coroutineScope,
-                        onDismiss = menuState::dismiss
+    modifier: Modifier = Modifier,
+    inSelectMode: Boolean = false,
+    isSelected: Boolean = false,
+    onSelectedChange: (Boolean) -> Unit = {},
+    onLongClick: (() -> Unit)? = null,
+) {
+    val haptic = LocalHapticFeedback.current
+    PlaylistListItem(
+        playlist = playlist,
+        isSelected = isSelected,
+        trailingContent = {
+            if (inSelectMode) {
+                CircleSelectionIndicator(
+                    isSelected = isSelected,
+                    onToggle = { onSelectedChange(!isSelected) },
+                    modifier = Modifier.padding(end = 12.dp)
+                )
+            } else {
+                IconButton(
+                    onClick = {
+                        menuState.show {
+                            PlaylistMenu(
+                                navController = navController,
+                                playlist = playlist,
+                                coroutineScope = coroutineScope,
+                                onDismiss = menuState::dismiss
+                            )
+                        }
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                    }
+                ) {
+                    Icon(
+                        Icons.Rounded.MoreVert,
+                        contentDescription = null
                     )
                 }
-                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
             }
-        ) {
-            Icon(
-                Icons.Rounded.MoreVert,
-                contentDescription = null
+        },
+        modifier = modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                onClick = {
+                    if (inSelectMode) {
+                        onSelectedChange(!isSelected)
+                    } else {
+                        navController.navigate("local_playlist/${playlist.id}")
+                    }
+                },
+                onLongClick = {
+                    if (!inSelectMode) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        if (onLongClick != null) {
+                            onLongClick()
+                        } else {
+                            menuState.show {
+                                PlaylistMenu(
+                                    navController = navController,
+                                    playlist = playlist,
+                                    coroutineScope = coroutineScope,
+                                    onDismiss = menuState::dismiss
+                                )
+                            }
+                        }
+                    }
+                }
             )
-        }
-    },
-    modifier = modifier
-        .fillMaxWidth()
-        .clickable {
-            navController.navigate("local_playlist/${playlist.id}")
-        }
-)
+    )
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -219,25 +260,46 @@ fun LibraryPlaylistGridItem(
     menuState: MenuState,
     coroutineScope: CoroutineScope,
     playlist: Playlist,
-    modifier: Modifier = Modifier
-) = PlaylistGridItem(
-    playlist = playlist,
-    fillMaxWidth = true,
-    modifier = modifier
-        .fillMaxWidth()
-        .combinedClickable(
-            onClick = {
-                navController.navigate("local_playlist/${playlist.id}")
-            },
-            onLongClick = {
-                menuState.show {
-                    PlaylistMenu(
-                        navController = navController,
-                        playlist = playlist,
-                        coroutineScope = coroutineScope,
-                        onDismiss = menuState::dismiss
-                    )
+    modifier: Modifier = Modifier,
+    inSelectMode: Boolean = false,
+    isSelected: Boolean = false,
+    onSelectedChange: (Boolean) -> Unit = {},
+    onLongClick: (() -> Unit)? = null,
+) {
+    val haptic = LocalHapticFeedback.current
+    PlaylistGridItem(
+        playlist = playlist,
+        fillMaxWidth = true,
+        inSelectMode = inSelectMode,
+        isSelected = isSelected,
+        onSelectedChange = onSelectedChange,
+        modifier = modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                onClick = {
+                    if (inSelectMode) {
+                        onSelectedChange(!isSelected)
+                    } else {
+                        navController.navigate("local_playlist/${playlist.id}")
+                    }
+                },
+                onLongClick = {
+                    if (!inSelectMode) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        if (onLongClick != null) {
+                            onLongClick()
+                        } else {
+                            menuState.show {
+                                PlaylistMenu(
+                                    navController = navController,
+                                    playlist = playlist,
+                                    coroutineScope = coroutineScope,
+                                    onDismiss = menuState::dismiss
+                                )
+                            }
+                        }
+                    }
                 }
-            }
-        )
-)
+            )
+    )
+}

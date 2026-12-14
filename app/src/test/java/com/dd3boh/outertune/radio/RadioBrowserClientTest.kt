@@ -237,6 +237,24 @@ class RadioBrowserClientTest {
     }
 
     @Test
+    fun parseStationPageDeduplicatesBeforeDisplayButUsesRawPageSizeForPagination() {
+        val body = """
+            [
+              {"stationuuid":"$validUuid1","name":"LOVE 972","url_resolved":"https://stream.example.com/aac","country":"Singapore","countrycode":"SG","lastcheckok":1},
+              {"stationuuid":"$validUuid2","name":"Love 972 Radio","url_resolved":"https://stream.example.com/mp3","country":"Singapore","countrycode":"SG","lastcheckok":1},
+              {"stationuuid":"8b90726c-f093-4a3d-83cf-3ca85722de48","name":"Class 95","url_resolved":"https://stream.example.com/class95","country":"Singapore","countrycode":"SG","lastcheckok":1}
+            ]
+        """.trimIndent()
+
+        val page = RadioBrowserClient.parseStationPage(body, offset = 80, limit = 3)
+
+        assertEquals(listOf(validUuid1, "8b90726c-f093-4a3d-83cf-3ca85722de48"),
+            page.stations.map(RadioStation::stationUuid))
+        assertEquals(83, page.nextOffset)
+        assertTrue(page.hasMore)
+    }
+
+    @Test
     fun globalRecentHistoryIsIsolatedFromDomesticAndKeepsNoStreamUrls() {
         val global = RadioStation(
             stationUuid = validUuid1,

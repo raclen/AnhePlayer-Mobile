@@ -28,6 +28,7 @@ data class RadioStation(
     @SerialName("clickcount") val clickCount: Int = 0,
     @SerialName("lastcheckok") val lastCheckOk: Int = 1,
     val requiresStreamLookup: Boolean = false,
+    val state: String? = null,
 ) {
     val playUrl: String
         get() = urlResolved.trim().ifBlank { url.trim() }

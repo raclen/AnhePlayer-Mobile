@@ -122,4 +122,63 @@ data class MultiQueueObject(
         queue.clear()
         queue.addAll(mediaList)
     }
+
+    /**
+     * 按播放器显示顺序批量移除队列项。无效索引、空集合或移除全部条目时不修改队列。
+     * 当前项仍保留时继续其断点；当前项被移除时选紧随其后的存留项，否则选前一项并重置断点。
+     */
+    fun removeSongsAtDisplayIndices(indices: Set<Int>): Boolean {
+        if (indices.isEmpty() || indices.size >= queue.size || indices.any { it !in queue.indices }) return false
+
+        validateQueuePos()
+        // 随机序号必须能唯一映射到显示位置；损坏的旧队列不在这里猜测顺序。
+        if (shuffled && queue.map { it.shuffleIndex }.sorted() != queue.indices.toList()) return false
+        val displayOrder = getCurrentQueueShuffled().toList()
+        if (displayOrder.size != queue.size) return false
+
+        val currentDisplayIndex = getQueuePosShuffled()
+        val currentUnderlyingIndex = queuePos
+        val currentRemoved = currentDisplayIndex in indices
+        val currentLastSongPos = lastSongPos
+        val displayToRetainedIndex = IntArray(displayOrder.size) { -1 }
+        var retainedCount = 0
+        for (displayIndex in displayOrder.indices) {
+            if (displayIndex !in indices) {
+                displayToRetainedIndex[displayIndex] = retainedCount++
+            }
+        }
+        val targetDisplayIndex = if (!currentRemoved) {
+            currentDisplayIndex
+        } else {
+            (currentDisplayIndex until displayOrder.size).firstOrNull { it !in indices }
+                ?: (currentDisplayIndex - 1 downTo 0).first { it !in indices }
+        }
+        val targetUnderlyingIndex = if (currentRemoved) {
+            if (shuffled) queue.indexOfFirst { it.shuffleIndex == targetDisplayIndex }
+            else targetDisplayIndex
+        } else {
+            currentUnderlyingIndex
+        }
+        if (targetUnderlyingIndex !in queue.indices) return false
+
+        // 单次压缩底层列表，既保留重复歌曲各自的队列位置，也压紧随机播放的显示序号。
+        val retained = ArrayList<MediaMetadata>(displayOrder.size - indices.size)
+        var newQueuePos = -1
+        var newUnderlyingIndex = 0
+        queue.forEachIndexed { underlyingIndex, song ->
+            val displayIndex = if (shuffled) song.shuffleIndex else underlyingIndex
+            if (displayIndex !in indices) {
+                song.shuffleIndex = displayToRetainedIndex[displayIndex]
+                if (underlyingIndex == targetUnderlyingIndex) newQueuePos = newUnderlyingIndex
+                retained.add(song)
+                newUnderlyingIndex++
+            }
+        }
+        if (newQueuePos !in retained.indices) return false
+        queue.clear()
+        queue.addAll(retained)
+        queuePos = newQueuePos
+        lastSongPos = if (currentRemoved) C.TIME_UNSET else currentLastSongPos
+        return true
+    }
 }

@@ -14,7 +14,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
@@ -70,7 +69,6 @@ import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.component.items.ListItem
 import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
-import com.dd3boh.outertune.ui.dialog.AddToQueueDialog
 import com.dd3boh.outertune.ui.dialog.ArtistDialog
 import com.dd3boh.outertune.ui.dialog.CoverMenuDialog
 import com.dd3boh.outertune.ui.dialog.DetailsDialog
@@ -104,7 +102,6 @@ fun SongMenu(
     val downloadUtil = LocalDownloadUtil.current
     val clipboardManager = LocalClipboard.current
     val playerConnection = LocalPlayerConnection.current ?: return
-    val queueBoard by playerConnection.queueBoard.collectAsState()
 
     val song = if (usePlayerMenuStyle) {
         database.song(originalSong.id).collectAsState(initial = originalSong).value ?: originalSong
@@ -122,9 +119,6 @@ fun SongMenu(
     val currentFormat = currentFormatState.value
 
     var showEditDialog by rememberSaveable {
-        mutableStateOf(false)
-    }
-    var showChooseQueueDialog by rememberSaveable {
         mutableStateOf(false)
     }
     var showChoosePlaylistDialog by rememberSaveable {
@@ -193,7 +187,7 @@ fun SongMenu(
     val canManageCover = song.song.localPath != null
     // 本地操作的数量会随专辑、音乐人以及入口变化；在线菜单沿用自适应列数。
     val localActionCount = if (song.song.isLocal) {
-        7 + listOf(browseArtists.isNotEmpty(), albumRoute != null, playlistSong != null, event != null, canManageCover).count { it }
+        6 + listOf(browseArtists.isNotEmpty(), albumRoute != null, playlistSong != null, event != null, canManageCover).count { it }
     } else null
     val actions = SongMenuActions().apply {
         action(
@@ -220,12 +214,6 @@ fun SongMenu(
             title = R.string.edit
         ) {
             showEditDialog = true
-        }
-        action(
-            icon = Icons.AutoMirrored.Rounded.QueueMusic,
-            title = R.string.add_to_queue
-        ) {
-            showChooseQueueDialog = true
         }
         action(
             icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
@@ -401,23 +389,6 @@ fun SongMenu(
                 database.query {
                     update(song.song.copy(title = title))
                 }
-            }
-        )
-    }
-
-    if (showChooseQueueDialog) {
-        AddToQueueDialog(
-            onAdd = { queueName ->
-                val q = queueBoard.addQueue(
-                    queueName, listOf(song.toMediaMetadata()),
-                    forceInsert = true, delta = false
-                )
-                q?.let {
-                    queueBoard.setCurrQueue(it)
-                }
-            },
-            onDismiss = {
-                showChooseQueueDialog = false
             }
         )
     }

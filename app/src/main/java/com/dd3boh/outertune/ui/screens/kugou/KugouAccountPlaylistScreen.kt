@@ -1,5 +1,6 @@
 package com.dd3boh.outertune.ui.screens.kugou
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -16,6 +17,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.List
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shuffle
@@ -27,17 +31,33 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.fastForEachReversed
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
+import com.dd3boh.outertune.LocalDatabase
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
+import com.dd3boh.outertune.ui.component.AdaptiveTopBarIconButton
+import com.dd3boh.outertune.ui.component.BatchSelectionAction
+import com.dd3boh.outertune.ui.component.BatchSelectionBottomBar
+import com.dd3boh.outertune.ui.component.BatchSelectionTopBar
+import com.dd3boh.outertune.ui.component.BatchSelectionTriggerIconButton
+import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
 import com.dd3boh.outertune.source.kugou.KugouAccountStatus
 import com.dd3boh.outertune.source.kugou.KugouConcept
 import com.dd3boh.outertune.ui.screens.online.SaltSoftBadge
@@ -58,11 +78,38 @@ fun KugouAccountPlaylistScreen(
     scrollBehavior: TopAppBarScrollBehavior,
     viewModel: KugouAccountPlaylistViewModel = hiltViewModel(),
 ) {
+    val database = LocalDatabase.current
     val state by viewModel.state.collectAsState()
     val account by KugouConcept.accountState.collectAsState()
     val active = account.status == KugouAccountStatus.SIGNED_IN && viewModel.canPlay()
     val playback = rememberKugouPlayback(navController)
     val listState = rememberLazyListState()
+    var inSelectMode by rememberSaveable { mutableStateOf(false) }
+    val selection = rememberSaveable(
+        saver = listSaver<MutableList<String>, String>(
+            save = { it.toList() },
+            restore = { it.toMutableStateList() }
+        )
+    ) { mutableStateListOf() }
+    val onExitSelectionMode = {
+        inSelectMode = false
+        selection.clear()
+    }
+    if (inSelectMode) {
+        BackHandler(onBack = onExitSelectionMode)
+    }
+    var showChoosePlaylistDialog by rememberSaveable { mutableStateOf(false) }
+
+    val distinctSongs = remember(state.songs) { state.songs.distinctBy { it.id } }
+    val songsById = remember(distinctSongs) { distinctSongs.associateBy { it.id } }
+    val selectedSongs = selection.mapNotNull { songsById[it] }
+    LaunchedEffect(songsById, active) {
+        selection.fastForEachReversed { songId ->
+            if (songsById[songId] == null) selection.remove(songId)
+        }
+        if ((!active || distinctSongs.isEmpty()) && inSelectMode) inSelectMode = false
+    }
+
     val title = if (active) state.playlist?.title ?: "我的歌单" else "我的歌单"
     val playAll = { viewModel.playAll { songs -> playback(songs, 0, title, canPlay = viewModel::canPlay) } }
     val playShuffled = { viewModel.playAll { songs -> playback(songs.shuffled(), 0, "$title（随机）", canPlay = viewModel::canPlay) } }
@@ -72,7 +119,83 @@ fun KugouAccountPlaylistScreen(
         onLoadMore = viewModel::loadMore,
     )
     CancelOnKugouPageStop { viewModel.cancelLoading(); playback.cancel() }
-    KugouScreenFrame(title, navController, scrollBehavior) {
+    KugouScreenFrame(
+        title = title,
+        navController = navController,
+        scrollBehavior = scrollBehavior,
+        actions = { isGlass, backdrop ->
+            if (active && !inSelectMode && distinctSongs.isNotEmpty()) {
+                AdaptiveTopBarIconButton(
+                    isGlass = isGlass,
+                    backdrop = backdrop,
+                    onClick = { inSelectMode = true },
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.List, contentDescription = "批量选中")
+                }
+            }
+        },
+        overlay = { screenBackdrop ->
+            val allSelected = distinctSongs.isNotEmpty() && selection.size >= distinctSongs.size
+            BatchSelectionTopBar(
+                visible = inSelectMode && active,
+                selectedCount = selection.size,
+                totalCount = distinctSongs.size,
+                onToggleSelectAll = {
+                    if (allSelected) {
+                        selection.clear()
+                    } else {
+                        selection.clear()
+                        selection.addAll(distinctSongs.map { it.id })
+                    }
+                },
+                onDismiss = onExitSelectionMode,
+                backdrop = screenBackdrop,
+            )
+            val hasSelection = selectedSongs.isNotEmpty()
+            BatchSelectionBottomBar(
+                visible = inSelectMode && active,
+                backdrop = screenBackdrop,
+                actions = listOf(
+                    BatchSelectionAction(
+                        icon = Icons.Rounded.Add,
+                        label = "添加到歌单",
+                        enabled = hasSelection,
+                        onClick = { showChoosePlaylistDialog = true },
+                    ),
+                    BatchSelectionAction(
+                        icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                        label = "播放选中队列",
+                        enabled = hasSelection,
+                        onClick = {
+                            if (selectedSongs.isNotEmpty()) {
+                                viewModel.cancelAll()
+                                playback(selectedSongs, 0, "$title（已选）", canPlay = viewModel::canPlay)
+                                onExitSelectionMode()
+                            }
+                        },
+                    ),
+                ),
+            )
+            if (showChoosePlaylistDialog) {
+                val songIds = selectedSongs.map { it.id }
+                if (songIds.isEmpty()) {
+                    showChoosePlaylistDialog = false
+                } else {
+                    AddToPlaylistDialog(
+                        navController = navController,
+                        songIds = songIds,
+                        onPreAdd = {
+                            selectedSongs.forEach { song ->
+                                database.insert(song)
+                            }
+                            emptyList()
+                        },
+                        onDismiss = { showChoosePlaylistDialog = false },
+                    )
+                }
+            }
+        },
+    ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             if (!active) {
                 Column(Modifier.fillMaxSize().padding(top = 16.dp)) {
@@ -180,14 +303,30 @@ fun KugouAccountPlaylistScreen(
                     }
                 }
                 val songs: @Composable (PaddingValues, Boolean) -> Unit = { padding, includeHeader ->
-                    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = padding) {
+                    val adjustedPadding = PaddingValues(
+                        start = padding.calculateLeftPadding(androidx.compose.ui.platform.LocalLayoutDirection.current),
+                        end = padding.calculateRightPadding(androidx.compose.ui.platform.LocalLayoutDirection.current),
+                        top = padding.calculateTopPadding() + if (inSelectMode) 52.dp else 0.dp,
+                        bottom = padding.calculateBottomPadding() + if (inSelectMode) 84.dp else 0.dp,
+                    )
+                    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = adjustedPadding) {
                         if (includeHeader) item("header") { header(false) }
                         if (state.songs.isNotEmpty()) {
                             item("songs_heading") {
-                                SaltSectionTitle(
-                                    title = "歌曲列表 (${state.songs.size}${if (state.pagination.hasMore) "+" else ""})",
-                                    modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp),
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                                ) {
+                                    SaltSectionTitle(
+                                        title = "歌曲列表 (${state.songs.size}${if (state.pagination.hasMore) "+" else ""})",
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    if (!inSelectMode) {
+                                        BatchSelectionTriggerIconButton(onClick = { inSelectMode = true })
+                                    }
+                                }
                             }
                         }
                         // 条目索引是歌单顺序身份，同一首歌重复出现时也不会产生 Compose key 冲突。
@@ -200,6 +339,22 @@ fun KugouAccountPlaylistScreen(
                                     playback(state.songs, index, "$title（已加载列表）", canPlay = viewModel::canPlay)
                                 },
                                 trackNumber = index + 1,
+                                inSelectMode = inSelectMode,
+                                isSelected = song.id in selection,
+                                onSelectedChange = { selected ->
+                                    inSelectMode = true
+                                    if (selected) {
+                                        if (!selection.contains(song.id)) selection.add(song.id)
+                                    } else {
+                                        selection.remove(song.id)
+                                    }
+                                },
+                                onLongClick = {
+                                    if (!inSelectMode) {
+                                        inSelectMode = true
+                                        if (!selection.contains(song.id)) selection.add(song.id)
+                                    }
+                                },
                             )
                         }
                         if (state.pagination.page > 0 && state.songs.isEmpty() && !state.loading && state.error == null) {
@@ -213,7 +368,13 @@ fun KugouAccountPlaylistScreen(
                     leftWeight = 0.36f,
                     leftContent = { header(true) },
                     rightContent = { songs(it, false) },
-                ) else songs(kugouContentPadding(), true)
+                ) else songs(
+                    kugouContentPadding(
+                        extraTop = if (inSelectMode) 52.dp else 0.dp,
+                        extraBottom = if (inSelectMode) 84.dp else 0.dp,
+                    ),
+                    true,
+                )
             }
         }
     }

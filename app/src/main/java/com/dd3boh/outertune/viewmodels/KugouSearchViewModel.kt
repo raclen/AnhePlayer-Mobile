@@ -14,6 +14,7 @@ import com.dd3boh.outertune.source.kugou.KugouConcept
 import com.dd3boh.outertune.source.kugou.KugouSearchType
 import com.dd3boh.outertune.utils.dataStore
 import com.dd3boh.outertune.utils.get
+import com.dd3boh.outertune.utils.hiddenSongsFlow
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -94,8 +95,11 @@ class KugouSearchViewModel @Inject constructor(
                 database.searchSongsAllLocal(keyword, 30),
                 database.searchLocalArtistSongs(keyword, 30),
                 database.searchLocalAlbumSongs(keyword, 30),
-            ) { titleMatches, artistMatches, albumMatches ->
-                (titleMatches + artistMatches + albumMatches).distinctBy { it.id }.take(30).map { it.toMediaMetadata() }
+                context.hiddenSongsFlow(),
+            ) { titleMatches, artistMatches, albumMatches, hiddenState ->
+                hiddenState.filterVisible((titleMatches + artistMatches + albumMatches).distinctBy { it.id })
+                    .take(30)
+                    .map { it.toMediaMetadata() }
             }.collect { songs ->
                 if (request == generation) mutableState.update { it.copy(localSongs = songs) }
             }

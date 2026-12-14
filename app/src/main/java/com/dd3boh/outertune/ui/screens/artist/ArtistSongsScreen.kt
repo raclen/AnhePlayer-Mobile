@@ -16,6 +16,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -29,6 +31,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -41,7 +44,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
-import com.dd3boh.outertune.LocalMenuState
+import com.dd3boh.outertune.LocalDatabase
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.LocalSnackbarHostState
@@ -57,12 +60,15 @@ import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.ui.component.AdaptiveGlassBackdropBox
 import com.dd3boh.outertune.ui.component.AdaptiveTopBar
-import com.dd3boh.outertune.ui.component.FloatingFooter
+import com.dd3boh.outertune.ui.component.BatchSelectionAction
+import com.dd3boh.outertune.ui.component.BatchSelectionBottomBar
+import com.dd3boh.outertune.ui.component.BatchSelectionTopBar
+import com.dd3boh.outertune.ui.component.BatchSelectionTriggerIconButton
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
-import com.dd3boh.outertune.ui.component.SelectHeader
 import com.dd3boh.outertune.ui.component.SortHeader
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.component.items.SongListItem
+import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
 import com.dd3boh.outertune.ui.menu.ActionDropdown
 import com.dd3boh.outertune.ui.menu.DropdownItem
 import com.dd3boh.outertune.ui.utils.adaptiveListColumns
@@ -81,7 +87,7 @@ fun ArtistSongsScreen(
     viewModel: ArtistSongsViewModel = hiltViewModel(),
 ) {
     val density = LocalDensity.current
-    val menuState = LocalMenuState.current
+    val database = LocalDatabase.current
     val playerConnection = LocalPlayerConnection.current ?: return
 
     val (sortType, onSortTypeChange) = rememberEnumPreference(ArtistSongSortTypeKey, ArtistSongSortType.CREATE_DATE)
@@ -110,6 +116,8 @@ fun ArtistSongsScreen(
         BackHandler(onBack = onExitSelectionMode)
     }
 
+    var showChoosePlaylistDialog by rememberSaveable { mutableStateOf(false) }
+
     val snackbarHostState = LocalSnackbarHostState.current
 
     BoxWithConstraints(
@@ -127,21 +135,74 @@ fun ArtistSongsScreen(
                     scrollBehavior = scrollBehavior,
                 )
 
-                FloatingFooter(inSelectMode) {
-                    SelectHeader(
-                        navController = navController,
-                        selectedItems = selection.mapNotNull { songId ->
-                            songs.find { it.id == songId }
-                        }.map { it.toMediaMetadata() },
-                        totalItemCount = songs.size,
-                        onSelectAll = {
+                val songsById = remember(songs) { songs.associateBy { it.id } }
+                val selectedSongs = selection.mapNotNull { songsById[it] }
+                val allSelected = songs.isNotEmpty() && selection.size >= songs.size
+
+                BatchSelectionTopBar(
+                    visible = inSelectMode,
+                    selectedCount = selection.size,
+                    totalCount = songs.size,
+                    onToggleSelectAll = {
+                        if (allSelected) {
+                            selection.clear()
+                        } else {
                             selection.clear()
                             selection.addAll(songs.map { it.id })
-                        },
-                        onDeselectAll = { selection.clear() },
-                        menuState = menuState,
-                        onDismiss = onExitSelectionMode
-                    )
+                        }
+                    },
+                    onDismiss = onExitSelectionMode,
+                    backdrop = screenBackdrop,
+                )
+
+                val hasSelection = selectedSongs.isNotEmpty()
+                BatchSelectionBottomBar(
+                    visible = inSelectMode,
+                    backdrop = screenBackdrop,
+                    actions = listOf(
+                        BatchSelectionAction(
+                            icon = Icons.Rounded.Add,
+                            label = "添加到歌单",
+                            enabled = hasSelection,
+                            onClick = { showChoosePlaylistDialog = true },
+                        ),
+                        BatchSelectionAction(
+                            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                            label = "播放选中队列",
+                            enabled = hasSelection,
+                            onClick = {
+                                val items = selectedSongs.map { it.toMediaMetadata() }
+                                if (items.isNotEmpty()) {
+                                    playerConnection.playQueue(
+                                        ListQueue(
+                                            title = "选中队列",
+                                            items = items,
+                                        )
+                                    )
+                                    onExitSelectionMode()
+                                }
+                            },
+                        ),
+                    ),
+                )
+
+                if (showChoosePlaylistDialog) {
+                    val songIds = selectedSongs.map { it.id }
+                    if (songIds.isEmpty()) {
+                        showChoosePlaylistDialog = false
+                    } else {
+                        AddToPlaylistDialog(
+                            navController = navController,
+                            songIds = songIds,
+                            onPreAdd = {
+                                selectedSongs.forEach { song ->
+                                    database.insert(song.toMediaMetadata())
+                                }
+                                emptyList()
+                            },
+                            onDismiss = { showChoosePlaylistDialog = false },
+                        )
+                    }
                 }
                 SnackbarHost(
                     hostState = snackbarHostState,
@@ -154,7 +215,10 @@ fun ArtistSongsScreen(
             LazyColumn(
                 state = lazyListState,
                 contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues(),
-                modifier = Modifier.padding(bottom = if (inSelectMode) 64.dp else 0.dp)
+                modifier = Modifier.padding(
+                    top = if (inSelectMode) 52.dp else 0.dp,
+                    bottom = if (inSelectMode) 84.dp else 0.dp,
+                )
             ) {
                 item(
                     key = "header",
@@ -187,6 +251,9 @@ fun ArtistSongsScreen(
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.secondary
                             )
+                            if (!inSelectMode && songs.isNotEmpty()) {
+                                BatchSelectionTriggerIconButton(onClick = { inSelectMode = true })
+                            }
                             Spacer(Modifier.width(4.dp))
                             ActionDropdown(
                                 actions = listOf(
@@ -235,6 +302,7 @@ fun ArtistSongsScreen(
                             }
                         },
                         swipeEnabled = swipeEnabled,
+                        useCircleSelection = true,
 
                         thumbnailSize = thumbnailSize,
                         onPlay = {

@@ -1,5 +1,6 @@
 package com.dd3boh.outertune.ui.screens.search
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +21,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.List
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -32,10 +36,17 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -48,9 +59,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.fastForEachReversed
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
 import coil3.compose.AsyncImage
+import com.dd3boh.outertune.LocalDatabase
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.LocalSnackbarHostState
@@ -61,7 +74,13 @@ import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.ui.component.AdaptiveGlassBackdropBox
 import com.dd3boh.outertune.ui.component.AdaptiveTopBar
+import com.dd3boh.outertune.ui.component.AdaptiveTopBarIconButton
+import com.dd3boh.outertune.ui.component.BatchSelectionAction
+import com.dd3boh.outertune.ui.component.BatchSelectionBottomBar
+import com.dd3boh.outertune.ui.component.BatchSelectionTopBar
+import com.dd3boh.outertune.ui.component.BatchSelectionTriggerIconButton
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
+import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
 import com.dd3boh.outertune.ui.screens.Screens
 import com.dd3boh.outertune.ui.screens.online.MusicZoneEmptyCard
 import com.dd3boh.outertune.ui.screens.online.MusicZoneErrorRow
@@ -90,11 +109,53 @@ fun OnlinePlaylistScreen(
 ) {
     val state = viewModel.state.collectAsState().value
     val displayTitle = state.accountTitle.ifBlank { viewModel.title }
+    val database = LocalDatabase.current
     val playerConnection = LocalPlayerConnection.current ?: return
     val activeMetadata by playerConnection.mediaMetadata.collectAsState()
     val isPlaying by playerConnection.isPlaying.collectAsState()
     val swipeEnabled by rememberPreference(SwipeToQueueKey, true)
     val snackbarHostState = LocalSnackbarHostState.current
+
+    var inSelectMode by rememberSaveable { mutableStateOf(false) }
+    val selection = rememberSaveable(
+        saver = listSaver<MutableList<String>, String>(
+            save = { it.toList() },
+            restore = { it.toMutableStateList() }
+        )
+    ) { mutableStateListOf() }
+    val onExitSelectionMode = {
+        inSelectMode = false
+        selection.clear()
+    }
+    if (inSelectMode) {
+        BackHandler(onBack = onExitSelectionMode)
+    }
+
+    var showChoosePlaylistDialog by rememberSaveable { mutableStateOf(false) }
+
+    val distinctSongs = remember(state.songs) { state.songs.distinctBy { it.id } }
+    val songsById = remember(distinctSongs) { distinctSongs.associateBy { it.id } }
+    val selectedSongs = selection.mapNotNull { songsById[it] }
+    val selectedSongIds = remember(selection.toList()) { selection.toSet() }
+    val onToggleSong: (String, Boolean) -> Unit = { songId, selected ->
+        inSelectMode = true
+        if (selected) {
+            if (!selection.contains(songId)) selection.add(songId)
+        } else {
+            selection.remove(songId)
+        }
+    }
+
+    LaunchedEffect(songsById) {
+        selection.fastForEachReversed { songId ->
+            if (songsById[songId] == null) {
+                selection.remove(songId)
+            }
+        }
+        if (distinctSongs.isEmpty() && inSelectMode) {
+            inSelectMode = false
+        }
+    }
     val play: (Int) -> Unit = { index ->
         if (index in state.songs.indices) playerConnection.playQueue(
             ListQueue(
@@ -155,7 +216,84 @@ fun OnlinePlaylistScreen(
                     barHeight = barHeight,
                     scrollBehavior = scrollBehavior,
                     onBackLongClick = null,
+                    actions = { isGlass, backdrop ->
+                        if (!inSelectMode && distinctSongs.isNotEmpty()) {
+                            AdaptiveTopBarIconButton(
+                                isGlass = isGlass,
+                                backdrop = backdrop,
+                                onClick = { inSelectMode = true },
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.List,
+                                    contentDescription = "批量选中",
+                                )
+                            }
+                        }
+                    },
                 )
+                val allSelected = distinctSongs.isNotEmpty() && selection.size >= distinctSongs.size
+                BatchSelectionTopBar(
+                    visible = inSelectMode,
+                    selectedCount = selection.size,
+                    totalCount = distinctSongs.size,
+                    onToggleSelectAll = {
+                        if (allSelected) {
+                            selection.clear()
+                        } else {
+                            selection.clear()
+                            selection.addAll(distinctSongs.map { it.id })
+                        }
+                    },
+                    onDismiss = onExitSelectionMode,
+                    backdrop = screenBackdrop,
+                )
+                val hasSelection = selectedSongs.isNotEmpty()
+                BatchSelectionBottomBar(
+                    visible = inSelectMode,
+                    backdrop = screenBackdrop,
+                    actions = listOf(
+                        BatchSelectionAction(
+                            icon = Icons.Rounded.Add,
+                            label = "添加到歌单",
+                            enabled = hasSelection,
+                            onClick = { showChoosePlaylistDialog = true },
+                        ),
+                        BatchSelectionAction(
+                            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                            label = "播放选中队列",
+                            enabled = hasSelection,
+                            onClick = {
+                                if (selectedSongs.isNotEmpty()) {
+                                    playerConnection.playQueue(
+                                        ListQueue(
+                                            title = "$displayTitle（已选）",
+                                            items = selectedSongs,
+                                        )
+                                    )
+                                    onExitSelectionMode()
+                                }
+                            },
+                        ),
+                    ),
+                )
+                if (showChoosePlaylistDialog) {
+                    val songIds = selectedSongs.map { it.id }
+                    if (songIds.isEmpty()) {
+                        showChoosePlaylistDialog = false
+                    } else {
+                        AddToPlaylistDialog(
+                            navController = navController,
+                            songIds = songIds,
+                            onPreAdd = {
+                                selectedSongs.forEach { song ->
+                                    database.insert(song)
+                                }
+                                emptyList()
+                            },
+                            onDismiss = { showChoosePlaylistDialog = false },
+                        )
+                    }
+                }
                 SnackbarHost(
                     hostState = snackbarHostState,
                     modifier = Modifier
@@ -173,6 +311,10 @@ fun OnlinePlaylistScreen(
                     activeId = activeMetadata?.id,
                     isPlaying = isPlaying,
                     swipeEnabled = swipeEnabled,
+                    inSelectMode = inSelectMode,
+                    selectedSongIds = selectedSongIds,
+                    onEnterSelectMode = { inSelectMode = true },
+                    onToggleSong = onToggleSong,
                     onSelectSong = { index ->
                         if (activeMetadata?.id == state.songs[index].id) playerConnection.player.togglePlayPause()
                         else play(index)
@@ -190,6 +332,10 @@ fun OnlinePlaylistScreen(
                     activeId = activeMetadata?.id,
                     isPlaying = isPlaying,
                     swipeEnabled = swipeEnabled,
+                    inSelectMode = inSelectMode,
+                    selectedSongIds = selectedSongIds,
+                    onEnterSelectMode = { inSelectMode = true },
+                    onToggleSong = onToggleSong,
                     onPlayAll = playAll,
                     onSelectSong = { index ->
                         if (activeMetadata?.id == state.songs[index].id) playerConnection.player.togglePlayPause()
@@ -211,6 +357,10 @@ private fun AccountPlaylistContent(
     activeId: String?,
     isPlaying: Boolean,
     swipeEnabled: Boolean,
+    inSelectMode: Boolean = false,
+    selectedSongIds: Set<String> = emptySet(),
+    onEnterSelectMode: () -> Unit = {},
+    onToggleSong: (String, Boolean) -> Unit = { _, _ -> },
     onSelectSong: (Int) -> Unit,
     onPlayAll: () -> Unit,
     onShufflePlay: () -> Unit,
@@ -351,8 +501,8 @@ private fun AccountPlaylistContent(
         val padded = PaddingValues(
             start = contentPadding.calculateStartPadding(direction) + 12.dp,
             end = contentPadding.calculateEndPadding(direction) + 12.dp,
-            top = contentPadding.calculateTopPadding() + 8.dp,
-            bottom = contentPadding.calculateBottomPadding() + 16.dp,
+            top = contentPadding.calculateTopPadding() + if (inSelectMode) 52.dp else 8.dp,
+            bottom = contentPadding.calculateBottomPadding() + if (inSelectMode) 84.dp else 16.dp,
         )
         Box(Modifier.fillMaxSize()) {
             LazyColumn(
@@ -367,10 +517,20 @@ private fun AccountPlaylistContent(
                 }
                 if (state.songs.isNotEmpty()) {
                     item(key = "songs_heading") {
-                        SaltSectionTitle(
-                            title = "歌曲列表 (${state.songs.size}${if (state.hasMore) "+" else ""})",
-                            modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp, bottom = 4.dp),
+                        ) {
+                            SaltSectionTitle(
+                                title = "歌曲列表 (${state.songs.size}${if (state.hasMore) "+" else ""})",
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (!inSelectMode) {
+                                BatchSelectionTriggerIconButton(onClick = onEnterSelectMode)
+                            }
+                        }
                     }
                 }
                 itemsIndexed(state.songs, key = { index, _ -> index }) { index, song ->
@@ -391,6 +551,15 @@ private fun AccountPlaylistContent(
                         swipeEnabled = swipeEnabled,
                         snackbarHostState = snackbarHostState,
                         index = index + 1,
+                        inSelectMode = inSelectMode,
+                        isSelected = song.id in selectedSongIds,
+                        onSelectedChange = { selected -> onToggleSong(song.id, selected) },
+                        onLongClick = {
+                            if (!inSelectMode) {
+                                onEnterSelectMode()
+                                onToggleSong(song.id, true)
+                            }
+                        },
                         onClick = { onSelectSong(index) },
                     )
                 }

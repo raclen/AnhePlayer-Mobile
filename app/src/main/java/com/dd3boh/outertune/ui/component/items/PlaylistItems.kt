@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
@@ -45,6 +46,7 @@ import com.dd3boh.outertune.constants.ListThumbnailSize
 import com.dd3boh.outertune.constants.ThumbnailCornerRadius
 import com.dd3boh.outertune.db.entities.Playlist
 import com.dd3boh.outertune.db.entities.PlaylistEntity
+import com.dd3boh.outertune.ui.component.CircleSelectionIndicator
 import com.dd3boh.outertune.ui.component.items.Icon.PlaylistIcon
 import com.dd3boh.outertune.ui.utils.getNSongsString
 import com.dd3boh.outertune.utils.getThumbnailModel
@@ -119,6 +121,7 @@ fun PlaylistListItem(
     playlist: Playlist,
     modifier: Modifier = Modifier,
     showBadges: Boolean = false,
+    isSelected: Boolean = false,
     trailingContent: @Composable RowScope.() -> Unit = {},
 ) = ListItem(
     title = playlist.playlist.name,
@@ -164,6 +167,7 @@ fun PlaylistListItem(
             thumbnails = playlist.thumbnails,
         )
     },
+    isSelected = isSelected,
     trailingContent = trailingContent,
     modifier = modifier
 )
@@ -173,6 +177,9 @@ fun PlaylistGridItem(
     playlist: Playlist,
     modifier: Modifier = Modifier,
     fillMaxWidth: Boolean = false,
+    inSelectMode: Boolean = false,
+    isSelected: Boolean = false,
+    onSelectedChange: (Boolean) -> Unit = {},
 ) = GridItem(
     title = playlist.playlist.name,
     subtitle =
@@ -194,13 +201,28 @@ fun PlaylistGridItem(
     },
     thumbnailContent = {
         val width = maxWidth
-        PlaylistThumbnail(
-            playlist = playlist.playlist,
-            thumbnails = playlist.thumbnails,
-            size = width,
-            iconPadding = width / 6,
-            iconTint = LocalContentColor.current.copy(alpha = 0.8f),
-        )
+        Box(modifier = Modifier.fillMaxSize()) {
+            PlaylistThumbnail(
+                playlist = playlist.playlist,
+                thumbnails = playlist.thumbnails,
+                size = width,
+                iconPadding = width / 6,
+                iconTint = LocalContentColor.current.copy(alpha = 0.8f),
+            )
+            if (inSelectMode) {
+                CircleSelectionIndicator(
+                    isSelected = isSelected,
+                    onToggle = { onSelectedChange(!isSelected) },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .background(
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                            shape = CircleShape,
+                        ),
+                )
+            }
+        }
     },
     fillMaxWidth = fillMaxWidth,
     modifier = modifier

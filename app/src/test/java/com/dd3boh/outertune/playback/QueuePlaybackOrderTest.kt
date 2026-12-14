@@ -269,6 +269,66 @@ class QueuePlaybackOrderTest {
         assertEquals(listOf("s1", "s2"), fallback.map { it.id })
     }
 
+    @Test fun `batch removal preserves repeated entries and current playback position`() {
+        val entries = listOf(song("same"), song("x"), song("same"), song("y"))
+        val q = MultiQueueObject(
+            1, "queue", entries.mapIndexed { index, item -> item.copy(shuffleIndex = index) }.toMutableList(),
+            queuePos = 2, lastSongPos = 42_000L, index = 0,
+        )
+
+        assertTrue(q.removeSongsAtDisplayIndices(setOf(0, 3)))
+
+        assertEquals(listOf("x", "same"), q.getCurrentQueueShuffled().map { it.id })
+        assertEquals("same", q.getCurrentSong()?.id)
+        assertEquals(1, q.getQueuePosShuffled())
+        assertEquals(42_000L, q.lastSongPos)
+        assertEquals((0..1).toList(), q.getCurrentQueueShuffled().map { it.shuffleIndex })
+    }
+
+    @Test fun `shuffled batch removal compacts display order and chooses next surviving current item`() {
+        // 底层顺序与随机后的显示顺序不同，且歌曲 ID 有重复。
+        val entries = listOf(
+            song("a").copy(shuffleIndex = 2),
+            song("b").copy(shuffleIndex = 0),
+            song("a").copy(shuffleIndex = 3),
+            song("c").copy(shuffleIndex = 1),
+        )
+        val q = MultiQueueObject(1, "queue", entries.toMutableList(), shuffled = true, queuePos = 3,
+            lastSongPos = 15_000L, index = 0)
+
+        assertTrue(q.removeSongsAtDisplayIndices(setOf(1, 2)))
+
+        assertEquals(listOf("b", "a"), q.getCurrentQueueShuffled().map { it.id })
+        assertEquals("a", q.getCurrentSong()?.id)
+        assertEquals(1, q.getQueuePosShuffled())
+        assertEquals(C.TIME_UNSET, q.lastSongPos)
+        assertEquals((0..1).toList(), q.getCurrentQueueShuffled().map { it.shuffleIndex })
+    }
+
+    @Test fun `batch removal rejects invalid empty and full selections without mutation`() {
+        val q = queue(song("a"), song("b"), start = 1)
+        val before = q.getCurrentQueueShuffled().map { it.id }
+
+        assertFalse(q.removeSongsAtDisplayIndices(emptySet()))
+        assertFalse(q.removeSongsAtDisplayIndices(setOf(-1)))
+        assertFalse(q.removeSongsAtDisplayIndices(setOf(2)))
+        assertFalse(q.removeSongsAtDisplayIndices(setOf(0, 1)))
+
+        assertEquals(before, q.getCurrentQueueShuffled().map { it.id })
+        assertEquals(1, q.getQueuePosShuffled())
+        assertEquals("b", q.getCurrentSong()?.id)
+    }
+
+    @Test fun `batch removal can remove all entries after retaining a valid fallback current item`() {
+        val q = queue(song("a"), song("b"), song("c"), start = 2)
+
+        assertTrue(q.removeSongsAtDisplayIndices(setOf(2, 1)))
+
+        assertEquals(listOf("a"), q.getCurrentQueueShuffled().map { it.id })
+        assertEquals("a", q.getCurrentSong()?.id)
+        assertEquals(C.TIME_UNSET, q.lastSongPos)
+    }
+
     private fun song(id: String) = MediaMetadata(id, id, emptyList(), 180, genre = null)
 
     private fun queue(vararg items: MediaMetadata, start: Int) =

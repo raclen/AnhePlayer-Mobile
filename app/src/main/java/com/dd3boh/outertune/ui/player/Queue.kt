@@ -43,6 +43,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material3.Icon
@@ -51,6 +52,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -99,6 +101,10 @@ import com.dd3boh.outertune.ui.component.BottomSheet
 import com.dd3boh.outertune.ui.component.BottomSheetState
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.dialog.DefaultDialog
+import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
+import com.dd3boh.outertune.ui.dialog.AddToQueueDialog
+import com.dd3boh.outertune.ui.dialog.QueueHistoryDialog
+import com.dd3boh.outertune.db.entities.Playlist
 import com.dd3boh.outertune.ui.menu.PlayerMenu
 import com.dd3boh.outertune.ui.theme.AppStyle
 import com.dd3boh.outertune.ui.utils.fadingEdge
@@ -275,19 +281,27 @@ fun BoxScope.QueueContent(
     val windowRows = remember { QueueWindowRows() }
     val lazySongsListState = rememberLazyListState()
     var showClearConfirm by remember { mutableStateOf(false) }
+    var showQueueHistory by remember { mutableStateOf(false) }
+    var showSelectedPlaylist by remember { mutableStateOf(false) }
+    var showSelectedQueue by remember { mutableStateOf(false) }
+    var selectedRowKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val currentQueueId = qb.getCurrentQueue()?.id
 
-    LaunchedEffect(queueWindows, fallbackQueue) {
-        if (fallbackQueue != null) {
+    LaunchedEffect(fallbackQueue?.id, qb.removalRevision) {
+        if (fallbackQueue != null && queueWindows.isEmpty()) {
             mutableSongs.apply {
                 clear()
-                addAll(
-                    fallbackQueue.getCurrentQueueShuffled().mapIndexed { index, song ->
-                        QueueSongRow("${QueueRowKind.SNAPSHOT.prefix}${fallbackQueue.id}:$index", song)
-                    }
-                )
+                addAll(fallbackQueue.getCurrentQueueShuffled().mapIndexed { index, song ->
+                    QueueSongRow("${QueueRowKind.SNAPSHOT.prefix}${fallbackQueue.id}:$index", song)
+                })
             }
-            val index = fallbackQueue.getQueuePosShuffled()
-            AppLogManager.crashTrail.rows(QueueRowKind.SNAPSHOT, mutableSongs.size, index)
+        }
+    }
+    LaunchedEffect(currentQueueId) { selectedRowKeys = emptySet() }
+
+    LaunchedEffect(queueWindows) {
+        if (fallbackQueue != null) {
+            // 快照列表由 removalRevision 单独刷新，普通切歌不重置浏览位置。
             return@LaunchedEffect
         }
 
@@ -303,7 +317,6 @@ fun BoxScope.QueueContent(
         )
     }
 
-    val currentQueueId = qb.getCurrentQueue()?.id
     // 每次打开或切换队列只定位一次，等待列表就绪；删除、切歌不抢夺用户当前浏览位置。
     LaunchedEffect(currentQueueId, fallbackQueue?.id) {
         val index = snapshotFlow {
@@ -326,12 +339,10 @@ fun BoxScope.QueueContent(
         }
     }
 
-    fun clearAllQueues() {
-        qb.getAllQueues().forEach { qb.deleteQueue(it) }
-        playerConnection.player.clearMediaItems()
+    fun clearCurrentQueue() {
+        qb.getCurrentQueue()?.let(playerConnection.service::clearCurrentQueue)
         mutableSongs.clear()
-        queueState?.collapseSoft()
-        onTerminate.invoke()
+        selectedRowKeys = emptySet()
     }
 
     if (showClearConfirm) {
@@ -346,7 +357,7 @@ fun BoxScope.QueueContent(
                     onClick = {
                         showClearConfirm = false
                         haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                        clearAllQueues()
+                        clearCurrentQueue()
                     }
                 ) {
                     Text(
@@ -418,8 +429,23 @@ fun BoxScope.QueueContent(
                     contentColor = contentColor,
                     onLocateActive = ::scrollToActive,
                     onClearClick = { showClearConfirm = true },
+                    onHistoryClick = { showQueueHistory = true },
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
                 )
+
+                if (selectedRowKeys.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(pluralStringResource(R.plurals.n_selected, selectedRowKeys.size, selectedRowKeys.size), modifier = Modifier.weight(1f), maxLines = 1)
+                        TextButton(onClick = { selectedRowKeys = emptySet() }) { Text(stringResource(android.R.string.cancel), maxLines = 1) }
+                        TextButton(onClick = {
+                            selectedRowKeys = if (selectedRowKeys.size == mutableSongs.size) emptySet() else mutableSongs.map { it.key }.toSet()
+                        }) { Text(stringResource(if (selectedRowKeys.size == mutableSongs.size) R.string.queue_deselect_all else R.string.queue_select_all), maxLines = 1) }
+                    }
+                }
 
                 // 极简歌曲列表：仅保留标题、歌手-专辑、当前高亮底框与右侧移除按钮
                 if (mutableSongs.isEmpty()) {
@@ -460,9 +486,14 @@ fun BoxScope.QueueContent(
                             QueueTrackRow(
                                 song = row.song,
                                 isActive = isCurrent,
+                                isSelected = row.key in selectedRowKeys,
                                 darkSurface = darkSurface,
                                 contentColor = contentColor,
                                 onClick = {
+                                    if (selectedRowKeys.isNotEmpty()) {
+                                        selectedRowKeys = if (row.key in selectedRowKeys) selectedRowKeys - row.key else selectedRowKeys + row.key
+                                        return@QueueTrackRow
+                                    }
                                     coroutineScope.launch(Dispatchers.Main) {
                                         val index = mutableSongs.indexOfFirst { it.key == row.key }
                                         if (index !in mutableSongs.indices) return@launch
@@ -481,17 +512,10 @@ fun BoxScope.QueueContent(
                                     }
                                 },
                                 onLongClick = {
-                                    menuState.show(playerMenu = true) {
-                                        PlayerMenu(
-                                            mediaMetadata = row.song,
-                                            navController = navController,
-                                            playerBottomSheetState = playerState,
-                                            onDismiss = { menuState.dismiss() },
-                                        )
-                                    }
+                                    selectedRowKeys = selectedRowKeys + row.key
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 },
-                                onRemove = {
+                                onRemove = if (selectedRowKeys.isEmpty()) ({
                                     val target = mutableSongs.indexOfFirst { it.key == row.key }
                                     if (target !in mutableSongs.indices) return@QueueTrackRow
                                     val removed = if (fallbackQueue != null) {
@@ -507,13 +531,41 @@ fun BoxScope.QueueContent(
                                     if (removed) {
                                         mutableSongs.removeAt(target)
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        if (mutableSongs.isEmpty()) {
-                                            clearAllQueues()
-                                        }
+                                        if (mutableSongs.isEmpty()) clearCurrentQueue()
                                     }
-                                },
+                                }) else null,
                             )
                         }
+                    }
+                }
+
+                if (selectedRowKeys.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Bottom)).padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                    ) {
+                        TextButton(onClick = { selectedRowKeys = emptySet() }) { Text(stringResource(android.R.string.cancel)) }
+                        TextButton(onClick = {
+                            val indices = mutableSongs.mapIndexedNotNull { index, row -> index.takeIf { row.key in selectedRowKeys } }.toSet()
+                            val removed = if (indices.size == mutableSongs.size) {
+                                clearCurrentQueue()
+                                true
+                            } else if (isSnapshotMode) qb.removeSongs(fallbackQueue!!, indices)
+                            else playerConnection.service.removeCurrentQueueSongs(indices)
+                            if (removed) {
+                                if (isSnapshotMode && indices.size < mutableSongs.size) {
+                                    mutableSongs.apply {
+                                        clear()
+                                        addAll(fallbackQueue!!.getCurrentQueueShuffled().mapIndexed { index, song ->
+                                            QueueSongRow("${QueueRowKind.SNAPSHOT.prefix}${fallbackQueue.id}:$index", song)
+                                        })
+                                    }
+                                }
+                                selectedRowKeys = emptySet()
+                            }
+                        }) { Text(stringResource(R.string.queue_remove_selected), color = MaterialTheme.colorScheme.error) }
+                        TextButton(onClick = { showSelectedPlaylist = true }) { Text(stringResource(R.string.queue_add_selected_playlist)) }
+                        TextButton(onClick = { showSelectedQueue = true }) { Text(stringResource(R.string.queue_add_selected_queue)) }
                     }
                 }
 
@@ -537,6 +589,29 @@ fun BoxScope.QueueContent(
                 }
             }
         }
+    }
+
+    if (showQueueHistory) QueueHistoryDialog(onDismiss = { showQueueHistory = false })
+    if (showSelectedPlaylist) {
+        val selectedSongs = mutableSongs.filter { it.key in selectedRowKeys }.map { it.song }
+        AddToPlaylistDialog(
+            navController = navController,
+            songIds = selectedSongs.map { it.id },
+            onPreAdd = {
+                selectedSongs.forEach { song -> playerConnection.database.insert(song) }
+                emptyList()
+            },
+            onDismiss = { showSelectedPlaylist = false; selectedRowKeys = emptySet() },
+        )
+    }
+    if (showSelectedQueue) {
+        val selectedSongs = mutableSongs.filter { it.key in selectedRowKeys }.map { it.song }
+        AddToQueueDialog(
+            onAdd = { title ->
+                qb.addQueue(title, selectedSongs, forceInsert = true, delta = false)?.let { queue -> qb.setCurrQueue(queue) }
+            },
+            onDismiss = { showSelectedQueue = false; selectedRowKeys = emptySet() },
+        )
     }
 }
 
@@ -613,6 +688,7 @@ internal fun QueueHeaderBar(
     contentColor: Color,
     onLocateActive: () -> Unit,
     onClearClick: (() -> Unit)?,
+    onHistoryClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val currentDisplay = if (activeIndex in 0 until totalCount) activeIndex + 1 else 0
@@ -642,19 +718,24 @@ internal fun QueueHeaderBar(
             overflow = TextOverflow.Ellipsis,
         )
 
-        if (onClearClick != null) {
-            Text(
-                text = stringResource(R.string.queue_clear),
-                fontSize = 14.sp,
-                lineHeight = 18.sp,
-                fontWeight = FontWeight.Medium,
-                color = contentColor.copy(alpha = if (totalCount > 0) 0.86f else 0.35f),
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(enabled = totalCount > 0, onClick = onClearClick)
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-            )
+        Row(modifier = Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
+            if (onHistoryClick != null) {
+                IconButton(onClick = onHistoryClick, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Rounded.History, contentDescription = stringResource(R.string.queue_history), tint = contentColor)
+                }
+            }
+            if (onClearClick != null) {
+                Text(
+                    text = stringResource(R.string.queue_clear),
+                    fontSize = 14.sp,
+                    lineHeight = 18.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = contentColor.copy(alpha = if (totalCount > 0) 0.86f else 0.35f),
+                    modifier = Modifier.clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = totalCount > 0, onClick = onClearClick)
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                )
+            }
         }
     }
 }
@@ -663,6 +744,7 @@ internal fun QueueHeaderBar(
 internal fun QueueTrackRow(
     song: MediaMetadata,
     isActive: Boolean,
+    isSelected: Boolean = false,
     darkSurface: Boolean,
     contentColor: Color,
     onClick: () -> Unit,
@@ -689,7 +771,7 @@ internal fun QueueTrackRow(
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 2.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (isActive) activeBg else Color.Transparent)
+            .background(if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else if (isActive) activeBg else Color.Transparent)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,

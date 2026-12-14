@@ -139,7 +139,7 @@ internal object RadioBrowserClient {
                     station.lastCheckOk == 1 &&
                     isSafeStreamUrl(station.playUrl)
             }
-            .distinctBy(RadioStation::stationUuid)
+            .let(RadioStationDeduplicator::deduplicate)
         // 偏移量和末页判定必须依据原始条数，不能使用过滤、去重后的数量。
         val rawCount = rawStations.size.coerceAtMost(limit)
         return RadioStationPage(

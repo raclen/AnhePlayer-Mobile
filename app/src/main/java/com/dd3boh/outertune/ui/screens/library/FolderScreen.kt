@@ -24,7 +24,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.List
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.rounded.AccountTree
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.SdCard
 import androidx.compose.material.icons.rounded.Search
@@ -71,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastSumBy
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
+import com.dd3boh.outertune.LocalDatabase
 import com.dd3boh.outertune.LocalMenuState
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.LocalPlayerConnection
@@ -97,10 +101,12 @@ import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.ui.component.AdaptiveGlassBackdropBox
 import com.dd3boh.outertune.ui.component.AdaptiveTopBar
-import com.dd3boh.outertune.ui.component.FloatingFooter
+import com.dd3boh.outertune.ui.component.BatchSelectionAction
+import com.dd3boh.outertune.ui.component.BatchSelectionBottomBar
+import com.dd3boh.outertune.ui.component.BatchSelectionTopBar
+import com.dd3boh.outertune.ui.component.BatchSelectionTriggerIconButton
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import com.dd3boh.outertune.ui.component.ScrollToTopManager
-import com.dd3boh.outertune.ui.component.SelectHeader
 import com.dd3boh.outertune.ui.component.SortHeader
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.component.button.IconTextButton
@@ -109,14 +115,18 @@ import com.dd3boh.outertune.ui.component.items.SongFolderItem
 import com.dd3boh.outertune.ui.component.items.SongListItem
 import com.dd3boh.outertune.ui.component.shimmer.ListItemPlaceHolder
 import com.dd3boh.outertune.ui.component.shimmer.ShimmerHost
+import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
 import com.dd3boh.outertune.ui.menu.FolderMenu
 import com.dd3boh.outertune.ui.screens.Screens
 import com.dd3boh.outertune.ui.theme.SaltListHeaderCard
+import com.dd3boh.outertune.ui.utils.DeleteLocalSongsConfirmDialog
 import com.dd3boh.outertune.ui.utils.MEDIA_PERMISSION_LEVEL
 import com.dd3boh.outertune.ui.utils.STORAGE_ROOT
 import com.dd3boh.outertune.ui.utils.backToMain
 import com.dd3boh.outertune.ui.utils.canNavigateUp
 import com.dd3boh.outertune.ui.utils.localLibraryRevision
+import com.dd3boh.outertune.ui.utils.rememberLocalMediaDeleter
+import com.dd3boh.outertune.utils.LocalSongDeleteTarget
 import com.dd3boh.outertune.utils.fixFilePath
 import com.dd3boh.outertune.utils.numberToAlpha
 import com.dd3boh.outertune.utils.rememberEnumPreference
@@ -245,6 +255,15 @@ fun FolderScreen(
         selection.clear()
     }
 
+    val database = LocalDatabase.current
+    var showChoosePlaylistDialog by rememberSaveable { mutableStateOf(false) }
+    var showDeleteLocalDialog by rememberSaveable { mutableStateOf(false) }
+    val localDeleter = rememberLocalMediaDeleter { deletedCount ->
+        if (deletedCount > 0) {
+            onExitSelectionMode()
+        }
+    }
+
     if (inSelectMode) {
         BackHandler(onBack = onExitSelectionMode)
     } else if (isSearching) {
@@ -327,21 +346,106 @@ fun FolderScreen(
                 )
             }
 
-            FloatingFooter(inSelectMode) {
-                SelectHeader(
-                    navController = navController,
-                    selectedItems = selection.mapNotNull { songId ->
-                        mutableSongs.find { it.id == songId }
-                    }.map { it.toMediaMetadata() },
-                    totalItemCount = mutableSongs.size,
-                    onSelectAll = {
+            val visibleFolderSongs = if (isSearching) filteredSongs else mutableSongs
+            val songsById = remember(visibleFolderSongs) { visibleFolderSongs.associateBy { it.id } }
+            val selectedSongs = selection.mapNotNull { songsById[it] }
+            val allSelected = visibleFolderSongs.isNotEmpty() && selection.size >= visibleFolderSongs.size
+
+            BatchSelectionTopBar(
+                visible = inSelectMode,
+                selectedCount = selection.size,
+                totalCount = visibleFolderSongs.size,
+                onToggleSelectAll = {
+                    if (allSelected) {
                         selection.clear()
-                        selection.addAll(mutableSongs.map { it.id }.distinctBy { it })
-                    },
-                    onDeselectAll = { selection.clear() },
-                    menuState = menuState,
-                    onDismiss = onExitSelectionMode
-                )
+                    } else {
+                        selection.clear()
+                        selection.addAll(visibleFolderSongs.map { it.id })
+                    }
+                },
+                onDismiss = onExitSelectionMode,
+                backdrop = screenBackdrop,
+            )
+
+            val hasSelection = selectedSongs.isNotEmpty()
+            BatchSelectionBottomBar(
+                visible = inSelectMode,
+                backdrop = screenBackdrop,
+                actions = listOf(
+                    BatchSelectionAction(
+                        icon = Icons.Outlined.Delete,
+                        label = "永久删除",
+                        enabled = hasSelection && !localDeleter.isBusy,
+                        onClick = { showDeleteLocalDialog = true },
+                    ),
+                    BatchSelectionAction(
+                        icon = Icons.Rounded.Add,
+                        label = "添加到歌单",
+                        enabled = hasSelection,
+                        onClick = { showChoosePlaylistDialog = true },
+                    ),
+                    BatchSelectionAction(
+                        icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                        label = "播放选中队列",
+                        enabled = hasSelection,
+                        onClick = {
+                            val items = selectedSongs.map { it.toMediaMetadata() }
+                            if (items.isNotEmpty()) {
+                                playerConnection.playQueue(
+                                    ListQueue(
+                                        title = "选中队列",
+                                        items = items,
+                                    )
+                                )
+                                onExitSelectionMode()
+                            }
+                        },
+                    ),
+                ),
+            )
+
+            if (showChoosePlaylistDialog) {
+                val songIds = selectedSongs.map { it.id }
+                if (songIds.isEmpty()) {
+                    showChoosePlaylistDialog = false
+                } else {
+                    AddToPlaylistDialog(
+                        navController = navController,
+                        songIds = songIds,
+                        onPreAdd = {
+                            selectedSongs.forEach { song ->
+                                database.insert(song.toMediaMetadata())
+                            }
+                            emptyList()
+                        },
+                        onDismiss = { showChoosePlaylistDialog = false },
+                    )
+                }
+            }
+
+            if (showDeleteLocalDialog) {
+                val localTargets = selectedSongs.filter { it.song.isLocal }
+                if (localTargets.isEmpty()) {
+                    showDeleteLocalDialog = false
+                } else {
+                    DeleteLocalSongsConfirmDialog(
+                        songTitles = localTargets.map { it.song.title },
+                        isDeleting = localDeleter.isBusy,
+                        onConfirm = {
+                            showDeleteLocalDialog = false
+                            localDeleter.delete(
+                                localTargets.map { song ->
+                                    LocalSongDeleteTarget(
+                                        songId = song.id,
+                                        title = song.song.title,
+                                        localPath = song.song.localPath,
+                                    )
+                                }
+                            )
+                        },
+                        onDismiss = { showDeleteLocalDialog = false },
+                    )
+                }
             }
             SnackbarHost(
                 hostState = snackbarHostState,
@@ -355,7 +459,10 @@ fun FolderScreen(
         LazyColumn(
             state = lazyListState,
             contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues(),
-            modifier = Modifier.padding(bottom = if (inSelectMode) 64.dp else 0.dp)
+            modifier = Modifier.padding(
+                top = if (inSelectMode) 52.dp else 0.dp,
+                bottom = if (inSelectMode) 84.dp else 0.dp,
+            )
         ) {
             item(
                 key = "header",
@@ -492,6 +599,9 @@ fun FolderScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(end = 6.dp)
                                 )
+                                if (!inSelectMode && mutableSongs.isNotEmpty()) {
+                                    BatchSelectionTriggerIconButton(onClick = { inSelectMode = true })
+                                }
                                 IconButton(
                                     onClick = {
                                         menuState.show {
@@ -606,6 +716,7 @@ fun FolderScreen(
                         }
                     },
                     swipeEnabled = swipeEnabled,
+                    useCircleSelection = true,
 
                     thumbnailSize = thumbnailSize,
                     onPlay = {

@@ -200,8 +200,7 @@ import com.dd3boh.outertune.ui.screens.online.RecommendSheetsScreen
 import com.dd3boh.outertune.ui.screens.online.ToplistScreen
 import com.dd3boh.outertune.ui.screens.playlist.AutoPlaylistScreen
 import com.dd3boh.outertune.ui.screens.playlist.LocalPlaylistScreen
-import com.dd3boh.outertune.ui.screens.search.OnlineSearchResult
-import com.dd3boh.outertune.ui.screens.search.SearchBarContainer
+import com.dd3boh.outertune.ui.screens.search.SearchScreen
 import com.dd3boh.outertune.ui.screens.settings.AboutScreen
 import com.dd3boh.outertune.ui.screens.settings.AppearanceSettings
 import com.dd3boh.outertune.ui.screens.settings.AttributionScreen
@@ -656,7 +655,7 @@ class MainActivity : ComponentActivity() {
                             val route = entry?.destination?.route
                             // 转场中旧页面可能还在惯性滚动，不能让它收起新页面的顶栏。
                             entry?.lifecycle?.currentState == Lifecycle.State.RESUMED &&
-                                route != null && !route.startsWith("search/") &&
+                                route != null && route.substringBefore('/') != "search" &&
                                 // 设置主页及其子页只滚动内容，保留左上角菜单或返回按钮。
                                 route.substringBefore('/') != Screens.Settings.route &&
                                 (playerBottomSheetState.isCollapsed || playerBottomSheetState.isDismissed)
@@ -892,13 +891,11 @@ class MainActivity : ComponentActivity() {
                                     composable("stats") {
                                         StatsScreen(navController)
                                     }
-                                    composable(
-                                        route = "search",
-                                    ) {
-                                        // 搜索栏由外层统一显示，避免两个输入框争抢焦点。
+                                    composable("search") {
+                                        SearchScreen(navController)
                                     }
                                     composable(
-                                        route = "search/{query}?source={source}",
+                                        route = "search/{query}?source={source}&type={type}",
                                         arguments = listOf(
                                             navArgument("query") {
                                                 type = NavType.StringType
@@ -907,9 +904,13 @@ class MainActivity : ComponentActivity() {
                                                 type = NavType.StringType
                                                 defaultValue = ""
                                             },
+                                            navArgument("type") {
+                                                type = NavType.StringType
+                                                defaultValue = "songs"
+                                            },
                                         )
                                     ) {
-                                        OnlineSearchResult(navController)
+                                        SearchScreen(navController)
                                     }
                                     composable(
                                         route = "online_playlist/{source}/{id}?title={title}&kind={kind}&cover={cover}&subtitle={subtitle}&description={description}&accountScope={accountScope}",
@@ -1270,7 +1271,6 @@ class MainActivity : ComponentActivity() {
                                     ) {
                                         navHost()
                                     }
-                                    SearchBarContainer(navController, scrollBehavior)
                                     MainNavigationTopBar(
                                         currentRoute = navBackStackEntry?.destination?.route,
                                         onOpenDrawer = {

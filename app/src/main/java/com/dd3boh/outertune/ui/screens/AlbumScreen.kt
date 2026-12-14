@@ -27,6 +27,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material3.Button
@@ -93,14 +95,17 @@ import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.ui.component.AdaptiveGlassBackdropBox
 import com.dd3boh.outertune.ui.component.AdaptiveTopBar
 import com.dd3boh.outertune.ui.component.AutoResizeText
+import com.dd3boh.outertune.ui.component.BatchSelectionAction
+import com.dd3boh.outertune.ui.component.BatchSelectionBottomBar
+import com.dd3boh.outertune.ui.component.BatchSelectionTopBar
+import com.dd3boh.outertune.ui.component.BatchSelectionTriggerIconButton
 import com.dd3boh.outertune.ui.component.CoverImage
-import com.dd3boh.outertune.ui.component.FloatingFooter
 import com.dd3boh.outertune.ui.component.FontSizeRange
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import com.dd3boh.outertune.ui.component.NavigationTitle
-import com.dd3boh.outertune.ui.component.SelectHeader
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.component.items.SongListItem
+import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
 import com.dd3boh.outertune.ui.component.shimmer.ButtonPlaceholder
 import com.dd3boh.outertune.ui.component.shimmer.ListItemPlaceHolder
 import com.dd3boh.outertune.ui.component.shimmer.ShimmerHost
@@ -157,6 +162,8 @@ fun AlbumScreen(
     if (inSelectMode) {
         BackHandler(onBack = onExitSelectionMode)
     }
+
+    var showChoosePlaylistDialog by rememberSaveable { mutableStateOf(false) }
 
     val snackbarHostState = LocalSnackbarHostState.current
 
@@ -245,6 +252,10 @@ fun AlbumScreen(
                     )
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (!inSelectMode && albumWithSongsLocal.songs.isNotEmpty()) {
+                            BatchSelectionTriggerIconButton(onClick = { inSelectMode = true })
+                        }
+
                         IconButton(
                             onClick = {
                                 database.query {
@@ -295,6 +306,10 @@ fun AlbumScreen(
 
                                 else -> Unit
                             }
+                        }
+
+                        if (!inSelectMode && albumWithSongsLocal.songs.isNotEmpty()) {
+                            BatchSelectionTriggerIconButton(onClick = { inSelectMode = true })
                         }
 
                         IconButton(
@@ -374,7 +389,10 @@ fun AlbumScreen(
             LazyColumn(
                 state = state,
                 contentPadding = listPadding,
-                modifier = Modifier.padding(bottom = if (inSelectMode) 64.dp else 0.dp)
+                modifier = Modifier.padding(
+                    top = if (inSelectMode) 52.dp else 0.dp,
+                    bottom = if (inSelectMode) 84.dp else 0.dp,
+                )
             ) {
                 val albumWithSongsLocal = albumWithSongs
                 if (albumWithSongsLocal != null && albumWithSongsLocal.songs.isNotEmpty()) {
@@ -409,6 +427,7 @@ fun AlbumScreen(
                                 }
                             },
                             swipeEnabled = swipeEnabled,
+                            useCircleSelection = true,
 
                             thumbnailSize = thumbnailSize,
                             onPlay = {
@@ -489,21 +508,73 @@ fun AlbumScreen(
                     scrollBehavior = scrollBehavior,
                 )
 
-                FloatingFooter(inSelectMode) {
-                    if (albumWithSongsLocal != null && albumWithSongsLocal.songs.isNotEmpty()) {
-                        SelectHeader(
-                            navController = navController,
-                            selectedItems = selection.mapNotNull { id ->
-                                albumWithSongsLocal.songs.find { it.song.id == id }
-                            }.map { it.toMediaMetadata() },
-                            totalItemCount = albumWithSongsLocal.songs.size,
-                            onSelectAll = {
-                                selection.clear()
-                                selection.addAll(albumWithSongsLocal.songs.map { it.id })
+                val albumSongs = albumWithSongsLocal?.songs.orEmpty()
+                val albumSongsById = remember(albumSongs) { albumSongs.associateBy { it.id } }
+                val selectedSongs = selection.mapNotNull { albumSongsById[it] }
+                val allSelected = albumSongs.isNotEmpty() && selection.size >= albumSongs.size
+
+                BatchSelectionTopBar(
+                    visible = inSelectMode && albumSongs.isNotEmpty(),
+                    selectedCount = selection.size,
+                    totalCount = albumSongs.size,
+                    onToggleSelectAll = {
+                        if (allSelected) {
+                            selection.clear()
+                        } else {
+                            selection.clear()
+                            selection.addAll(albumSongs.map { it.id })
+                        }
+                    },
+                    onDismiss = onExitSelectionMode,
+                    backdrop = screenBackdrop,
+                )
+
+                val hasSelection = selectedSongs.isNotEmpty()
+                BatchSelectionBottomBar(
+                    visible = inSelectMode && albumSongs.isNotEmpty(),
+                    backdrop = screenBackdrop,
+                    actions = listOf(
+                        BatchSelectionAction(
+                            icon = Icons.Rounded.Add,
+                            label = "添加到歌单",
+                            enabled = hasSelection,
+                            onClick = { showChoosePlaylistDialog = true },
+                        ),
+                        BatchSelectionAction(
+                            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                            label = "播放选中队列",
+                            enabled = hasSelection,
+                            onClick = {
+                                val items = selectedSongs.map { it.toMediaMetadata() }
+                                if (items.isNotEmpty()) {
+                                    playerConnection.playQueue(
+                                        ListQueue(
+                                            title = "选中队列",
+                                            items = items,
+                                        )
+                                    )
+                                    onExitSelectionMode()
+                                }
                             },
-                            onDeselectAll = { selection.clear() },
-                            menuState = menuState,
-                            onDismiss = onExitSelectionMode
+                        ),
+                    ),
+                )
+
+                if (showChoosePlaylistDialog) {
+                    val songIds = selectedSongs.map { it.id }
+                    if (songIds.isEmpty()) {
+                        showChoosePlaylistDialog = false
+                    } else {
+                        AddToPlaylistDialog(
+                            navController = navController,
+                            songIds = songIds,
+                            onPreAdd = {
+                                selectedSongs.forEach { song ->
+                                    database.insert(song.toMediaMetadata())
+                                }
+                                emptyList()
+                            },
+                            onDismiss = { showChoosePlaylistDialog = false },
                         )
                     }
                 }

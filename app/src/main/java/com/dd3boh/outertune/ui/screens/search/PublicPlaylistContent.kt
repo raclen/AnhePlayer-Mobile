@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.LocalSnackbarHostState
 import com.dd3boh.outertune.constants.AppBarHeight
+import com.dd3boh.outertune.ui.component.BatchSelectionTriggerIconButton
 import com.dd3boh.outertune.ui.component.LazyVerticalGridScrollbar
 import com.dd3boh.outertune.ui.screens.online.MusicZoneEmptyCard
 import com.dd3boh.outertune.ui.screens.online.MusicZoneErrorRow
@@ -68,6 +69,10 @@ internal fun PublicPlaylistContent(
     activeId: String?,
     isPlaying: Boolean,
     swipeEnabled: Boolean,
+    inSelectMode: Boolean = false,
+    selectedSongIds: Set<String> = emptySet(),
+    onEnterSelectMode: () -> Unit = {},
+    onToggleSong: (String, Boolean) -> Unit = { _, _ -> },
     onPlayAll: () -> Unit,
     onSelectSong: (Int) -> Unit,
 ) {
@@ -120,8 +125,8 @@ internal fun PublicPlaylistContent(
             contentPadding = PaddingValues(
                 start = insets.calculateStartPadding(direction),
                 end = insets.calculateEndPadding(direction),
-                top = contentTop,
-                bottom = insets.calculateBottomPadding() + 8.dp,
+                top = contentTop + if (inSelectMode) 52.dp else 0.dp,
+                bottom = insets.calculateBottomPadding() + if (inSelectMode) 84.dp else 8.dp,
             ),
             horizontalArrangement = Arrangement.spacedBy(if (columns == 2) 12.dp else 0.dp),
         ) {
@@ -159,7 +164,13 @@ internal fun PublicPlaylistContent(
                             "已加载 ${state.songs.size} 首",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
                         )
+                    } else {
+                        Box(Modifier.weight(1f))
+                    }
+                    if (!inSelectMode && state.songs.isNotEmpty()) {
+                        BatchSelectionTriggerIconButton(onClick = onEnterSelectMode)
                     }
                 }
             }
@@ -176,7 +187,25 @@ internal fun PublicPlaylistContent(
                 }
             }
             itemsIndexed(state.songs, key = { _, song -> "track:${song.id}" }, contentType = { _, _ -> "track" }) { index, song ->
-                PublicDetailSongRow(song, index + 1, viewModel.isToplist, activeId, isPlaying, swipeEnabled, snackbarHostState, compact) {
+                PublicDetailSongRow(
+                    song = song,
+                    position = index + 1,
+                    isToplist = viewModel.isToplist,
+                    activeId = activeId,
+                    isPlaying = isPlaying,
+                    swipeEnabled = swipeEnabled,
+                    snackbarHostState = snackbarHostState,
+                    compact = compact,
+                    inSelectMode = inSelectMode,
+                    isSelected = song.id in selectedSongIds,
+                    onSelectedChange = { selected -> onToggleSong(song.id, selected) },
+                    onLongClick = {
+                        if (!inSelectMode) {
+                            onEnterSelectMode()
+                            onToggleSong(song.id, true)
+                        }
+                    },
+                ) {
                     onSelectSong(index)
                 }
             }
