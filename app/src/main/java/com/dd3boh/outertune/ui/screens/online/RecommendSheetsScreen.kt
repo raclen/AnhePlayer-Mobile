@@ -41,6 +41,7 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.BottomSheetDefaults
@@ -120,7 +121,7 @@ fun RecommendSheetsScreen(
         withSelected.distinctBy { "${it.id}_${it.name}" }
     }
 
-    if (showTagSheet && state.tags != null) {
+    if (showTagSheet && (state.tags != null || state.historyTags.isNotEmpty())) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { showTagSheet = false },
@@ -154,6 +155,42 @@ fun RecommendSheetsScreen(
                             showTagSheet = false
                         },
                     )
+                }
+                if (state.historyTags.isNotEmpty()) {
+                    item("history_group") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "筛选历史",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = viewModel::clearHistory) {
+                                    Text("清空")
+                                }
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                state.historyTags.forEach { tag ->
+                                    SaltZonePillChip(
+                                        text = tag.name,
+                                        selected = state.selectedTag == tag,
+                                        onClick = {
+                                            viewModel.selectTag(tag)
+                                            showTagSheet = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 items(state.tags?.groups.orEmpty(), key = { it.title }) { group ->
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -229,7 +266,7 @@ fun RecommendSheetsScreen(
                             onClick = { viewModel.selectTag(tag) },
                         )
                     }
-                    if (!state.tags?.groups.isNullOrEmpty()) {
+                    if (!state.tags?.groups.isNullOrEmpty() || state.historyTags.isNotEmpty()) {
                         item("more_tags") {
                             SaltZonePillChip(
                                 text = "全部分类",
@@ -237,6 +274,48 @@ fun RecommendSheetsScreen(
                                 leadingIcon = Icons.Rounded.Category,
                                 onClick = { showTagSheet = true },
                             )
+                        }
+                    }
+                }
+            }
+
+            if (state.historyTags.isNotEmpty()) {
+                item("history_tags", span = { GridItemSpan(columnCount) }) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        item("history_label") {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(end = 2.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.History,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = "筛选历史",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        items(state.historyTags, key = { "history_${it.id}_${it.name}" }) { tag: LxRecommendTag ->
+                            SaltZonePillChip(
+                                text = tag.name,
+                                selected = state.selectedTag == tag,
+                                onClick = { viewModel.selectTag(tag) },
+                            )
+                        }
+                        item("clear_history") {
+                            TextButton(onClick = viewModel::clearHistory) {
+                                Text("清空")
+                            }
                         }
                     }
                 }

@@ -1,17 +1,24 @@
 package com.dd3boh.outertune.viewmodels
 
+import android.content.Context
+import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.dd3boh.outertune.constants.RecommendTagHistoryKey
 import com.dd3boh.outertune.source.lx.LxDiscoverClient
 import com.dd3boh.outertune.source.lx.LxPlaylistInfo
 import com.dd3boh.outertune.source.lx.LxRecommendTag
 import com.dd3boh.outertune.source.lx.LxRecommendTagsResult
 import com.dd3boh.outertune.source.lx.LxSearchSource
+import com.dd3boh.outertune.utils.dataStore
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -19,7 +26,9 @@ import javax.inject.Inject
 val DEFAULT_RECOMMEND_TAG = LxRecommendTag(id = "", name = "全部")
 
 @HiltViewModel
-class RecommendSheetsViewModel @Inject constructor() : ViewModel() {
+class RecommendSheetsViewModel @Inject constructor(
+    @ApplicationContext private val context: Context,
+) : ViewModel() {
     val sources = LxDiscoverClient.supportedSources
     private val mutableState = MutableStateFlow(RecommendSheetsUiState())
     val state = mutableState.asStateFlow()
@@ -27,8 +36,23 @@ class RecommendSheetsViewModel @Inject constructor() : ViewModel() {
     private var sheetsJob: Job? = null
     private var sourceGeneration = 0L
     private var listGeneration = 0L
+    @Volatile
+    private var latestHistoryEncoded: String? = null
 
     init {
+        viewModelScope.launch {
+            context.dataStore.data
+                .map { it[RecommendTagHistoryKey] }
+                .distinctUntilChanged()
+                .collect { encoded ->
+                    latestHistoryEncoded = encoded
+                    mutableState.update { current ->
+                        current.copy(
+                            historyTags = RecommendTagHistory.restore(encoded, current.source.sourceId),
+                        )
+                    }
+                }
+        }
         loadTags()
         loadPage(1, isRefresh = true)
     }
@@ -39,7 +63,10 @@ class RecommendSheetsViewModel @Inject constructor() : ViewModel() {
         listGeneration++
         tagsJob?.cancel()
         sheetsJob?.cancel()
-        mutableState.value = RecommendSheetsUiState(source = source)
+        mutableState.value = RecommendSheetsUiState(
+            source = source,
+            historyTags = RecommendTagHistory.restore(latestHistoryEncoded, source.sourceId),
+        )
         loadTags()
         loadPage(1, isRefresh = true)
     }
@@ -59,7 +86,33 @@ class RecommendSheetsViewModel @Inject constructor() : ViewModel() {
                 error = null,
             )
         }
+        if (tag != DEFAULT_RECOMMEND_TAG && tag.id.isNotBlank()) {
+            val sourceId = current.source.sourceId
+            viewModelScope.launch {
+                context.dataStore.edit { prefs ->
+                    prefs[RecommendTagHistoryKey] = RecommendTagHistory.record(
+                        encoded = prefs[RecommendTagHistoryKey],
+                        sourceId = sourceId,
+                        tag = tag,
+                    )
+                }
+            }
+        }
         loadPage(1, isRefresh = true)
+    }
+
+    fun clearHistory() {
+        val sourceId = mutableState.value.source.sourceId
+        viewModelScope.launch {
+            context.dataStore.edit { prefs ->
+                val next = RecommendTagHistory.clear(prefs[RecommendTagHistoryKey], sourceId)
+                if (next == null) {
+                    prefs.remove(RecommendTagHistoryKey)
+                } else {
+                    prefs[RecommendTagHistoryKey] = next
+                }
+            }
+        }
     }
 
     fun refresh() {
@@ -147,6 +200,7 @@ data class RecommendSheetsUiState(
     val source: LxSearchSource = LxDiscoverClient.supportedSources.first(),
     val tags: LxRecommendTagsResult? = null,
     val selectedTag: LxRecommendTag = DEFAULT_RECOMMEND_TAG,
+    val historyTags: List<LxRecommendTag> = emptyList(),
     val tagsLoading: Boolean = false,
     val playlists: List<LxPlaylistInfo> = emptyList(),
     val page: Int = 0,
