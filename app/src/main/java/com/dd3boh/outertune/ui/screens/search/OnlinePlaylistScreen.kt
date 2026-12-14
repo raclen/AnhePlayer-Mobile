@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -30,7 +29,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -56,6 +54,8 @@ import com.dd3boh.outertune.constants.SwipeToQueueKey
 import com.dd3boh.outertune.constants.TopBarInsets
 import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.playback.queues.ListQueue
+import com.dd3boh.outertune.ui.component.AdaptiveGlassBackdropBox
+import com.dd3boh.outertune.ui.component.AdaptiveTopBar
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.screens.Screens
@@ -107,39 +107,45 @@ fun OnlinePlaylistScreen(
         val landscape = maxWidth > maxHeight
         val compact = !viewModel.isAccountPlaylist && landscape && maxHeight < 480.dp
         val barHeight = if (compact) 48.dp else AppBarHeight
-        if (viewModel.isAccountPlaylist) {
-            AccountPlaylistContent(viewModel, state, scrollBehavior, activeMetadata?.id, isPlaying, swipeEnabled, play)
-        } else {
-            PublicPlaylistContent(
-                viewModel = viewModel,
-                state = state,
-                scrollBehavior = scrollBehavior,
-                columns = if (landscape) 2 else 1,
-                barHeight = barHeight,
-                activeId = activeMetadata?.id,
-                isPlaying = isPlaying,
-                swipeEnabled = swipeEnabled,
-                onPlayAll = playAll,
-                onSelectSong = { index ->
-                    if (activeMetadata?.id == state.songs[index].id) playerConnection.player.togglePlayPause()
-                    else play(index)
-                },
-            )
-        }
         val barTitle = when {
             viewModel.isAccountPlaylist -> displayTitle
             viewModel.isToplist -> "排行榜"
             navController.previousBackStackEntry?.destination?.route == Screens.RecommendSheets.route -> "热门歌单"
             else -> "在线歌单"
         }
-        TopAppBar(
-            title = { Text(barTitle, maxLines = 1) },
-            navigationIcon = { IconButton(onClick = { navController.navigateUp() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "返回") } },
-            expandedHeight = barHeight,
-            windowInsets = TopBarInsets,
-            scrollBehavior = scrollBehavior,
-        )
-        SnackbarHost(hostState = snackbarHostState, modifier = Modifier.windowInsetsPadding(LocalPlayerAwareWindowInsets.current).align(Alignment.BottomCenter))
+        AdaptiveGlassBackdropBox(
+            overlay = { screenBackdrop ->
+                AdaptiveTopBar(
+                    title = barTitle,
+                    navController = navController,
+                    backdrop = screenBackdrop,
+                    barHeight = barHeight,
+                    scrollBehavior = scrollBehavior,
+                    onBackLongClick = null,
+                )
+                SnackbarHost(hostState = snackbarHostState, modifier = Modifier.windowInsetsPadding(LocalPlayerAwareWindowInsets.current).align(Alignment.BottomCenter))
+            }
+        ) {
+            if (viewModel.isAccountPlaylist) {
+                AccountPlaylistContent(viewModel, state, scrollBehavior, activeMetadata?.id, isPlaying, swipeEnabled, play)
+            } else {
+                PublicPlaylistContent(
+                    viewModel = viewModel,
+                    state = state,
+                    scrollBehavior = scrollBehavior,
+                    columns = if (landscape) 2 else 1,
+                    barHeight = barHeight,
+                    activeId = activeMetadata?.id,
+                    isPlaying = isPlaying,
+                    swipeEnabled = swipeEnabled,
+                    onPlayAll = playAll,
+                    onSelectSong = { index ->
+                        if (activeMetadata?.id == state.songs[index].id) playerConnection.player.togglePlayPause()
+                        else play(index)
+                    },
+                )
+            }
+        }
     }
 }
 

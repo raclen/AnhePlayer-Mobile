@@ -8,8 +8,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,6 +24,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -37,12 +37,20 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Apartment
 import androidx.compose.material.icons.outlined.BusinessCenter
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Church
 import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.ElectricBolt
+import androidx.compose.material.icons.outlined.Equalizer
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Landscape
+import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.MicNone
 import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.Piano
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Radio
 import androidx.compose.material.icons.outlined.SportsBasketball
 import androidx.compose.material.icons.outlined.StarBorder
@@ -87,8 +95,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -352,25 +362,16 @@ private fun DomesticRadioContent(
             showRegions = false
             onList(0, selected, "", false)
         }
-        if (layout.isWide) {
-            RadioRegionDialog(
-                palette = palette,
-                region = region,
-                onSelect = selectRegion,
-                onDismiss = { showRegions = false },
-            )
-        } else {
-            RadioRegionSheet(
-                palette = palette,
-                region = region,
-                onSelect = selectRegion,
-                onDismiss = { showRegions = false },
-            )
-        }
+        RadioRegionPicker(
+            palette = palette,
+            region = region,
+            layout = layout,
+            onSelect = selectRegion,
+            onDismiss = { showRegions = false },
+        )
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GlobalRadioContent(
     viewModel: RadioViewModel,
@@ -383,9 +384,16 @@ private fun GlobalRadioContent(
     now: Long,
 ) {
     val state by viewModel.globalDirectory.collectAsStateWithLifecycle()
+    val filters by viewModel.globalFilters.collectAsStateWithLifecycle()
     val current by RadioPlayerManager.currentStation.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val stationColumns = if (layout.isWide) 2 else 1
+    val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val categoryColumns = ((layout.contentMaxWidth - 32.dp) / (70.dp * fontScale + 8.dp)).toInt()
+        .coerceIn(2, if (layout.contentMaxWidth >= radioWideGridMinWidth) 5 else 4)
+    val compactCountryLabel = layout.contentMaxWidth < 360.dp || fontScale > 1.2f
+    val showCountryLabel = layout.contentMaxWidth >= 300.dp && fontScale < 1.5f
+    var showCountries by rememberSaveable { mutableStateOf(false) }
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
 
@@ -402,18 +410,48 @@ private fun GlobalRadioContent(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
-            RadioSearch(
-                query = state.query,
-                onChange = viewModel::updateGlobalQuery,
-                placeholder = "搜索全球电台名称或标签",
-                palette = palette,
-                modifier = Modifier.fillMaxWidth(),
-                onSearch = {
-                    keyboard?.hide()
-                    focus.clearFocus()
-                    viewModel.loadGlobalDirectory(force = false)
-                },
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                RadioSearch(
+                    query = state.query,
+                    onChange = viewModel::updateGlobalQuery,
+                    placeholder = "搜索电台名称或标签",
+                    palette = palette,
+                    modifier = Modifier.weight(1f),
+                    onSearch = {
+                        keyboard?.hide()
+                        focus.clearFocus()
+                        viewModel.loadGlobalDirectory(force = false)
+                    },
+                )
+                Row(
+                    modifier = Modifier.widthIn(max = if (compactCountryLabel) 96.dp else 136.dp).clip(tileShape).background(palette.tile)
+                        .clickable {
+                            keyboard?.hide()
+                            focus.clearFocus()
+                            showCountries = true
+                        }
+                        .heightIn(min = 52.dp).padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(Icons.Outlined.Public, RadioConstants.getCountryOptionLabel(filters.countryCode), Modifier.size(18.dp), tint = palette.muted)
+                    if (showCountryLabel) {
+                        Text(
+                            text = when {
+                                filters.countryCode.isEmpty() -> "全球"
+                                compactCountryLabel -> filters.countryCode
+                                else -> RadioConstants.formatCountryName(filters.countryCode)
+                            },
+                            modifier = Modifier.weight(1f, fill = false),
+                            color = palette.ink,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Icon(Icons.Rounded.ExpandMore, "选择国家和地区", Modifier.size(18.dp), tint = palette.muted)
+                }
+            }
         }
 
         if (recentCards.isNotEmpty()) {
@@ -441,26 +479,36 @@ private fun GlobalRadioContent(
         }
 
         item {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp),
+            Column(
+                modifier = Modifier.fillMaxWidth().selectableGroup(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                RadioConstants.GENRE_FILTERS.forEach { genre ->
-                    val selected = state.selectedGenreTag == genre.tag
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(if (selected) palette.accent else palette.tile)
-                            .clickable { viewModel.selectGlobalGenre(genre.tag) }
-                            .padding(horizontal = 13.dp, vertical = 7.dp),
-                    ) {
-                        Text(
-                            text = genre.label,
-                            color = if (selected) Color.White else palette.ink,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                RadioConstants.GENRE_FILTERS.chunked(categoryColumns).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { genre ->
+                            val selected = state.selectedGenreTag == genre.tag
+                            Column(
+                                modifier = Modifier.weight(1f).clip(tileShape)
+                                    .background(if (selected) palette.accent else palette.tile)
+                                    .selectable(selected = selected, role = Role.RadioButton) { viewModel.selectGlobalGenre(genre.tag) }
+                                    .heightIn(min = 80.dp).padding(horizontal = 2.dp, vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                            ) {
+                                Icon(globalGenreIcon(genre.tag), null, Modifier.size(24.dp), tint = if (selected) Color.White else palette.accent)
+                                Text(
+                                    text = genre.label,
+                                    color = if (selected) Color.White else palette.ink,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center,
+                                    minLines = 2,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        repeat(categoryColumns - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
@@ -488,7 +536,7 @@ private fun GlobalRadioContent(
                         color = palette.muted,
                     )
                     TextButton(onClick = {
-                        if (state.stations.isNotEmpty() && state.hasMore) viewModel.loadMoreGlobalDirectory()
+                        if (state.loadMoreFailed) viewModel.loadMoreGlobalDirectory()
                         else viewModel.loadGlobalDirectory(force = true)
                     }) {
                         Text("重试", color = palette.accent)
@@ -554,6 +602,21 @@ private fun GlobalRadioContent(
                 }
             }
         }
+    }
+
+    if (showCountries) {
+        RadioRegionPicker(
+            palette = palette,
+            region = filters.countryCode,
+            layout = layout,
+            title = "选择国家和地区",
+            options = RadioConstants.COUNTRY_OPTIONS,
+            onSelect = { selected ->
+                viewModel.updateGlobalCountry(selected)
+                showCountries = false
+            },
+            onDismiss = { showCountries = false },
+        )
     }
 }
 
@@ -752,7 +815,7 @@ private fun RadioPage(
         val contentMaxWidth = if (isWide) {
             minOf(maxWidth - 48.dp, radioExpandedContentMaxWidth)
         } else {
-            radioCompactContentMaxWidth
+            minOf(maxWidth, radioCompactContentMaxWidth)
         }
         val layout = RadioLayout(isWide = isWide, contentMaxWidth = contentMaxWidth)
         Column(Modifier.fillMaxSize()) {
@@ -896,11 +959,30 @@ private fun RadioRegionChoice(
     }
 }
 
+@Composable
+private fun RadioRegionPicker(
+    palette: RadioPalette,
+    region: String,
+    layout: RadioLayout,
+    title: String = "选择地区",
+    options: List<Pair<String, String>> = DomesticRadioCatalog.regions.map { it to it },
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    if (layout.isWide) {
+        RadioRegionDialog(palette, region, title, options, onSelect, onDismiss)
+    } else {
+        RadioRegionSheet(palette, region, title, options, onSelect, onDismiss)
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RadioRegionSheet(
     palette: RadioPalette,
     region: String,
+    title: String,
+    options: List<Pair<String, String>>,
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -912,14 +994,14 @@ private fun RadioRegionSheet(
         modifier = Modifier.widthIn(max = 560.dp),
     ) {
         LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp)) {
-            item { RadioHeading("选择地区", palette, Modifier.padding(bottom = 8.dp)) }
-            items(DomesticRadioCatalog.regions, key = { it }) { selected ->
+            item { RadioHeading(title, palette, Modifier.padding(bottom = 8.dp)) }
+            items(options, key = { it.first }) { (key, label) ->
                 RadioRegionChoice(
-                    selected = selected,
-                    isCurrent = selected == region,
+                    selected = label,
+                    isCurrent = key == region,
                     palette = palette,
                     modifier = Modifier.fillMaxWidth(),
-                    onClick = { onSelect(selected) },
+                    onClick = { onSelect(key) },
                 )
             }
         }
@@ -930,6 +1012,8 @@ private fun RadioRegionSheet(
 private fun RadioRegionDialog(
     palette: RadioPalette,
     region: String,
+    title: String,
+    options: List<Pair<String, String>>,
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -950,7 +1034,7 @@ private fun RadioRegionDialog(
                     Modifier.fillMaxWidth().padding(start = 24.dp, end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    RadioHeading("选择地区", palette, Modifier.weight(1f))
+                    RadioHeading(title, palette, Modifier.weight(1f))
                     IconButton(onClick = onDismiss) {
                         Icon(
                             Icons.Rounded.Close,
@@ -964,15 +1048,15 @@ private fun RadioRegionDialog(
                     contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    items(DomesticRadioCatalog.regions.chunked(3), key = { it.first() }) { row ->
+                    items(options.chunked(3), key = { it.first().first }) { row ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            row.forEach { selected ->
+                            row.forEach { (key, label) ->
                                 RadioRegionChoice(
-                                    selected = selected,
-                                    isCurrent = selected == region,
+                                    selected = label,
+                                    isCurrent = key == region,
                                     palette = palette,
                                     modifier = Modifier.weight(1f),
-                                    onClick = { onSelect(selected) },
+                                    onClick = { onSelect(key) },
                                 )
                             }
                             repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
@@ -1061,6 +1145,20 @@ private fun RadioBadge(icon: ImageVector, palette: RadioPalette, size: Int) {
     Box(Modifier.size(size.dp).background(palette.tint, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
         Icon(icon, null, Modifier.size(23.dp), tint = palette.accent)
     }
+}
+
+private fun globalGenreIcon(tag: String): ImageVector = when (tag) {
+    "pop" -> Icons.Outlined.MusicNote
+    "news" -> Icons.AutoMirrored.Outlined.Article
+    "rock" -> Icons.Outlined.ElectricBolt
+    "electronic" -> Icons.Outlined.Equalizer
+    "world" -> Icons.Outlined.Public
+    "religious" -> Icons.Outlined.Church
+    "classical" -> Icons.Outlined.Piano
+    "jazz" -> Icons.Outlined.LibraryMusic
+    "country" -> Icons.Outlined.Landscape
+    "hip hop" -> Icons.Outlined.Headphones
+    else -> Icons.Outlined.GridView
 }
 
 private val RadioCategory.icon: ImageVector

@@ -2,7 +2,6 @@ package com.dd3boh.outertune.lyrics
 
 import android.content.Context
 import android.util.LruCache
-import com.dd3boh.outertune.constants.AutoMatchLyricsKey
 import com.dd3boh.outertune.constants.LyricSourcePrefKey
 import com.dd3boh.outertune.constants.LyricTrimKey
 import com.dd3boh.outertune.constants.MultilineLrcKey
@@ -32,7 +31,7 @@ class LyricsHelper @Inject constructor(
     @ApplicationContext private val context: Context,
     val database: MusicDatabase
 ) {
-    // 在线歌词按真实来源路由；开启自动匹配时按歌名+歌手跨中文平台兜底，最后再回退 LrcLib。
+    // 在线歌词按真实来源路由；原平台缺失时固定按歌名+歌手跨中文平台兜底，最后再回退 LrcLib。
     private val lyricsProviders = listOf(LrcLibLyricsProvider)
     private val cache = LruCache<String, List<LyricsResult>>(MAX_CACHE_SIZE)
     private val negativeCache = Collections.synchronizedMap(
@@ -55,7 +54,7 @@ class LyricsHelper @Inject constructor(
     /** 清除指定歌曲的内存负缓存（供歌词菜单点击刷新时强制重新联网获取）。 */
     fun clearNegativeCache(mediaId: String) {
         synchronized(negativeCache) {
-            negativeCache.keys.removeAll { it.startsWith("$mediaId|") }
+            negativeCache.remove(mediaId)
         }
     }
 
@@ -66,7 +65,6 @@ class LyricsHelper @Inject constructor(
         val trim = context.dataStore.get(LyricTrimKey, defaultValue = false)
         val multiline = context.dataStore.get(MultilineLrcKey, defaultValue = true)
         val prefLocal = context.dataStore.get(LyricSourcePrefKey, true)
-        val autoMatch = context.dataStore.get(AutoMatchLyricsKey, true)
 
         val parserOptions = LrcUtils.LrcParserOptions(trim, multiline, "Unable to parse lyrics")
         getEmbeddedLyrics(mediaMetadata, parserOptions)?.let {
@@ -100,13 +98,13 @@ class LyricsHelper @Inject constructor(
                 return LoadedLyrics(parseLrc(dbLyrics, trim, multiline), LyricsSource.ONLINE)
             }
 
-            remoteLyrics = fetchRemoteIfNotRecentlyMissed(mediaMetadata, autoMatch)
+            remoteLyrics = fetchRemoteIfNotRecentlyMissed(mediaMetadata)
             if (remoteLyrics != null) {
                 persistLyrics(mediaMetadata, remoteLyrics)
                 return LoadedLyrics(parseLrc(remoteLyrics, trim, multiline), LyricsSource.ONLINE)
             }
         } else {
-            remoteLyrics = fetchRemoteIfNotRecentlyMissed(mediaMetadata, autoMatch)
+            remoteLyrics = fetchRemoteIfNotRecentlyMissed(mediaMetadata)
             if (remoteLyrics != null) {
                 persistLyrics(mediaMetadata, remoteLyrics)
                 return LoadedLyrics(parseLrc(remoteLyrics, trim, multiline), LyricsSource.ONLINE)
@@ -133,16 +131,15 @@ class LyricsHelper @Inject constructor(
 
     private suspend fun fetchRemoteIfNotRecentlyMissed(
         mediaMetadata: MediaMetadata,
-        autoMatch: Boolean,
     ): String? {
-        val negKey = "${mediaMetadata.id}|$autoMatch"
+        val negKey = mediaMetadata.id
         val now = System.currentTimeMillis()
         val missedAt = synchronized(negativeCache) { negativeCache[negKey] }
         if (missedAt != null && now - missedAt < NEGATIVE_CACHE_TTL_MS) {
             return null
         }
 
-        val fetched = getRemoteLyrics(mediaMetadata, autoMatch)
+        val fetched = getRemoteLyrics(mediaMetadata)
         if (fetched != null) {
             clearNegativeCache(mediaMetadata.id)
             return fetched
@@ -156,7 +153,7 @@ class LyricsHelper @Inject constructor(
     /**
      * Lookup lyrics from remote providers
      */
-    private suspend fun getRemoteLyrics(mediaMetadata: MediaMetadata, autoMatch: Boolean): String? {
+    private suspend fun getRemoteLyrics(mediaMetadata: MediaMetadata): String? {
         // 概念版和洛雪各自解析，不把账号歌曲参数传给脚本。
         if (mediaMetadata.source != null) {
             runCatching { SourceResolver.resolveLyric(mediaMetadata) }
@@ -169,16 +166,14 @@ class LyricsHelper @Inject constructor(
                 ?.takeIf { it.isNotBlank() }
                 ?.let { return it }
         }
-        if (autoMatch) {
-            runCatching { LxLyricMatcher.matchLyric(mediaMetadata) }
-                .onFailure {
-                    if (it is CancellationException) throw it
-                    AppLogManager.d("LyricsHelper", "跨平台自动匹配歌词失败：${it.message ?: "未知原因"}")
-                }
-                .getOrNull()
-                ?.takeIf { it.isNotBlank() }
-                ?.let { return it }
-        }
+        runCatching { LxLyricMatcher.matchLyric(mediaMetadata) }
+            .onFailure {
+                if (it is CancellationException) throw it
+                AppLogManager.d("LyricsHelper", "跨平台自动匹配歌词失败：${it.message ?: "未知原因"}")
+            }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return it }
         lyricsProviders.forEach { provider ->
             if (provider.isEnabled(context)) {
                 provider.getLyrics(

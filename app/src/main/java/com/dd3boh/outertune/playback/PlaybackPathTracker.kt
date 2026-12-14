@@ -20,13 +20,16 @@ internal class PlaybackPathTracker<T> {
         mutableState.value = PlaybackPathState(mediaId = mediaId, originalPlatform = platform)
     }
 
-    fun step(key: T, platform: PlaybackPlatform, status: PlaybackPathStatus, failure: PlaybackPathFailure? = null) {
+    fun step(key: T, platform: PlaybackPlatform, status: PlaybackPathStatus, failure: PlaybackPathFailure? = null,
+        sourceId: String? = null, sourceLabel: String? = null) {
         if (target != key) return
         val current = mutableState.value
-        val previous = current.steps.firstOrNull { it.platform == platform }
+        val previous = current.steps.firstOrNull { it.platform == platform && it.sourceId == sourceId }
         val failures = (previous?.failures.orEmpty() + listOfNotNull(failure)).distinct()
-        val row = PlaybackPathStep(platform, status, failures)
-        val steps = if (previous == null) current.steps + row else current.steps.map { if (it.platform == platform) row else it }
+        val row = PlaybackPathStep(platform, status, failures, sourceId, sourceLabel ?: previous?.sourceLabel)
+        val steps = if (previous == null) current.steps + row else current.steps.map {
+            if (it.platform == platform && it.sourceId == sourceId) row else it
+        }
         mutableState.value = current.copy(
             steps = steps,
             currentPlatform = when {
@@ -49,6 +52,21 @@ internal class PlaybackPathTracker<T> {
         })
     }
 
+    fun attachOriginalSource(key: T, sourceId: String, sourceLabel: String) {
+        if (target != key) return
+        mutableState.value = mutableState.value.copy(steps = mutableState.value.steps.map {
+            if (it.sourceId == null) it.copy(sourceId = sourceId, sourceLabel = sourceLabel) else it
+        })
+    }
+
+    fun defaultSaved(key: T) {
+        if (target == key) mutableState.value = mutableState.value.copy(defaultSourceSaved = true)
+    }
+
+    fun defaultSaveFailed(key: T) {
+        if (target == key) mutableState.value = mutableState.value.copy(defaultSourceSaved = false)
+    }
+
     fun failPending(key: T) {
         if (target != key) return
         val pending = mutableState.value.steps.filter {
@@ -59,7 +77,7 @@ internal class PlaybackPathTracker<T> {
                 PlaybackPathStatus.SEARCHING -> PlaybackPathFailure.SEARCH
                 PlaybackPathStatus.RESOLVING -> PlaybackPathFailure.RESOLVE
                 else -> PlaybackPathFailure.STARTUP_TIMEOUT
-            })
+            }, it.sourceId, it.sourceLabel)
         }
     }
 

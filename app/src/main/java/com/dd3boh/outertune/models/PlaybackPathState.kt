@@ -6,12 +6,15 @@ data class PlaybackPathState(
     val originalPlatform: PlaybackPlatform = PlaybackPlatform.UNKNOWN,
     val currentPlatform: PlaybackPlatform? = null,
     val steps: List<PlaybackPathStep> = emptyList(),
+    val defaultSourceSaved: Boolean? = null,
 )
 
 data class PlaybackPathStep(
     val platform: PlaybackPlatform,
     val status: PlaybackPathStatus,
     val failures: List<PlaybackPathFailure> = emptyList(),
+    val sourceId: String? = null,
+    val sourceLabel: String? = null,
 )
 
 enum class PlaybackPlatform(val displayName: String) {
@@ -34,4 +37,4 @@ enum class PlaybackPlatform(val displayName: String) {
 }
 
 enum class PlaybackPathStatus { SEARCHING, RESOLVING, LOADING, PLAYING, PAUSED, FAILED, NO_MATCH, CANCELLED }
-enum class PlaybackPathFailure { SEARCH, RESOLVE, MEDIA, STARTUP_TIMEOUT, STALL_TIMEOUT }
+enum class PlaybackPathFailure { INITIALIZE, SEARCH, RESOLVE, MEDIA, STARTUP_TIMEOUT, STALL_TIMEOUT }

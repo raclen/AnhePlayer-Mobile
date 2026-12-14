@@ -23,13 +23,12 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.SdCard
+import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -37,8 +36,11 @@ import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -48,12 +50,15 @@ import androidx.navigation.NavController
 import com.dd3boh.outertune.BuildConfig
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.AllowAudioMixingKey
-import com.dd3boh.outertune.constants.AutoMatchCoversKey
-import com.dd3boh.outertune.constants.AutoMatchLyricsKey
+import com.dd3boh.outertune.constants.AudioFadeDurationMsKey
+import com.dd3boh.outertune.constants.AudioFadeEnabledKey
 import com.dd3boh.outertune.constants.StartupPage
 import com.dd3boh.outertune.constants.StartupPageKey
+import com.dd3boh.outertune.playback.AudioFadeMath
 import com.dd3boh.outertune.ui.component.PreferenceGroupTitle
 import com.dd3boh.outertune.ui.component.SwitchPreference
+import com.dd3boh.outertune.ui.dialog.AudioFadeDialog
+import com.dd3boh.outertune.ui.dialog.audioFadeSummary
 import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import com.dd3boh.outertune.utils.AppLogManager
 import com.dd3boh.outertune.utils.dataStore
@@ -165,21 +170,17 @@ fun SettingsScreen(
                 checked = allowAudioMixing,
                 onCheckedChange = onAudioMixingChange,
             )
-            val (autoMatchLyrics, onAutoMatchLyricsChange) = rememberPreference(AutoMatchLyricsKey, defaultValue = true)
-            SwitchPreference(
-                title = { Text(stringResource(R.string.auto_match_lyrics_title)) },
-                description = stringResource(R.string.auto_match_lyrics_description),
-                icon = { Icon(Icons.Rounded.Lyrics, null) },
-                checked = autoMatchLyrics,
-                onCheckedChange = onAutoMatchLyricsChange,
-            )
-            val (autoMatchCovers, onAutoMatchCoversChange) = rememberPreference(AutoMatchCoversKey, defaultValue = true)
-            SwitchPreference(
-                title = { Text(stringResource(R.string.auto_match_covers_title)) },
-                description = stringResource(R.string.auto_match_covers_description),
-                icon = { Icon(Icons.Rounded.Image, null) },
-                checked = autoMatchCovers,
-                onCheckedChange = onAutoMatchCoversChange,
+            val audioFadeEnabled by rememberPreference(AudioFadeEnabledKey, defaultValue = AudioFadeMath.DEFAULT_ENABLED)
+            val audioFadeDurationMs by rememberPreference(AudioFadeDurationMsKey, defaultValue = AudioFadeMath.DEFAULT_DURATION_MS)
+            var showAudioFadeDialog by rememberSaveable { mutableStateOf(false) }
+            if (showAudioFadeDialog) {
+                AudioFadeDialog(onDismiss = { showAudioFadeDialog = false })
+            }
+            SettingsNavPreference(
+                title = { Text(stringResource(R.string.audio_fade_title)) },
+                description = audioFadeSummary(audioFadeEnabled, audioFadeDurationMs),
+                icon = { Icon(Icons.Rounded.Waves, null) },
+                onClick = { showAudioFadeDialog = true },
             )
             SettingsNavPreference(
                 title = { Text(stringResource(R.string.appearance)) },

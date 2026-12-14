@@ -22,6 +22,14 @@ import org.junit.Test
 
 /** 仅注入假的搜索传输与 resolver，不访问网络、不创建播放器或 UI。 */
 class LxPlaybackFallbackTest {
+    @Test fun `native failure can try the second strict candidate without repeating search`() = runBlocking {
+        var searches = 0
+        val client = simpleClient(search = { _, _ -> searches++; listOf(info("one"), info("two")) })
+        assertEquals("tx_one", client.next()?.song?.id)
+        assertEquals("tx_two", client.next()?.song?.id)
+        assertNull(client.next())
+        assertEquals(1, searches)
+    }
     @Test
     fun `resolver receives complete candidate metadata without changing original route`() = runBlocking {
         val original = song().copy(sourceId = "original-id", sourceData = "original-data")
@@ -300,6 +308,7 @@ class LxPlaybackFallbackTest {
         assertEquals("kw_good", client.next()?.song?.id)
         assertEquals(listOf(LxSearchSource.KUGOU, LxSearchSource.QQ, LxSearchSource.KUWO), searched)
         assertEquals(listOf("tx_broken", "kw_good"), resolved)
+        assertEquals("wy_good", client.next()?.song?.id)
         assertNull(client.next())
     }
 
@@ -359,7 +368,7 @@ class LxPlaybackFallbackTest {
     }
 
     @Test
-    fun `platforms are never repeated across calls and at most three are attempted`() = runBlocking {
+    fun `all configured platforms are attempted once across calls`() = runBlocking {
         val searched = mutableListOf<LxSearchSource>()
         val client = LxPlaybackFallbackClient(
             original = song(),
@@ -371,12 +380,13 @@ class LxPlaybackFallbackTest {
         assertEquals("tx", client.next()?.song?.source)
         assertEquals("kw", client.next()?.song?.source)
         assertEquals("kg", client.next()?.song?.source)
+        assertEquals("wy", client.next()?.song?.source)
         repeat(3) { assertNull(client.next()) }
-        assertEquals(listOf(LxSearchSource.QQ, LxSearchSource.KUWO, LxSearchSource.KUGOU), searched)
+        assertEquals(listOf(LxSearchSource.QQ, LxSearchSource.KUWO, LxSearchSource.KUGOU, LxSearchSource.NETEASE), searched)
     }
 
     @Test
-    fun `empty failed and mismatched searches consume the three platform limit`() = runBlocking {
+    fun `empty failed and mismatched searches continue through all platforms`() = runBlocking {
         val searched = mutableListOf<LxSearchSource>()
         val client = LxPlaybackFallbackClient(
             original = song(),
@@ -392,7 +402,7 @@ class LxPlaybackFallbackTest {
         )
         assertNull(client.next())
         assertNull(client.next())
-        assertEquals(listOf(LxSearchSource.KUGOU, LxSearchSource.QQ, LxSearchSource.KUWO), searched)
+        assertEquals(listOf(LxSearchSource.KUGOU, LxSearchSource.QQ, LxSearchSource.KUWO, LxSearchSource.NETEASE), searched)
     }
 
     @Test

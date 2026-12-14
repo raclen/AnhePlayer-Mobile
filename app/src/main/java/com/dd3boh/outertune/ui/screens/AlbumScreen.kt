@@ -90,6 +90,8 @@ import com.dd3boh.outertune.constants.TopBarInsets
 import com.dd3boh.outertune.db.entities.Album
 import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
+import com.dd3boh.outertune.ui.component.AdaptiveGlassBackdropBox
+import com.dd3boh.outertune.ui.component.AdaptiveTopBar
 import com.dd3boh.outertune.ui.component.AutoResizeText
 import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.component.FloatingFooter
@@ -477,61 +479,56 @@ fun AlbumScreen(
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val insetsPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues()
         val albumWithSongsLocal = albumWithSongs
-        if (isLandscapeTwoPane() && albumWithSongsLocal != null && albumWithSongsLocal.songs.isNotEmpty()) {
-            LandscapeDetailSplit(
-                insetsPadding = insetsPadding,
-                leftWeight = 0.36f,
-                leftContent = {
-                    albumHeaderBlock(albumWithSongsLocal, 104.dp)
-                },
-                rightContent = { listPadding ->
-                    albumSongList(listPadding, false)
-                },
-            )
-        } else {
-            albumSongList(insetsPadding, true)
-        }
-
-        TopAppBar(
-            title = { },
-            navigationIcon = {
-                IconButton(
-                    onClick = navController::navigateUp,
-                    onLongClick = navController::backToMain
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = null
-                    )
-                }
-            },
-            windowInsets = TopBarInsets,
-            scrollBehavior = scrollBehavior
-        )
-
-        FloatingFooter(inSelectMode) {
-            if (albumWithSongsLocal != null && albumWithSongsLocal.songs.isNotEmpty()) {
-                SelectHeader(
+        val landscapeTwoPane = isLandscapeTwoPane()
+        AdaptiveGlassBackdropBox(
+            overlay = { screenBackdrop ->
+                AdaptiveTopBar(
+                    title = "",
                     navController = navController,
-                    selectedItems = selection.mapNotNull { id ->
-                        albumWithSongsLocal.songs.find { it.song.id == id }
-                    }.map { it.toMediaMetadata() },
-                    totalItemCount = albumWithSongsLocal.songs.size,
-                    onSelectAll = {
-                        selection.clear()
-                        selection.addAll(albumWithSongsLocal.songs.map { it.id })
-                    },
-                    onDeselectAll = { selection.clear() },
-                    menuState = menuState,
-                    onDismiss = onExitSelectionMode
+                    backdrop = screenBackdrop,
+                    scrollBehavior = scrollBehavior,
+                )
+
+                FloatingFooter(inSelectMode) {
+                    if (albumWithSongsLocal != null && albumWithSongsLocal.songs.isNotEmpty()) {
+                        SelectHeader(
+                            navController = navController,
+                            selectedItems = selection.mapNotNull { id ->
+                                albumWithSongsLocal.songs.find { it.song.id == id }
+                            }.map { it.toMediaMetadata() },
+                            totalItemCount = albumWithSongsLocal.songs.size,
+                            onSelectAll = {
+                                selection.clear()
+                                selection.addAll(albumWithSongsLocal.songs.map { it.id })
+                            },
+                            onDeselectAll = { selection.clear() },
+                            menuState = menuState,
+                            onDismiss = onExitSelectionMode
+                        )
+                    }
+                }
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .windowInsetsPadding(LocalPlayerAwareWindowInsets.current)
+                        .align(Alignment.BottomCenter)
                 )
             }
+        ) {
+            if (landscapeTwoPane && albumWithSongsLocal != null && albumWithSongsLocal.songs.isNotEmpty()) {
+                LandscapeDetailSplit(
+                    insetsPadding = insetsPadding,
+                    leftWeight = 0.36f,
+                    leftContent = {
+                        albumHeaderBlock(albumWithSongsLocal, 104.dp)
+                    },
+                    rightContent = { listPadding ->
+                        albumSongList(listPadding, false)
+                    },
+                )
+            } else {
+                albumSongList(insetsPadding, true)
+            }
         }
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .windowInsetsPadding(LocalPlayerAwareWindowInsets.current)
-                .align(Alignment.BottomCenter)
-        )
     }
 }

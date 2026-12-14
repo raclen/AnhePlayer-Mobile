@@ -55,9 +55,22 @@ internal data class GlobalDirectoryState(
     val loaded: Boolean = false,
     val hasMore: Boolean = false,
     val nextOffset: Int = 0,
-    val selectedGenreTag: String? = null,
+    val selectedGenreTag: String = RadioConstants.DEFAULT_GENRE_TAG,
     val query: String = "",
-)
+    val loadMoreFailed: Boolean = false,
+) {
+    val canLoadMore: Boolean
+        get() = !loading && !loadingMore && hasMore && (!failed || loadMoreFailed)
+
+    fun startRefresh(): GlobalDirectoryState = copy(
+        loading = true,
+        loadingMore = false,
+        failed = false,
+        loadMoreFailed = false,
+        hasMore = false,
+        nextOffset = 0,
+    )
+}
 
 @HiltViewModel
 internal class RadioViewModel @Inject constructor(
@@ -194,7 +207,15 @@ internal class RadioViewModel @Inject constructor(
         }
     }
 
-    fun selectGlobalGenre(tag: String?) {
+    fun updateGlobalCountry(countryCode: String) {
+        val normalized = RadioConstants.normalizeCountryCode(countryCode)
+        viewModelScope.launch {
+            context.dataStore.edit { prefs -> prefs[RadioCountryKey] = normalized }
+        }
+    }
+
+    fun selectGlobalGenre(tag: String) {
+        if (RadioConstants.GENRE_FILTERS.none { it.tag == tag }) return
         val current = _globalDirectory.value
         if (current.selectedGenreTag == tag && current.loaded) return
         _globalDirectory.update { it.copy(selectedGenreTag = tag) }
@@ -229,9 +250,8 @@ internal class RadioViewModel @Inject constructor(
             limit = RadioBrowserClient.DEFAULT_PAGE_SIZE,
             offset = 0,
         )
-        _globalDirectory.update {
-            it.copy(loading = true, loadingMore = false, failed = false)
-        }
+        // 保留旧目录供离线浏览，但新筛选不能沿用旧目录的分页游标。
+        _globalDirectory.update { it.startRefresh() }
         globalDirectoryJob = viewModelScope.launch {
             try {
                 val result = cache.load(
@@ -292,10 +312,10 @@ internal class RadioViewModel @Inject constructor(
 
     fun loadMoreGlobalDirectory() {
         val current = _globalDirectory.value
-        if (current.loading || current.loadingMore || !current.hasMore || globalLoadMoreJob?.isActive == true) return
+        if (!current.canLoadMore || globalLoadMoreJob?.isActive == true) return
         val generation = globalRequestGeneration
         val filters = globalFilters.value
-        _globalDirectory.update { it.copy(loadingMore = true, failed = false) }
+        _globalDirectory.update { it.copy(loadingMore = true, failed = false, loadMoreFailed = false) }
         globalLoadMoreJob = viewModelScope.launch {
             try {
                 val page = RadioBrowserClient.fetchStations(
@@ -323,7 +343,7 @@ internal class RadioViewModel @Inject constructor(
                 throw e
             } catch (_: Exception) {
                 if (generation != globalRequestGeneration) return@launch
-                _globalDirectory.update { it.copy(loadingMore = false, failed = true) }
+                _globalDirectory.update { it.copy(loadingMore = false, failed = true, loadMoreFailed = true) }
             }
         }
     }

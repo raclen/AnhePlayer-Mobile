@@ -37,8 +37,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarScrollBehavior
+import com.dd3boh.outertune.ui.component.AdaptiveGlassScreen
+import com.dd3boh.outertune.ui.component.AdaptiveTopBarIconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -75,11 +76,28 @@ fun LogSettingsScreen(
     val diagnosticSummary = remember { AppLogManager.getDiagnosticSummary() }
     fun runtimeReport() = "$diagnosticSummary\n${AppLogManager.crashTrail.describe()}\n--- 近期运行日志 ---\n$runtimeLog"
 
-    SettingsContentPane(
-        modifier = Modifier.fillMaxHeight(),
-        columnModifier = Modifier
-            .verticalScroll(rememberScrollState())
+    AdaptiveGlassScreen(
+        title = "日志与错误排查",
+        navController = navController,
+        scrollBehavior = scrollBehavior,
+        actions = { isGlass, backdrop ->
+            AdaptiveTopBarIconButton(
+                isGlass = isGlass,
+                backdrop = backdrop,
+                onClick = { refreshTrigger++ },
+            ) {
+                Icon(
+                    Icons.Rounded.Refresh,
+                    contentDescription = "刷新日志"
+                )
+            }
+        },
     ) {
+        SettingsContentPane(
+            modifier = Modifier.fillMaxHeight(),
+            columnModifier = Modifier
+                .verticalScroll(rememberScrollState())
+        ) {
         // 1. 崩溃日志模块
         PreferenceGroupTitle(title = "闪退崩溃日志")
         if (!crashLog.isNullOrEmpty()) {
@@ -365,31 +383,5 @@ fun LogSettingsScreen(
 
         Spacer(modifier = Modifier.height(96.dp))
     }
-
-    TopAppBar(
-        title = { Text("日志与错误排查") },
-        navigationIcon = {
-            IconButton(
-                onClick = navController::navigateUp,
-                onLongClick = navController::backToMain
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = null
-                )
-            }
-        },
-        actions = {
-            IconButton(
-                onClick = { refreshTrigger++ }
-            ) {
-                Icon(
-                    Icons.Rounded.Refresh,
-                    contentDescription = "刷新日志"
-                )
-            }
-        },
-        windowInsets = TopBarInsets,
-        scrollBehavior = scrollBehavior
-    )
+    }
 }

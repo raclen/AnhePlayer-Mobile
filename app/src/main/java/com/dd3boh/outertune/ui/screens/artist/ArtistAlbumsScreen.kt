@@ -47,6 +47,8 @@ import com.dd3boh.outertune.constants.CONTENT_TYPE_ALBUM
 import com.dd3boh.outertune.constants.CONTENT_TYPE_HEADER
 import com.dd3boh.outertune.constants.GridThumbnailHeight
 import com.dd3boh.outertune.constants.TopBarInsets
+import com.dd3boh.outertune.ui.component.AdaptiveGlassBackdropBox
+import com.dd3boh.outertune.ui.component.AdaptiveTopBar
 import com.dd3boh.outertune.ui.component.LibraryAlbumGridItem
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.utils.backToMain
@@ -90,67 +92,62 @@ fun ArtistAlbumsScreen(
     BoxWithConstraints(
         modifier = Modifier.fillMaxSize()
     ) {
-        LazyVerticalGrid(
-            state = lazyGridState,
-            columns = GridCells.Adaptive(minSize = if (maxWidth >= 840.dp) 196.dp else GridThumbnailHeight + 24.dp),
-            contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues()
-        ) {
-            item(
-                key = "header",
-                span = { GridItemSpan(maxLineSpan) },
-                contentType = CONTENT_TYPE_HEADER
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = pluralStringResource(R.plurals.n_album, albums.size, albums.size),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.secondary
-                    )
-                }
-            }
-
-            items(
-                items = albums,
-                key = { it.id },
-                contentType = { CONTENT_TYPE_ALBUM }
-            ) { album ->
-                LibraryAlbumGridItem(
+        val gridMinSize = if (maxWidth >= 840.dp) 196.dp else GridThumbnailHeight + 24.dp
+        AdaptiveGlassBackdropBox(
+            overlay = { screenBackdrop ->
+                AdaptiveTopBar(
+                    title = artist?.artist?.name.orEmpty(),
                     navController = navController,
-                    menuState = menuState,
-                    coroutineScope = coroutineScope,
-                    album = album,
-                    isActive = album.id == mediaMetadata?.album?.id,
-                    isPlaying = isPlaying,
-                    modifier = Modifier.animateItem()
+                    backdrop = screenBackdrop,
+                    scrollBehavior = scrollBehavior,
+                )
+
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .windowInsetsPadding(LocalPlayerAwareWindowInsets.current)
+                        .align(Alignment.BottomCenter)
                 )
             }
-        }
-
-        TopAppBar(
-            title = { Text(artist?.artist?.name.orEmpty()) },
-            navigationIcon = {
-                IconButton(
-                    onClick = navController::navigateUp,
-                    onLongClick = navController::backToMain
+        ) {
+            LazyVerticalGrid(
+                state = lazyGridState,
+                columns = GridCells.Adaptive(minSize = gridMinSize),
+                contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues()
+            ) {
+                item(
+                    key = "header",
+                    span = { GridItemSpan(maxLineSpan) },
+                    contentType = CONTENT_TYPE_HEADER
                 ) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = null
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = pluralStringResource(R.plurals.n_album, albums.size, albums.size),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                }
+
+                items(
+                    items = albums,
+                    key = { it.id },
+                    contentType = { CONTENT_TYPE_ALBUM }
+                ) { album ->
+                    LibraryAlbumGridItem(
+                        navController = navController,
+                        menuState = menuState,
+                        coroutineScope = coroutineScope,
+                        album = album,
+                        isActive = album.id == mediaMetadata?.album?.id,
+                        isPlaying = isPlaying,
+                        modifier = Modifier.animateItem()
                     )
                 }
-            },
-            windowInsets = TopBarInsets,
-            scrollBehavior = scrollBehavior
-        )
-
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .windowInsetsPadding(LocalPlayerAwareWindowInsets.current)
-                .align(Alignment.BottomCenter)
-        )
+            }
+        }
     }
 }

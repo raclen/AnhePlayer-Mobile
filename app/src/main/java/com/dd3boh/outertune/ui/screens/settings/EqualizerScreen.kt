@@ -15,7 +15,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -25,8 +24,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarScrollBehavior
+import com.dd3boh.outertune.ui.component.AdaptiveGlassScreen
 import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -79,65 +78,54 @@ fun EqualizerScreen(
         ?.value ?: true
     val switchEnabled = playerConnection != null && deviceAvailable
 
-    SettingsContentPane(
-        modifier = Modifier.fillMaxHeight(),
-        columnModifier = Modifier
-            .verticalScroll(rememberScrollState())
+    AdaptiveGlassScreen(
+        title = stringResource(R.string.sound_effects),
+        navController = navController,
+        scrollBehavior = scrollBehavior,
     ) {
-        if (!deviceAvailable) {
-            WarningCard(stringResource(R.string.equalizer_unavailable_device))
-            Spacer(Modifier.height(12.dp))
-        } else if (audioOffload) {
-            WarningCard(stringResource(R.string.equalizer_offload_warning))
-            Spacer(Modifier.height(12.dp))
-        }
+        SettingsContentPane(
+            modifier = Modifier.fillMaxHeight(),
+            columnModifier = Modifier
+                .verticalScroll(rememberScrollState())
+        ) {
+            if (!deviceAvailable) {
+                WarningCard(stringResource(R.string.equalizer_unavailable_device))
+                Spacer(Modifier.height(12.dp))
+            } else if (audioOffload) {
+                WarningCard(stringResource(R.string.equalizer_offload_warning))
+                Spacer(Modifier.height(12.dp))
+            }
 
-        SaltGroupedCard(modifier = Modifier.fillMaxWidth()) {
-            SwitchPreference(
-                title = { Text("启用均衡器") },
-                description = "关闭后保留当前预设，播放时不再应用音效",
-                icon = { Icon(Icons.Rounded.GraphicEq, null) },
-                checked = enabled && switchEnabled,
-                onCheckedChange = setEnabled,
-                isEnabled = switchEnabled,
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-
-        EqualizerPresets.all.forEach { preset ->
-            EqualizerPresetCard(
-                preset = preset,
-                selected = preset.id == presetId,
-                onClick = {
-                    setPresetId(preset.id)
-                    if (!enabled) {
-                        setEnabled(true)
-                    }
-                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                }
-            )
-            Spacer(Modifier.height(10.dp))
-        }
-
-        Spacer(Modifier.height(96.dp))
-    }
-
-    TopAppBar(
-        title = { Text(stringResource(R.string.sound_effects)) },
-        navigationIcon = {
-            IconButton(
-                onClick = navController::navigateUp,
-                onLongClick = navController::backToMain
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = null
+            SaltGroupedCard(modifier = Modifier.fillMaxWidth()) {
+                SwitchPreference(
+                    title = { Text("启用均衡器") },
+                    description = "关闭后保留当前预设，播放时不再应用音效",
+                    icon = { Icon(Icons.Rounded.GraphicEq, null) },
+                    checked = enabled && switchEnabled,
+                    onCheckedChange = setEnabled,
+                    isEnabled = switchEnabled,
                 )
             }
-        },
-        windowInsets = TopBarInsets,
-        scrollBehavior = scrollBehavior
-    )
+            Spacer(Modifier.height(12.dp))
+
+            EqualizerPresets.all.forEach { preset ->
+                EqualizerPresetCard(
+                    preset = preset,
+                    selected = preset.id == presetId,
+                    onClick = {
+                        setPresetId(preset.id)
+                        if (!enabled) {
+                            setEnabled(true)
+                        }
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                    }
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+
+            Spacer(Modifier.height(96.dp))
+        }
+    }
 }
 
 @Composable

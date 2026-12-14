@@ -5,7 +5,6 @@ import androidx.activity.compose.LocalActivity
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -22,8 +21,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -48,13 +45,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
-import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Timer
@@ -143,7 +138,6 @@ import com.dd3boh.outertune.utils.QueueOpenEntry
 import com.dd3boh.outertune.ui.component.BottomSheetState
 import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.component.LyricsDisplay
-import com.dd3boh.outertune.ui.component.LyricsFontSizeControlBar
 import com.dd3boh.outertune.ui.component.LyricsPreview
 import com.dd3boh.outertune.ui.component.LyricsSourceBadge
 import com.dd3boh.outertune.ui.component.LyricsStyle
@@ -675,7 +669,6 @@ private fun CoverPage(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LyricsPage(
     display: LyricsDisplay,
@@ -692,10 +685,9 @@ private fun LyricsPage(
     val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
 
     val lyricsTextPosition by rememberEnumPreference(LyricsTextPositionKey, LyricsPosition.CENTER)
-    var lyricsFontSize by rememberPreference(LyricFontSizeKey, DEFAULT_LYRIC_FONT_SIZE)
+    val lyricsFontSize by rememberPreference(LyricFontSizeKey, DEFAULT_LYRIC_FONT_SIZE)
     val clampedFontSize = lyricsFontSize.coerceIn(MIN_LYRIC_FONT_SIZE, MAX_LYRIC_FONT_SIZE)
     val lyricsClickable by rememberPreference(LyricClickable, true)
-    var showFontSizeBar by rememberSaveable { mutableStateOf(false) }
 
     val style = remember(contentColor, clampedFontSize, lyricsTextPosition) {
         LyricsStyle(
@@ -732,22 +724,10 @@ private fun LyricsPage(
                     .fadingEdge(vertical = fadeHeight)
             )
         }
-        AnimatedVisibility(visible = showFontSizeBar) {
-            LyricsFontSizeControlBar(
-                fontSize = clampedFontSize,
-                onFontSizeChange = { lyricsFontSize = it },
-                accentColor = MaterialTheme.colorScheme.primary,
-                contentColor = contentColor,
-                containerColor = contentColor.copy(alpha = 0.12f),
-                modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 4.dp),
-            )
-        }
         val metadata = mediaMetadata
         if (metadata != null) {
-            FlowRow(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                itemVerticalAlignment = Alignment.CenterVertically,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = horizontalPadding, vertical = 2.dp)
@@ -757,56 +737,6 @@ private fun LyricsPage(
                     color = contentColor.copy(alpha = 0.6f),
                     onClick = { menuState.showLyricsMenu(playerConnection, metadata) },
                 )
-                Surface(
-                    onClick = {
-                        menuState.showLyricsMenu(playerConnection, metadata, openSearch = true)
-                    },
-                    shape = CircleShape,
-                    color = contentColor.copy(alpha = 0.10f),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = stringResource(R.string.search_lyrics),
-                            tint = contentColor.copy(alpha = 0.85f),
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = stringResource(R.string.search_lyrics),
-                            color = contentColor.copy(alpha = 0.85f),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                }
-                Surface(
-                    onClick = { showFontSizeBar = !showFontSizeBar },
-                    shape = CircleShape,
-                    color = if (showFontSizeBar) contentColor.copy(alpha = 0.22f) else contentColor.copy(alpha = 0.10f),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.FormatSize,
-                            contentDescription = "调节歌词字号",
-                            tint = contentColor.copy(alpha = 0.85f),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "${clampedFontSize}",
-                            color = contentColor.copy(alpha = 0.85f),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    }
-                }
             }
         }
     }

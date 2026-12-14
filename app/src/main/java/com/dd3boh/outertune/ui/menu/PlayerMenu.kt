@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Route
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SlowMotionVideo
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -90,26 +92,36 @@ import com.dd3boh.outertune.LocalDownloadUtil
 import com.dd3boh.outertune.LocalMenuState
 import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.R
+import com.dd3boh.outertune.constants.AudioFadeDurationMsKey
+import com.dd3boh.outertune.constants.AudioFadeEnabledKey
+import com.dd3boh.outertune.constants.LyricFontSizeKey
 import com.dd3boh.outertune.constants.ShowLyricsKey
 import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.playback.AudioFadeMath
 import com.dd3boh.outertune.playback.DownloadUtil
 import com.dd3boh.outertune.source.kugou.KugouLxDownloadAdapter
 import com.dd3boh.outertune.ui.component.BigSeekBar
 import com.dd3boh.outertune.ui.component.BottomSheetState
+import com.dd3boh.outertune.ui.component.LyricsFontSizeControlBar
 import com.dd3boh.outertune.ui.component.showLyricsMenu
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
 import com.dd3boh.outertune.ui.dialog.AddToQueueDialog
 import com.dd3boh.outertune.ui.dialog.ArtistDialog
+import com.dd3boh.outertune.ui.dialog.AudioFadeDialog
 import com.dd3boh.outertune.ui.dialog.CoverMenuDialog
 import com.dd3boh.outertune.ui.dialog.DetailsDialog
 import com.dd3boh.outertune.ui.dialog.PlaybackPathDialog
 import com.dd3boh.outertune.ui.dialog.StandardDialogProperties
+import com.dd3boh.outertune.ui.dialog.audioFadeSummary
 import com.dd3boh.outertune.ui.dialog.standardDialogModifier
 import com.dd3boh.outertune.ui.theme.AppShapes
 import com.dd3boh.outertune.ui.theme.AppStyle
 import com.dd3boh.outertune.ui.theme.SaltGroupedCard
+import com.dd3boh.outertune.ui.utils.DEFAULT_LYRIC_FONT_SIZE
 import com.dd3boh.outertune.ui.utils.DeleteLocalSongsConfirmDialog
+import com.dd3boh.outertune.ui.utils.MAX_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.MIN_LYRIC_FONT_SIZE
 import com.dd3boh.outertune.ui.utils.albumBrowseRoute
 import com.dd3boh.outertune.ui.utils.artistBrowseRoute
 import com.dd3boh.outertune.ui.utils.rememberLocalMediaDeleter
@@ -150,6 +162,10 @@ fun PlayerMenu(
     val clipboardManager = LocalClipboard.current
 
     var showLyrics by rememberPreference(ShowLyricsKey, defaultValue = false)
+    val audioFadeEnabled by rememberPreference(AudioFadeEnabledKey, defaultValue = AudioFadeMath.DEFAULT_ENABLED)
+    val audioFadeDurationMs by rememberPreference(AudioFadeDurationMsKey, defaultValue = AudioFadeMath.DEFAULT_DURATION_MS)
+    var lyricsFontSize by rememberPreference(LyricFontSizeKey, DEFAULT_LYRIC_FONT_SIZE)
+    val clampedFontSize = lyricsFontSize.coerceIn(MIN_LYRIC_FONT_SIZE, MAX_LYRIC_FONT_SIZE)
 
     val playerConnection = LocalPlayerConnection.current ?: return
     val playbackPath by playerConnection.playbackPath.collectAsState()
@@ -197,6 +213,29 @@ fun PlayerMenu(
     if (showPitchTempoDialog) {
         PitchTempoDialog(
             onDismiss = { showPitchTempoDialog = false }
+        )
+    }
+
+    var showLyricFontSizeDialog by rememberSaveable {
+        mutableStateOf(false)
+    }
+
+    if (showLyricFontSizeDialog) {
+        LyricFontSizeDialog(
+            fontSize = clampedFontSize,
+            onFontSizeChange = { lyricsFontSize = it },
+            onReset = { lyricsFontSize = DEFAULT_LYRIC_FONT_SIZE },
+            onDismiss = { showLyricFontSizeDialog = false },
+        )
+    }
+
+    var showAudioFadeDialog by rememberSaveable {
+        mutableStateOf(false)
+    }
+
+    if (showAudioFadeDialog) {
+        AudioFadeDialog(
+            onDismiss = { showAudioFadeDialog = false },
         )
     }
 
@@ -397,6 +436,17 @@ fun PlayerMenu(
         }
         add { itemModifier ->
             PlayerMenuAction(
+                icon = Icons.Rounded.FormatSize,
+                title = R.string.lyrics_font_size,
+                subtitle = "${clampedFontSize}sp",
+                modifier = itemModifier,
+                compact = isWideLandscape,
+            ) {
+                showLyricFontSizeDialog = true
+            }
+        }
+        add { itemModifier ->
+            PlayerMenuAction(
                 icon = Icons.Rounded.Info,
                 title = R.string.details,
                 modifier = itemModifier,
@@ -450,6 +500,17 @@ fun PlayerMenu(
                 onDismiss()
                 playerBottomSheetState.collapseSoft()
                 navController.navigate("settings/equalizer")
+            }
+        }
+        add { itemModifier ->
+            PlayerMenuAction(
+                icon = Icons.Rounded.Waves,
+                title = R.string.audio_fade_title,
+                subtitle = audioFadeSummary(audioFadeEnabled, audioFadeDurationMs),
+                modifier = itemModifier,
+                compact = isWideLandscape,
+            ) {
+                showAudioFadeDialog = true
             }
         }
         add { itemModifier ->
@@ -682,6 +743,43 @@ fun PlayerMenu(
         )
     }
 
+}
+
+@Composable
+private fun LyricFontSizeDialog(
+    fontSize: Int,
+    onFontSizeChange: (Int) -> Unit,
+    onReset: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        modifier = Modifier.standardDialogModifier(),
+        properties = StandardDialogProperties,
+        shape = AppShapes.Large,
+        containerColor = AppStyle.surfaces.sheetBackground,
+        tonalElevation = 0.dp,
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.lyrics_font_size)) },
+        dismissButton = {
+            TextButton(onClick = onReset) {
+                Text(stringResource(R.string.reset))
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(android.R.string.ok))
+            }
+        },
+        text = {
+            LyricsFontSizeControlBar(
+                fontSize = fontSize,
+                onFontSizeChange = onFontSizeChange,
+                accentColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            )
+        }
+    )
 }
 
 @Composable

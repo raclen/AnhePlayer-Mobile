@@ -83,6 +83,9 @@ import com.dd3boh.outertune.db.entities.EventWithSong
 import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
+import com.dd3boh.outertune.ui.component.AdaptiveGlassBackdropBox
+import com.dd3boh.outertune.ui.component.AdaptiveTopBar
+import com.dd3boh.outertune.ui.component.AdaptiveTopBarIconButton
 import com.dd3boh.outertune.ui.component.FloatingFooter
 import com.dd3boh.outertune.ui.component.ChipsRow
 import com.dd3boh.outertune.ui.component.ContentEmptyState
@@ -203,6 +206,39 @@ fun HistoryScreen(
         val columns = adaptiveListColumns()
         val emptyHeight = (maxHeight * 0.66f).coerceAtMost(380.dp)
         ScrollToTopManager(navController, lazyListState)
+        AdaptiveGlassBackdropBox(
+            overlay = { screenBackdrop ->
+                if (!showSongFilters) {
+                    AdaptiveTopBar(
+                        title = stringResource(R.string.history),
+                        navController = navController,
+                        backdrop = screenBackdrop,
+                        onBack = {
+                            if (isSearching) {
+                                closeSearch()
+                            } else {
+                                navController.navigateUp()
+                            }
+                        },
+                        onBackLongClick = if (!isSearching) { { navController.backToMain() } } else null,
+                        actions = { isGlass, backdrop ->
+                            if (!isSearching) {
+                                AdaptiveTopBarIconButton(
+                                    isGlass = isGlass,
+                                    backdrop = backdrop,
+                                    onClick = { isSearching = true },
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Search,
+                                        contentDescription = null
+                                    )
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+        ) {
         LazyColumn(
             state = lazyListState,
             contentPadding = LocalPlayerAwareWindowInsets.current
@@ -412,45 +448,6 @@ fun HistoryScreen(
                 .windowInsetsPadding(LocalPlayerAwareWindowInsets.current)
                 .align(Alignment.BottomCenter)
         )
-    }
-
-    if (!showSongFilters) {
-        TopAppBar(
-            title = { Text(stringResource(R.string.history)) },
-            navigationIcon = {
-                IconButton(
-                    onClick = {
-                        if (isSearching) {
-                            closeSearch()
-                        } else {
-                            navController.navigateUp()
-                        }
-                    },
-                    onLongClick = {
-                        if (!isSearching) {
-                            navController.backToMain()
-                        }
-                    }
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = null
-                    )
-                }
-            },
-            actions = {
-                if (!isSearching) {
-                    IconButton(
-                        onClick = { isSearching = true }
-                    ) {
-                        Icon(
-                            Icons.Rounded.Search,
-                            contentDescription = null
-                        )
-                    }
-                }
-            },
-            windowInsets = TopBarInsets,
-        )
+        }
     }
 }

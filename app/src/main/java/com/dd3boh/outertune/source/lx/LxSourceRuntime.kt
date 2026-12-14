@@ -5,9 +5,13 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.util.Base64
 import android.util.Log
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
 import com.dd3boh.outertune.BuildConfig
 import com.dd3boh.outertune.constants.LxActiveSourceIdKey
 import com.dd3boh.outertune.constants.LxSourceListKey
+import com.dd3boh.outertune.constants.LxSourceNameKey
+import com.dd3boh.outertune.constants.LxSourceSelectionRevisionKey
 import com.dd3boh.outertune.constants.LxSourceQualityKey
 import com.dd3boh.outertune.constants.LxSourceScriptKey
 import com.dd3boh.outertune.models.MediaMetadata
@@ -20,9 +24,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -52,6 +56,7 @@ import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -72,20 +77,126 @@ object LxSourceRuntime {
         .readTimeout(HTTP_MAX_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .writeTimeout(HTTP_MAX_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .build()
-    private var runtime: ScriptRuntime? = null
+    private val runtimes = mutableMapOf<String, ScriptRuntime>()
+    private var defaultHash: String? = null
+    private var playbackHash: String? = null
+    private val selectionEpoch = AtomicLong()
+
+    internal data class SourceSnapshot(
+        val sources: List<LxSourceItem>,
+        val activeId: String,
+        val revision: Long,
+        internal val epoch: Long = 0,
+    )
+
+    /** 点击时立即作废旧保存；持久化 revision 由设置的原子 edit 更新。 */
+    fun beginManualSourceChange() { selectionEpoch.incrementAndGet() }
+
+    internal suspend fun sourceSnapshot(): SourceSnapshot {
+        check(::appContext.isInitialized) { "洛雪音源运行时尚未初始化" }
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val epoch = selectionEpoch.get()
+            val settings = appContext.dataStore.data.first()
+            if (selectionEpoch.get() != epoch) continue
+            val sources = orderedSources(settings)
+            synchronized(this) {
+                defaultHash = sources.firstOrNull()?.script?.sha256()
+                pruneRuntimes()
+            }
+            return SourceSnapshot(sources, settings[LxActiveSourceIdKey].orEmpty(),
+                settings[LxSourceSelectionRevisionKey] ?: 0L, epoch)
+        }
+    }
+
+    private fun orderedSources(settings: Preferences): List<LxSourceItem> = LxSourceSelection.orderedSources(settings)
+
+    private fun matchesSnapshot(settings: Preferences, snapshot: SourceSnapshot): Boolean =
+        selectionEpoch.get() == snapshot.epoch &&
+            LxSourceSelection.matches(settings, snapshot.sources, snapshot.activeId, snapshot.revision)
+
+    internal suspend fun isSnapshotCurrent(snapshot: SourceSnapshot): Boolean =
+        matchesSnapshot(appContext.dataStore.data.first(), snapshot)
+
+    internal suspend fun promoteDefault(snapshot: SourceSnapshot, item: LxSourceItem, stillCurrent: () -> Boolean): Boolean {
+        var saved = false
+        appContext.dataStore.edit { settings ->
+            // Media3 归属与赋值在同一主线程片段，不从 DataStore 工作线程访问播放器。
+            withContext(Dispatchers.Main) {
+                if (!matchesSnapshot(settings, snapshot) || !stillCurrent() ||
+                    snapshot.sources.none { it.id == item.id && it.script == item.script }) return@withContext
+                settings[LxActiveSourceIdKey] = item.id
+                settings[LxSourceScriptKey] = item.script
+                settings[LxSourceNameKey] = item.name
+                settings[LxSourceSelectionRevisionKey] = snapshot.revision + 1L
+                saved = true
+            }
+        }
+        if (saved) synchronized(this) {
+            defaultHash = item.script.sha256()
+            pruneRuntimes()
+        }
+        return saved
+    }
+
+    internal suspend fun supportedPlaybackSources(item: LxSourceItem): Set<String> =
+        withScript(item.script, playback = true) { _, instance -> instance.capabilities.await() }
+
+    internal suspend fun resolveForSource(metadata: MediaMetadata, item: LxSourceItem): String =
+        resolveAudioWithScript(metadata, null, item.script, playback = true).url
+
+    @Synchronized
+    fun releasePlaybackSources() {
+        playbackHash = null
+        pruneRuntimes()
+    }
+
+    /** 调用者持有租约，换默认/取消试播只清理无人使用的非默认实例。 */
+    private fun pruneRuntimes() {
+        val idle = runtimes.values.filter { it.owners == 0 &&
+            (it.closed || it.hash != defaultHash && it.hash != playbackHash) }
+        idle.forEach { runtimes.remove(it.hash); it.close() }
+    }
+
+    private suspend fun <T> withScript(script: String, playback: Boolean = false,
+        block: suspend (LxBridgeDispatcher, ScriptRuntime) -> T): T = withContext(Dispatchers.IO) {
+        currentCoroutineContext().ensureActive()
+        val instance = synchronized(this@LxSourceRuntime) {
+            val hash = script.sha256()
+            if (playback) playbackHash = hash
+            val current = runtimeFor(script, hash)
+            current.owners++
+            pruneRuntimes()
+            current
+        }
+        try {
+            val bridge = withTimeout(INITIALIZATION_TIMEOUT_MS) {
+                val loaded = instance.ready.await()
+                instance.capabilities.await()
+                loaded
+            }
+            block(bridge, instance)
+        } finally {
+            synchronized(this@LxSourceRuntime) { instance.owners--; pruneRuntimes() }
+        }
+    }
 
     private class ScriptRuntime(val hash: String) {
         val thread = HandlerThread("LxSourceRuntime").apply { start() }
         val handler = Handler(thread.looper)
         val ready = CompletableDeferred<LxBridgeDispatcher>()
+        val capabilities = CompletableDeferred<Set<String>>()
+        var owners = 0
         // QuickJS 的创建和销毁只在所属线程；停用时可先关闭已发布的回调分发器。
         var context: QuickJSContext? = null
         @Volatile var bridge: LxBridgeDispatcher? = null
         @Volatile var closed = false
 
         fun close() {
+            if (closed) return
             closed = true
             ready.completeExceptionally(IllegalStateException("洛雪音源已切换"))
+            capabilities.completeExceptionally(IllegalStateException("洛雪音源已切换"))
             bridge?.close()
             if (!handler.post(::releaseOnRuntimeThread)) thread.quitSafely()
         }
@@ -109,9 +220,12 @@ object LxSourceRuntime {
     suspend fun resolve(metadata: MediaMetadata, qualityOverride: String? = null): String =
         resolveAudio(metadata, qualityOverride).url
 
-    internal suspend fun resolveAudio(metadata: MediaMetadata, qualityOverride: String? = null): ResolvedAudio = withContext(Dispatchers.IO) {
+    internal suspend fun resolveAudio(metadata: MediaMetadata, qualityOverride: String? = null): ResolvedAudio =
+        resolveAudioWithScript(metadata, qualityOverride, requireScript())
+
+    private suspend fun resolveAudioWithScript(metadata: MediaMetadata, qualityOverride: String?, script: String,
+        playback: Boolean = false): ResolvedAudio = withScript(script, playback) { bridge, _ ->
         check(::appContext.isInitialized) { "洛雪音源运行时尚未初始化" }
-        val bridge = ensureLoaded(requireScript())
 
         val source = metadata.source ?: error("歌曲缺少洛雪来源信息")
         val musicInfo = metadata.sourceData?.let { lxJson.parseToJsonElement(it).jsonObject.toScriptMusicInfo() }
@@ -160,16 +274,16 @@ object LxSourceRuntime {
             val musicInfo = metadata.sourceData?.let { lxJson.parseToJsonElement(it).jsonObject.toScriptMusicInfo() } ?: return null
 
             val script = getActiveScript() ?: return null
-            val bridge = ensureLoaded(script)
-
-            val data = buildJsonObject {
-                put("source", source)
-                put("action", action)
-                put("info", musicInfo)
+            withScript(script) { bridge, _ ->
+                val data = buildJsonObject {
+                    put("source", source)
+                    put("action", action)
+                    put("info", musicInfo)
+                }
+                val result = withTimeoutOrNull(EXTRA_REQUEST_TIMEOUT_MS) { bridge.request(data) }
+                if (result?.get("status")?.jsonPrimitive?.contentOrNull != "true") null
+                else result["result"]?.jsonObject?.get("data")?.jsonObject
             }
-            val result = withTimeoutOrNull(EXTRA_REQUEST_TIMEOUT_MS) { bridge.request(data) } ?: return null
-            if (result["status"]?.jsonPrimitive?.contentOrNull != "true") return null
-            result["result"]?.jsonObject?.get("data")?.jsonObject
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -184,37 +298,13 @@ object LxSourceRuntime {
             ?: error("尚未导入洛雪音源，请前往「设置 → 洛雪音源」导入音源脚本")
 
     /** 获取当前激活的音源脚本，优先从多音源列表读取激活项，平滑回退单音源键 */
-    private suspend fun getActiveScript(): String? {
-        val settings = appContext.dataStore.data.first()
-        val rawList = settings[LxSourceListKey]
-        if (!rawList.isNullOrBlank()) {
-            val list = runCatching {
-                lxJson.decodeFromString<List<LxSourceItem>>(rawList)
-            }.getOrDefault(emptyList())
-            val activeId = settings[LxActiveSourceIdKey]
-            val activeItem = list.find { it.id == activeId } ?: list.firstOrNull()
-            if (activeItem != null && activeItem.script.isNotBlank()) {
-                return activeItem.script
-            }
-        }
-        return settings[LxSourceScriptKey]?.takeIf(String::isNotBlank)
-    }
-
-    private suspend fun ensureLoaded(script: String): LxBridgeDispatcher {
-        val hash = script.sha256()
-        currentCoroutineContext().ensureActive()
-        val instance = runtimeFor(script, hash)
-        // 单首歌的暂停/超时结束自己的等待，不销毁正被下载或预取共用的脚本。
-        return withTimeoutOrNull(INITIALIZATION_TIMEOUT_MS) { instance.ready.await() }
-            ?: error("洛雪音源初始化超时")
-    }
+    private suspend fun getActiveScript(): String? = sourceSnapshot().sources.firstOrNull()?.script
 
     @Synchronized
     private fun runtimeFor(script: String, hash: String): ScriptRuntime {
-        runtime?.takeIf { it.hash == hash && !it.closed }?.let { return it }
-        runtime?.close()
+        runtimes[hash]?.takeIf { !it.closed }?.let { return it }
         val instance = ScriptRuntime(hash)
-        runtime = instance
+        runtimes[hash] = instance
         val runtimeKey = UUID.randomUUID().toString()
         val runtimeHandler = instance.handler
         // 部分音源会把脚本头部 @version 上报服务端做指纹校验，固定版本号会被判定为伪造脚本
@@ -244,7 +334,24 @@ object LxSourceRuntime {
                     override fun warn(info: String) { Log.w(TAG, info) }
                     override fun error(info: String) { Log.e(TAG, info) }
                 })
-                createNativeBridge(js, runtimeHandler, runtimeKey, dispatcher)
+                createNativeBridge(js, runtimeHandler, runtimeKey, dispatcher) { info ->
+                    if (info["status"]?.jsonPrimitive?.contentOrNull != "true") {
+                        instance.capabilities.completeExceptionally(IllegalStateException("洛雪音源初始化失败"))
+                        // native init 回调仍在执行 JS，只排队销毁，不能在当前栈内 destroy。
+                        instance.close()
+                    } else {
+                        val sources = (info["info"] as? JsonObject)?.get("sources") as? JsonObject
+                        val supported = sources.orEmpty().mapNotNull { (source, value) ->
+                            val details = value as? JsonObject ?: return@mapNotNull null
+                            val actions = details["actions"] as? JsonArray
+                            val qualitys = details["qualitys"] as? JsonArray
+                            if (actions?.any { (it as? JsonPrimitive)?.contentOrNull == "musicUrl" } == true && !qualitys.isNullOrEmpty()) {
+                                if (source == "qishui") "qs" else source
+                            } else null
+                        }.toSet()
+                        instance.capabilities.complete(supported)
+                    }
+                }
                 js.evaluate(appContext.assets.open("script/user-api-preload.js").bufferedReader().use { it.readText() })
                 js.getGlobalObject().getJSFunction("lx_setup").call(
                     runtimeKey, "outertune_lx", "AnhePlayer 洛雪音源", "", scriptVersion, "", "", script
@@ -254,6 +361,7 @@ object LxSourceRuntime {
             } catch (_: Throwable) {
                 instance.closed = true
                 instance.ready.completeExceptionally(IllegalStateException("加载洛雪音源失败"))
+                instance.capabilities.completeExceptionally(IllegalStateException("加载洛雪音源失败"))
                 instance.releaseOnRuntimeThread()
             }
         }
@@ -261,9 +369,10 @@ object LxSourceRuntime {
         return instance
     }
 
-    private fun createNativeBridge(js: QuickJSContext, runtimeHandler: Handler, runtimeKey: String, bridge: LxBridgeDispatcher) {
+    private fun createNativeBridge(js: QuickJSContext, runtimeHandler: Handler, runtimeKey: String, bridge: LxBridgeDispatcher,
+        onInit: (JsonObject) -> Unit) {
         js.getGlobalObject().setProperty("__lx_native_call__") { args ->
-            if (args[0] == runtimeKey) handleScriptAction(args[1] as String, args[2] as String, bridge)
+            if (args[0] == runtimeKey) handleScriptAction(args[1] as String, args[2] as String, bridge, onInit)
             null
         }
         js.getGlobalObject().setProperty("__lx_native_call__set_timeout") { args ->
@@ -289,13 +398,13 @@ object LxSourceRuntime {
         js.getGlobalObject().setProperty("__lx_native_call__utils_rsa_encrypt") { "" }
     }
 
-    private fun handleScriptAction(action: String, data: String, bridge: LxBridgeDispatcher) {
+    private fun handleScriptAction(action: String, data: String, bridge: LxBridgeDispatcher, onInit: (JsonObject) -> Unit) {
         val payload = runCatching { lxJson.parseToJsonElement(data) }.getOrNull() ?: return
         when (action) {
             "request" -> (payload as? JsonObject)?.let { executeHttpRequest(it, bridge) }
             "cancelRequest" -> (payload as? JsonPrimitive)?.contentOrNull?.let(bridge::cancelHttpCall)
             "response" -> (payload as? JsonObject)?.let(bridge::respond)
-            "init" -> Log.i(TAG, "洛雪音源初始化完成")
+            "init" -> (payload as? JsonObject)?.let(onInit)
             "log" -> Log.d(TAG, data)
         }
     }

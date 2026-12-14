@@ -76,6 +76,8 @@ import androidx.media3.session.SessionToken
 import com.dd3boh.outertune.MainActivity
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.AudioDecoderKey
+import com.dd3boh.outertune.constants.AudioFadeDurationMsKey
+import com.dd3boh.outertune.constants.AudioFadeEnabledKey
 import com.dd3boh.outertune.constants.AudioGaplessOffloadKey
 import com.dd3boh.outertune.constants.AudioNormalizationKey
 import com.dd3boh.outertune.constants.AudioOffloadKey
@@ -83,6 +85,9 @@ import com.dd3boh.outertune.constants.AutoLoadMoreKey
 import com.dd3boh.outertune.constants.ENABLE_FFMETADATAEX
 import com.dd3boh.outertune.constants.KeepAliveKey
 import com.dd3boh.outertune.constants.KugouPlaybackQualityKey
+import com.dd3boh.outertune.constants.LxActiveSourceIdKey
+import com.dd3boh.outertune.constants.LxSourceListKey
+import com.dd3boh.outertune.constants.LxSourceSelectionRevisionKey
 import com.dd3boh.outertune.constants.MAX_PLAYER_CONSECUTIVE_ERR
 import com.dd3boh.outertune.constants.MaxQueuesKey
 import com.dd3boh.outertune.constants.MediaSessionConstants.CommandToggleLike
@@ -128,10 +133,12 @@ import com.dd3boh.outertune.playback.wma.isWmaName
 import com.dd3boh.outertune.source.PlaybackUrlResolutionException
 import com.dd3boh.outertune.source.SourceCapabilities
 import com.dd3boh.outertune.source.SourceResolver
-import com.dd3boh.outertune.source.lx.LxPlaybackFallbackClient
 import com.dd3boh.outertune.source.lx.LxPlaybackFallbackResult
 import com.dd3boh.outertune.source.lx.LxPlaybackFallbackStage
+import com.dd3boh.outertune.source.lx.LxPlaybackSourceRecoveryClient
 import com.dd3boh.outertune.source.lx.LxSearchClient
+import com.dd3boh.outertune.source.lx.LxSourceItem
+import com.dd3boh.outertune.source.lx.LxSourceRuntime
 import com.dd3boh.outertune.utils.AppLogManager
 import com.dd3boh.outertune.utils.CoilBitmapLoader
 import com.dd3boh.outertune.utils.NetworkConnectivityObserver
@@ -159,6 +166,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -222,7 +230,9 @@ class MusicService : MediaLibraryService(),
         WmaPlaybackCache(JniWmaPreparer, File(cacheDir, "wma-pcm"))
     }
 
-    lateinit var player: ExoPlayer
+    private lateinit var exoPlayer: ExoPlayer
+    lateinit var player: Player
+    private lateinit var audioFadeController: AudioFadeController
     lateinit var equalizerController: EqualizerController
     private lateinit var mediaSession: MediaLibrarySession
     private var selfControllerFuture: ListenableFuture<MediaController>? = null
@@ -265,7 +275,9 @@ class MusicService : MediaLibraryService(),
     private val conceptRetries = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
     /** 在线歌曲解析出的地址只在内存中短期复用。 */
-    private val songUrlCache = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
+    private data class SongStreamCache(val first: String, val second: Long, val sourceItem: LxSourceItem?)
+    private val songUrlCache = java.util.concurrent.ConcurrentHashMap<String, SongStreamCache>()
+    private val originalPlaybackSources = java.util.concurrent.ConcurrentHashMap<Uri, LxSourceItem>()
     // 路由由加载线程实际选出，不在主线程或看门狗里额外扫描下载目录。
     private val onlinePlaybackRoutes = LruCache<Uri, Boolean>(64)
     // 替代平台只改变加载路由，不替换队列、数据库或系统通知里的原曲身份。
@@ -273,18 +285,25 @@ class MusicService : MediaLibraryService(),
 
     // 歌曲可以重复入队；恢复只认当前原生队列窗口，不能用歌曲 ID 代替条目身份。
     private data class MusicTarget(val windowUid: Any, val mediaId: String, val locator: Uri?)
-    private class OnlineAttempt(val target: MusicTarget, now: Long, position: Long, fallback: Boolean = false) {
-        val progress = OnlinePlaybackProgress(now, position, if (fallback) 8_000L else OnlinePlaybackProgress.STARTUP_TIMEOUT_MS)
+    private class OnlineAttempt(val target: MusicTarget, now: Long, position: Long, fallback: Boolean = false,
+        startupBudgetMs: Long = 8_000L) {
+        val progress = OnlinePlaybackProgress(now, position, if (fallback) startupBudgetMs else OnlinePlaybackProgress.STARTUP_TIMEOUT_MS)
     }
 
     private class SourceRecoveryAttempt(
         val token: PlaybackRecoveryGuard.Token<MusicTarget>,
-        val client: LxPlaybackFallbackClient,
         val error: PlaybackException,
     ) {
+        var client: LxPlaybackSourceRecoveryClient? = null
+        var snapshot: LxSourceRuntime.SourceSnapshot? = null
+        var sourceItems: List<LxSourceItem> = emptyList()
         var confirmedPlayback = false
+        var promotingDefault = false
+        var promotedSourceId: String? = null
+        var promotionJob: Job? = null
+        var selectionJob: Job? = null
     }
-    private val sourceRecoveryGuard = PlaybackRecoveryGuard<MusicTarget>()
+    private val sourceRecoveryGuard = PlaybackRecoveryGuard<MusicTarget>(90_000L)
     private var sourceRecovery: SourceRecoveryAttempt? = null
     private var sourceRecoveryJob: Job? = null
     private var sourceRecoveryDeadlineJob: Job? = null
@@ -387,9 +406,11 @@ class MusicService : MediaLibraryService(),
         audioDecoder = dataStore.get(AudioDecoderKey, DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
         isGaplessOffloadAllowed = dataStore.get(AudioGaplessOffloadKey, false)
         playerVolume.value = dataStore.get(PlayerVolumeKey, 1f).coerceIn(0f, 1f)
+        val initialFadeEnabled = dataStore.get(AudioFadeEnabledKey, AudioFadeMath.DEFAULT_ENABLED)
+        val initialFadeDurationMs = dataStore.get(AudioFadeDurationMsKey, AudioFadeMath.DEFAULT_DURATION_MS)
         val handleAudioFocus = handlesAudioFocus()
 
-        player = ExoPlayer.Builder(this)
+        exoPlayer = ExoPlayer.Builder(this)
             .setMediaSourceFactory(
                 DefaultMediaSourceFactory(createDataSourceFactory()).setLoadErrorHandlingPolicy(MusicLoadErrorPolicy())
             )
@@ -418,14 +439,22 @@ class MusicService : MediaLibraryService(),
 
                 // listeners
                 addListener(this@MusicService)
-                sleepTimer = SleepTimer(scope, this)
-                addListener(sleepTimer)
                 addAnalyticsListener(PlaybackStatsListener(false, this@MusicService))
 
                 // misc
                 setOffloadEnabled(dataStore.get(AudioOffloadKey, false))
             }
-        audioFocusJob = observeAudioFocus(player, handleAudioFocus)
+        audioFadeController = AudioFadeController(
+            exoPlayer = exoPlayer,
+            scope = scope,
+            initialEnabled = initialFadeEnabled,
+            initialDurationMs = initialFadeDurationMs,
+            initialBaseVolume = playerVolume.value,
+        )
+        player = audioFadeController.player
+        sleepTimer = SleepTimer(scope, player)
+        player.addListener(sleepTimer)
+        audioFocusJob = observeAudioFocus(exoPlayer, handleAudioFocus)
         playbackHandoff.onRadioSelected = ::pauseForRadio
 
         mediaLibrarySessionCallback.apply {
@@ -482,7 +511,7 @@ class MusicService : MediaLibraryService(),
         }
 
         // 应用内均衡器：绑定播放器音频会话，设置变化由 DataStore 驱动
-        equalizerController = EqualizerController(this, player, scope)
+        equalizerController = EqualizerController(this, exoPlayer, scope)
         equalizerController.start()
 
         // Keep a connected controller so that notification works
@@ -535,7 +564,22 @@ class MusicService : MediaLibraryService(),
                 playerVolume * normalizeFactor
             }.collectLatest(scope) {
                 withContext(Dispatchers.Main) {
-                    player.volume = it
+                    audioFadeController.setBaseVolume(it)
+                }
+            }
+
+            combine(
+                dataStore.data
+                    .map { it[AudioFadeEnabledKey] ?: AudioFadeMath.DEFAULT_ENABLED }
+                    .distinctUntilChanged(),
+                dataStore.data
+                    .map { it[AudioFadeDurationMsKey] ?: AudioFadeMath.DEFAULT_DURATION_MS }
+                    .distinctUntilChanged(),
+            ) { enabled, durationMs ->
+                enabled to durationMs
+            }.collectLatest(scope) { (enabled, durationMs) ->
+                withContext(Dispatchers.Main) {
+                    audioFadeController.updateConfig(enabled, durationMs)
                 }
             }
 
@@ -550,7 +594,7 @@ class MusicService : MediaLibraryService(),
                 .distinctUntilChanged()
                 .collectLatest(scope) {
                     withContext(Dispatchers.Main) {
-                        player.skipSilenceEnabled = it
+                        exoPlayer.skipSilenceEnabled = it
                     }
                 }
 
@@ -794,7 +838,7 @@ class MusicService : MediaLibraryService(),
         isAudioEffectSessionOpened = true
         sendBroadcast(
             Intent(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION).apply {
-                putExtra(AudioEffect.EXTRA_AUDIO_SESSION, player.audioSessionId)
+                putExtra(AudioEffect.EXTRA_AUDIO_SESSION, exoPlayer.audioSessionId)
                 putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
                 putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
             }
@@ -806,7 +850,7 @@ class MusicService : MediaLibraryService(),
         isAudioEffectSessionOpened = false
         sendBroadcast(
             Intent(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION).apply {
-                putExtra(AudioEffect.EXTRA_AUDIO_SESSION, player.audioSessionId)
+                putExtra(AudioEffect.EXTRA_AUDIO_SESSION, exoPlayer.audioSessionId)
                 putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
             }
         )
@@ -885,7 +929,7 @@ class MusicService : MediaLibraryService(),
             fallbackPlaybackRoutes[dataSpec.uri]?.let { route ->
                 // 已建立的备用 MediaPeriod 固定使用这一份音频，下载完成也不改变其字节路由。
                 onlinePlaybackRoutes.put(dataSpec.uri, true)
-                reportPlaybackPathLoad(dataSpec.uri, PlaybackPlatform.fromSource(route.song.source))
+                reportPlaybackPathLoad(dataSpec.uri, PlaybackPlatform.fromSource(route.song.source), route.sourceItem)
                 return@Factory dataSpec.buildUpon().setUri(route.url.toUri())
                     .setCustomData(EphemeralOnlinePlayback).build()
             }
@@ -931,7 +975,14 @@ class MusicService : MediaLibraryService(),
                 return@Factory dataSpec
             }
 
-            songUrlCache[mediaId]?.takeIf { it.second > SystemClock.elapsedRealtime() }?.let {
+            val activeSourceItem = if (SourceCapabilities.isLx(song?.source)) {
+                originalPlaybackSources[dataSpec.uri] ?: runBlocking(Dispatchers.IO) {
+                    LxSourceRuntime.sourceSnapshot().sources.firstOrNull()
+                }
+            } else null
+            songUrlCache[mediaId]?.takeIf { it.second > SystemClock.elapsedRealtime() &&
+                it.sourceItem?.script == activeSourceItem?.script }?.let {
+                it.sourceItem?.let { item -> originalPlaybackSources[dataSpec.uri] = item }
                 Log.d(TAG, "PLAYING: remote song (temp cache)")
                 offloadScope.launch { recoverSong(mediaId) }
                 return@Factory dataSpec.withUri(it.first.toUri())
@@ -940,16 +991,23 @@ class MusicService : MediaLibraryService(),
             Log.d(TAG, "PLAYING: remote song (online fetch)")
 
             if (song?.source != null) {
+                var resolvedItem: LxSourceItem? = null
                 val streamUrl = try {
                     // Media3 丢弃该加载时会中断加载线程，runBlocking 将取消传给当前取流任务。
-                    runBlocking(Dispatchers.IO) { SourceResolver.resolve(song) }
+                    runBlocking(Dispatchers.IO) {
+                        if (SourceCapabilities.isLx(song.source)) {
+                            resolvedItem = activeSourceItem
+                            resolvedItem?.let { item -> originalPlaybackSources[dataSpec.uri] = item }
+                        }
+                        SourceResolver.resolve(song, resolvedItem)
+                    }
                 } catch (_: InterruptedException) {
                     throw InterruptedIOException("播放取流已取消")
                 } catch (_: CancellationException) {
                     throw InterruptedIOException("播放取流已取消")
                 }
                 if (Thread.currentThread().isInterrupted) throw InterruptedIOException("播放取流已取消")
-                songUrlCache[mediaId] = streamUrl to SystemClock.elapsedRealtime() + 30 * 60 * 1000L
+                songUrlCache[mediaId] = SongStreamCache(streamUrl, SystemClock.elapsedRealtime() + 30 * 60 * 1000L, resolvedItem)
                 return@Factory dataSpec.withUri(streamUrl.toUri())
             }
 
@@ -1078,18 +1136,18 @@ class MusicService : MediaLibraryService(),
     }
 
     /** 加载线程只发布平台类别，主线程核对当前窗口后接收；不发布地址或账号数据。 */
-    private fun reportPlaybackPathLoad(locator: Uri, platform: PlaybackPlatform) {
+    private fun reportPlaybackPathLoad(locator: Uri, platform: PlaybackPlatform, item: LxSourceItem? = null) {
         scope.launch {
             val target = currentMusicTarget()?.takeIf { it.locator == locator } ?: return@launch
             if (playbackHandoff.isRadioSelected || isShuttingDownForExit) return@launch
             ensurePlaybackPath(target)
-            val previous = playbackPath.value.steps.firstOrNull { it.platform == platform }
+            val previous = playbackPath.value.steps.firstOrNull { it.platform == platform && it.sourceId == item?.id }
             if (player.isPlaying && platform in setOf(PlaybackPlatform.LOCAL, PlaybackPlatform.DOWNLOADED, PlaybackPlatform.CONCEPT)) {
                 playbackPathTracker.step(target, platform, PlaybackPathStatus.PLAYING)
                 return@launch
             }
             if (previous?.status !in setOf(PlaybackPathStatus.PLAYING, PlaybackPathStatus.PAUSED)) {
-                playbackPathTracker.step(target, platform, PlaybackPathStatus.LOADING)
+                playbackPathTracker.step(target, platform, PlaybackPathStatus.LOADING, sourceId = item?.id)
             }
         }
     }
@@ -1102,15 +1160,26 @@ class MusicService : MediaLibraryService(),
 
     private fun recordPlaybackPathFailure(target: MusicTarget, failure: PlaybackPathFailure) {
         ensurePlaybackPath(target)
-        playbackPathTracker.step(target, playbackPlatform(target), PlaybackPathStatus.FAILED, failure)
+        stepPlaybackPath(target, PlaybackPathStatus.FAILED, failure)
     }
 
-    private suspend fun reportFallbackPathStage(target: MusicTarget, source: String, stage: LxPlaybackFallbackStage) {
+    private fun stepPlaybackPath(target: MusicTarget, status: PlaybackPathStatus, failure: PlaybackPathFailure? = null) {
+        val item = target.locator?.let { fallbackPlaybackRoutes[it]?.sourceItem ?: originalPlaybackSources[it] }
+        playbackPathTracker.step(target, playbackPlatform(target), status, failure, item?.id)
+    }
+
+    private suspend fun reportFallbackPathStage(target: MusicTarget, item: LxSourceItem, source: String?, stage: LxPlaybackFallbackStage) {
         withContext(Dispatchers.Main) {
             val recovery = sourceRecovery ?: return@withContext
             if (recovery.token.target != target || !recovery.ownsCurrentPlayback()) return@withContext
             ensurePlaybackPath(target)
+            if (stage == LxPlaybackFallbackStage.INITIALIZING) playbackPathTracker.failPending(target)
+            if (stage == LxPlaybackFallbackStage.INITIALIZING && recovery.sourceItems.firstOrNull()?.id == item.id) {
+                playbackPathTracker.attachOriginalSource(target, item.id, "音源 1")
+            }
+            if (stage == LxPlaybackFallbackStage.INITIALIZING) return@withContext
             val status = when (stage) {
+                LxPlaybackFallbackStage.INITIALIZING -> PlaybackPathStatus.RESOLVING
                 LxPlaybackFallbackStage.SEARCHING -> PlaybackPathStatus.SEARCHING
                 LxPlaybackFallbackStage.RESOLVING -> PlaybackPathStatus.RESOLVING
                 LxPlaybackFallbackStage.READY -> PlaybackPathStatus.LOADING
@@ -1120,9 +1189,11 @@ class MusicService : MediaLibraryService(),
             val failure = when (stage) {
                 LxPlaybackFallbackStage.SEARCH_FAILED -> PlaybackPathFailure.SEARCH
                 LxPlaybackFallbackStage.RESOLVE_FAILED -> PlaybackPathFailure.RESOLVE
+                LxPlaybackFallbackStage.INITIALIZE_FAILED -> PlaybackPathFailure.INITIALIZE
                 else -> null
             }
-            playbackPathTracker.step(target, PlaybackPlatform.fromSource(source), status, failure)
+            playbackPathTracker.step(target, PlaybackPlatform.fromSource(source), status, failure, item.id,
+                "音源 ${recovery.sourceItems.indexOfFirst { it.id == item.id }.plus(1)}")
         }
     }
 
@@ -1143,12 +1214,15 @@ class MusicService : MediaLibraryService(),
 
     private fun cancelSourceRecovery(clearRoutes: Boolean = false) {
         sourceRecoveryGuard.invalidate()
+        sourceRecovery?.promotionJob?.cancel()
+        sourceRecovery?.selectionJob?.cancel()
         sourceRecovery = null
         sourceRecoveryJob?.cancel()
         sourceRecoveryJob = null
         sourceRecoveryDeadlineJob?.cancel()
         sourceRecoveryDeadlineJob = null
         if (clearRoutes) fallbackPlaybackRoutes.clear()
+        LxSourceRuntime.releasePlaybackSources()
     }
 
     private fun SourceRecoveryAttempt.ownsCurrentPlayback(): Boolean = !isShuttingDownForExit &&
@@ -1164,7 +1238,7 @@ class MusicService : MediaLibraryService(),
         suppressedRecoveryTarget = target
     }
 
-    /** 原曲取流或原生加载失败后，有限地搜索同曲的其他平台，不改原队列条目。 */
+    /** 原曲失败后先耗尽同脚本的平台，再尝试其他已导入脚本；不改原队列条目。 */
     private fun startSourceRecovery(target: MusicTarget, error: PlaybackException): Boolean {
         val song = player.currentMetadata ?: return false
         if (song.isLocal || song.localPath != null || !SourceCapabilities.isLx(song.source) ||
@@ -1175,17 +1249,9 @@ class MusicService : MediaLibraryService(),
 
         var recovery = sourceRecovery?.takeIf { it.token.target == target }
         if (recovery == null) {
-            val excluded = target.locator?.let { fallbackPlaybackRoutes[it]?.song?.source }?.let(::setOf).orEmpty()
             cancelSourceRecovery()
             recovery = SourceRecoveryAttempt(
                 sourceRecoveryGuard.begin(target, SystemClock.elapsedRealtime()),
-                LxPlaybackFallbackClient(
-                    original = song,
-                    searchSongs = { query, source -> LxSearchClient.search(query, source).getOrThrow() },
-                    resolveSong = { candidate -> SourceResolver.resolve(candidate) },
-                    initiallyExcluded = excluded,
-                    onStage = { source, stage -> reportFallbackPathStage(target, source, stage) },
-                ),
                 error,
             ).also { sourceRecovery = it }
         }
@@ -1206,22 +1272,34 @@ class MusicService : MediaLibraryService(),
             cancelSourceRecovery(clearRoutes = true)
             return true
         }
-        AppLogManager.i(TAG, "在线播放失败，尝试匹配备用平台")
+        AppLogManager.i(TAG, "在线播放失败，依次尝试平台与备用音源")
         sourceRecoveryJob = scope.launch {
             val result = try {
                 withContext(Dispatchers.IO) {
-                    // 一轮目录/取流超时可能仍有未试平台；同实例会记住已尝试的平台。
-                    var candidate: LxPlaybackFallbackResult? = null
-                    repeat(3) {
-                        ensureActive()
-                        if (candidate == null && SystemClock.elapsedRealtime() < active.token.deadlineMs) {
-                            candidate = active.client.next()
-                            if (candidate == null) withContext(Dispatchers.Main) {
-                                if (active.ownsCurrentPlayback()) playbackPathTracker.failPending(target)
-                            }
-                        }
+                    if (active.client == null) {
+                        val snapshot = LxSourceRuntime.sourceSnapshot()
+                        active.snapshot = snapshot
+                        active.sourceItems = snapshot.sources
+                        active.client = LxPlaybackSourceRecoveryClient(
+                            original = song,
+                            items = snapshot.sources,
+                            supportedSources = LxSourceRuntime::supportedPlaybackSources,
+                            searchSongs = { query, source -> LxSearchClient.search(query, source).getOrThrow() },
+                            resolveSong = { candidate, item -> LxSourceRuntime.resolveForSource(candidate, item) },
+                            nowMs = SystemClock::elapsedRealtime,
+                            deadlineMs = active.token.deadlineMs,
+                            initiallyFailedPlatform = target.locator?.let { locator ->
+                                val failedItem = fallbackPlaybackRoutes[locator]?.sourceItem ?: originalPlaybackSources[locator]
+                                if (failedItem == null || failedItem.id == snapshot.sources.firstOrNull()?.id &&
+                                    failedItem.script == snapshot.sources.firstOrNull()?.script)
+                                    fallbackPlaybackRoutes[locator]?.song?.source ?: song.source else null
+                            },
+                            onStage = { item, source, stage -> reportFallbackPathStage(target, item, source, stage) },
+                        )
                     }
-                    candidate
+                    val snapshot = active.snapshot ?: return@withContext null
+                    if (!LxSourceRuntime.isSnapshotCurrent(snapshot)) return@withContext null
+                    active.client?.next()
                 }
             } catch (error: CancellationException) {
                 throw error
@@ -1231,6 +1309,13 @@ class MusicService : MediaLibraryService(),
             ensureActive()
             if (!active.ownsCurrentPlayback()) return@launch
             sourceRecoveryJob = null
+            val snapshot = active.snapshot
+            if (snapshot == null || !LxSourceRuntime.isSnapshotCurrent(snapshot)) {
+                cancelSourceRecovery(clearRoutes = true)
+                cancelMusicWatchdog()
+                return@launch
+            }
+            observeRecoverySourceSelection(active)
             if (player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
                 suspendSourceRecoveryForFocus(target)
                 return@launch
@@ -1245,9 +1330,14 @@ class MusicService : MediaLibraryService(),
                 finishSourceRecovery(active)
                 return@launch
             }
+            if ((active.client?.timeLeftMs ?: 0L) <= 0L) {
+                startSourceRecovery(target, active.error)
+                return@launch
+            }
             val locator = target.locator ?: run { finishSourceRecovery(active); return@launch }
             fallbackPlaybackRoutes[locator] = result
-            onlineAttempt = OnlineAttempt(target, SystemClock.elapsedRealtime(), player.currentPosition, fallback = true)
+            onlineAttempt = OnlineAttempt(target, SystemClock.elapsedRealtime(), player.currentPosition, fallback = true,
+                startupBudgetMs = minOf(8_000L, active.client?.timeLeftMs ?: 0L).coerceAtLeast(1L))
             // 仅 prepare，不调用 play；暂停、切歌和切电台均会作废这个结果。
             player.prepare()
         }
@@ -1259,12 +1349,8 @@ class MusicService : MediaLibraryService(),
         sourceRecoveryDeadlineJob = scope.launch {
             delay((recovery.token.deadlineMs - SystemClock.elapsedRealtime()).coerceAtLeast(0))
             if (recovery.ownsCurrentPlayback()) {
-                // deadline 与定期采样之间可能已真正起播，终止前补采一次。
-                val attempt = onlineAttempt?.takeIf { it.target == recovery.token.target }
-                if (player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE) {
-                    attempt?.progress?.sample(SystemClock.elapsedRealtime(), player.currentPosition, player.isPlaying)
-                }
-                if (attempt?.progress?.hasPlayed == true) confirmSourceRecovery(recovery)
+                // 截止后不能用新的进度采样把迟到起播当成预算内成功。
+                if (recovery.confirmedPlayback) confirmSourceRecovery(recovery)
                 else finishSourceRecovery(recovery)
             } else if (sourceRecovery === recovery) cancelSourceRecovery(clearRoutes = true)
         }
@@ -1287,19 +1373,67 @@ class MusicService : MediaLibraryService(),
             waitOnNetworkError(target)
             return
         }
-        handlePlaybackFailure(recovery.error, "原平台与备用平台均无法播放，请稍后重试或检查音源。")
+        handlePlaybackFailure(recovery.error, "已尝试的平台和音源均无法播放，或自动恢复已超时，请稍后重试。")
     }
 
     private fun confirmSourceRecovery(recovery: SourceRecoveryAttempt) {
         if (!recovery.ownsCurrentPlayback()) return
         recovery.confirmedPlayback = true
         ensurePlaybackPath(recovery.token.target)
-        playbackPathTracker.step(recovery.token.target, playbackPlatform(recovery.token.target), PlaybackPathStatus.PLAYING)
+        stepPlaybackPath(recovery.token.target, PlaybackPathStatus.PLAYING)
         // 起播后不强行截断有效音频；仍保留本条目的已尝试平台和原 deadline，禁止 A/B 无限互换。
         sourceRecoveryDeadlineJob?.cancel()
         sourceRecoveryDeadlineJob = null
         consecutivePlaybackErr = 0
         playbackErrorDialogInfo.value = null
+        val item = recovery.token.target.locator?.let { fallbackPlaybackRoutes[it]?.sourceItem } ?: return
+        if (recovery.promotedSourceId == item.id || recovery.promotionJob?.isActive == true) return
+        recovery.promotionJob = scope.launch {
+            val snapshot = recovery.snapshot ?: return@launch
+            recovery.promotingDefault = true
+            try {
+                val saved = LxSourceRuntime.promoteDefault(snapshot, item) {
+                    recovery.ownsCurrentPlayback() && recovery.confirmedPlayback &&
+                        recovery.token.target.locator?.let { fallbackPlaybackRoutes[it]?.sourceItem?.id } == item.id
+                }
+                if (saved && recovery.ownsCurrentPlayback()) {
+                    recovery.snapshot = LxSourceRuntime.sourceSnapshot()
+                    recovery.promotedSourceId = item.id
+                    playbackPathTracker.defaultSaved(recovery.token.target)
+                    AppLogManager.i(TAG, "已确认备用音源起播并保存默认音源")
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (recovery.ownsCurrentPlayback()) playbackPathTracker.defaultSaveFailed(recovery.token.target)
+                AppLogManager.w(TAG, "备用音源已起播，但保存默认音源失败")
+            } finally {
+                recovery.promotingDefault = false
+                val currentSnapshot = recovery.snapshot
+                if (sourceRecovery === recovery && currentSnapshot != null &&
+                    !LxSourceRuntime.isSnapshotCurrent(currentSnapshot)) {
+                    cancelSourceRecovery()
+                }
+            }
+        }
+    }
+
+    private fun observeRecoverySourceSelection(recovery: SourceRecoveryAttempt) {
+        if (recovery.selectionJob?.isActive == true) return
+        recovery.selectionJob = scope.launch {
+            dataStore.data.map { Triple(it[LxActiveSourceIdKey], it[LxSourceListKey], it[LxSourceSelectionRevisionKey]) }
+                .distinctUntilChanged().collect {
+                    val snapshot = recovery.snapshot ?: return@collect
+                    if (!recovery.promotingDefault && sourceRecovery === recovery &&
+                        !LxSourceRuntime.isSnapshotCurrent(snapshot)) {
+                        // 手动改源作废未确认的加载；已经起播的音频不因设置变化中断。
+                        val wasLoading = !recovery.confirmedPlayback
+                        if (wasLoading) player.stop()
+                        cancelSourceRecovery(clearRoutes = wasLoading)
+                        if (wasLoading) cancelMusicWatchdog()
+                    }
+                }
+        }
     }
 
     private fun cancelMusicWatchdog() {
@@ -1336,11 +1470,16 @@ class MusicService : MediaLibraryService(),
                     player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
                     (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
                 ) {
+                    val recovery = sourceRecovery?.takeIf { it.token.target == target }
+                    if (recovery != null && !recovery.confirmedPlayback && (recovery.client?.timeLeftMs ?: 0L) <= 0L) {
+                        onMusicTimeout(attempt, OnlinePlaybackProgress.Timeout.STARTUP)
+                        return@launch
+                    }
                     val hadProgress = attempt.progress.hasPlayed
                     val timeout = attempt.progress.sample(SystemClock.elapsedRealtime(), player.currentPosition, player.isPlaying)
                     if (!hadProgress && attempt.progress.hasPlayed) {
                         ensurePlaybackPath(target)
-                        playbackPathTracker.step(target, playbackPlatform(target), PlaybackPathStatus.PLAYING)
+                        stepPlaybackPath(target, PlaybackPathStatus.PLAYING)
                         consecutivePlaybackErr = 0
                         playbackErrorDialogInfo.value = null
                         // 原生时间轴真正推进后才算换源成功，保留当前内存路由。
@@ -1422,7 +1561,7 @@ class MusicService : MediaLibraryService(),
 
     override fun onPlayerError(error: PlaybackException) {
         super.onPlayerError(error)
-        val currentError = player.playerError ?: return
+        val currentError = exoPlayer.playerError ?: return
         if (playbackHandoff.isRadioSelected || currentError !== error) return
         val target = currentMusicTarget() ?: return
         val errorPeriod = currentError.mediaPeriodId?.periodUid
@@ -1694,8 +1833,9 @@ class MusicService : MediaLibraryService(),
         suppressedRecoveryTarget = null
         queueLoadJob?.cancel()
         kugouRadioAutoLoadJob?.cancel()
-        player.pause()
-        if (hadFallback) player.stop()
+        audioFadeController.cancelForImmediateStop()
+        exoPlayer.pause()
+        if (hadFallback) exoPlayer.stop()
         clearNetworkWait()
         cancelMusicWatchdog()
     }
@@ -1708,6 +1848,7 @@ class MusicService : MediaLibraryService(),
         // 单曲循环可能复用同一 MediaPeriod 和 seek map，保留当前 locator 已选的音频路由。
         val currentLocator = currentMusicTarget()?.locator
         fallbackPlaybackRoutes.keys.removeIf { it != currentLocator }
+        originalPlaybackSources.keys.removeIf { it != currentLocator }
         refreshedLxTarget = null
         suppressedRecoveryTarget = null
         val wasWaitingForNetwork = waitingNetworkTarget != null
@@ -1925,12 +2066,15 @@ class MusicService : MediaLibraryService(),
         queueLoadJob?.cancel()
         kugouRadioAutoLoadJob?.cancel()
 
-        player.playWhenReady = false
-        player.pause()
+        if (::audioFadeController.isInitialized) {
+            audioFadeController.cancelForImmediateStop()
+        }
+        exoPlayer.playWhenReady = false
+        exoPlayer.pause()
         // 清空媒体项前先落盘，保留当前队列与播放进度。
         deInitQueue()
-        player.stop()
-        player.clearMediaItems()
+        exoPlayer.stop()
+        exoPlayer.clearMediaItems()
         closeAudioEffectSession()
         if (::equalizerController.isInitialized) {
             equalizerController.release()
@@ -1960,10 +2104,19 @@ class MusicService : MediaLibraryService(),
         if (::equalizerController.isInitialized) {
             equalizerController.release()
         }
-        player.removeListener(this)
-        mediaSession.player.stop()
-        mediaSession.release()
-        mediaSession.player.release()
+        if (::exoPlayer.isInitialized) {
+            exoPlayer.removeListener(this)
+            exoPlayer.stop()
+        }
+        if (::mediaSession.isInitialized) {
+            mediaSession.release()
+        }
+        if (::audioFadeController.isInitialized) {
+            audioFadeController.release()
+        }
+        if (::exoPlayer.isInitialized) {
+            exoPlayer.release()
+        }
         releaseSelfController()
         super.onDestroy()
         Log.i(TAG, "Terminated MusicService.")

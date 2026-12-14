@@ -10,6 +10,17 @@ import org.junit.Test
 
 /** 仅验证服务状态归属与事件，不包含 UI 测试或 UI 脚手架。 */
 class PlaybackPathTrackerTest {
+    @Test fun `same platform in separate scripts has separate failures and success`() {
+        val tracker = tracker()
+        tracker.step(first, PlaybackPlatform.QQ, PlaybackPathStatus.FAILED, PlaybackPathFailure.RESOLVE, "a", "音源 1")
+        tracker.step(first, PlaybackPlatform.QQ, PlaybackPathStatus.PLAYING, sourceId = "b", sourceLabel = "音源 2")
+        assertEquals(2, tracker.state.value.steps.size)
+        assertTrue(tracker.state.value.steps.last().failures.isEmpty())
+        tracker.defaultSaved(first)
+        assertEquals(true, tracker.state.value.defaultSourceSaved)
+        tracker.defaultSaveFailed(Target(2))
+        assertEquals(true, tracker.state.value.defaultSourceSaved)
+    }
     private data class Target(val window: Int, val mediaId: String = "tx_song")
     private val first = Target(1)
 

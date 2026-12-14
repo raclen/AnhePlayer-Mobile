@@ -4,6 +4,7 @@ import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.source.kugou.KugouConcept
 import com.dd3boh.outertune.source.lx.LxMetadataClient
 import com.dd3boh.outertune.source.lx.LxSourceRuntime
+import com.dd3boh.outertune.source.lx.LxSourceItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -12,15 +13,19 @@ import java.io.IOException
 object SourceResolver {
     private const val PLAYBACK_RESOLVE_TIMEOUT_MS = 10_000L
 
-    suspend fun resolve(song: MediaMetadata): String = when {
+    suspend fun resolve(song: MediaMetadata): String = resolve(song, null)
+
+    internal suspend fun resolve(song: MediaMetadata, sourceItem: LxSourceItem?): String = when {
         SourceCapabilities.isConcept(song.source) -> KugouConcept.resolveStream(song).urls.first()
-        SourceCapabilities.isLx(song.source) -> resolveLxForPlayback(song)
+        SourceCapabilities.isLx(song.source) -> resolveLxForPlayback(song, sourceItem)
         else -> error("歌曲没有可用的在线来源")
     }
 
-    private suspend fun resolveLxForPlayback(song: MediaMetadata): String {
+    private suspend fun resolveLxForPlayback(song: MediaMetadata, sourceItem: LxSourceItem?): String {
         val url = try {
-            withTimeoutOrNull(PLAYBACK_RESOLVE_TIMEOUT_MS) { LxSourceRuntime.resolve(song) }
+            withTimeoutOrNull(PLAYBACK_RESOLVE_TIMEOUT_MS) {
+                if (sourceItem == null) LxSourceRuntime.resolve(song) else LxSourceRuntime.resolveForSource(song, sourceItem)
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {

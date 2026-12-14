@@ -76,6 +76,9 @@ import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.theme.AppStyle
+import com.dd3boh.outertune.ui.theme.LocalLiquidGlassEnabled
+import com.dd3boh.outertune.ui.theme.LocalMainBackdrop
+import com.dd3boh.outertune.ui.theme.liquidGlass
 import com.dd3boh.outertune.utils.makeTimeString
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -115,12 +118,29 @@ fun MiniPlayer(
     }
 
 
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxWidth()
+    val liquidGlassEnabled = LocalLiquidGlassEnabled.current
+    val mainBackdrop = LocalMainBackdrop.current
+    val isWideConstraintModifier = modifier
+        .fillMaxWidth()
+        .windowInsetsPadding(LocalPlayerAwareWindowInsets.current.only(WindowInsetsSides.Horizontal))
+
+    val pillShape = RoundedCornerShape(50)
+    val outerModifier = if (liquidGlassEnabled) {
+        isWideConstraintModifier
+            .padding(horizontal = 12.dp)
+            .padding(top = 2.dp, bottom = 8.dp)
             .height(MiniPlayerHeight)
-            .windowInsetsPadding(LocalPlayerAwareWindowInsets.current.only(WindowInsetsSides.Horizontal))
-    ) {
+            .liquidGlass(
+                backdrop = mainBackdrop,
+                shape = pillShape,
+                blurRadius = 22.dp,
+                shadowElevation = 10.dp,
+            )
+    } else {
+        isWideConstraintModifier.height(MiniPlayerHeight)
+    }
+
+    BoxWithConstraints(modifier = outerModifier) {
         val isWide = maxWidth >= 560.dp
 
         val playPauseDescription = when {
@@ -129,27 +149,36 @@ fun MiniPlayer(
             else -> stringResource(R.string.play)
         }
 
-        HorizontalDivider(
-            thickness = Dp.Hairline,
-            color = AppStyle.surfaces.hairlineColor,
-            modifier = Modifier.align(Alignment.TopCenter),
-        )
+        if (!liquidGlassEnabled) {
+            HorizontalDivider(
+                thickness = Dp.Hairline,
+                color = AppStyle.surfaces.hairlineColor,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+        }
 
         LinearProgressIndicator(
             progress = { if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f },
-            color = MaterialTheme.colorScheme.primary,
-            trackColor = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.14f),
+            color = MaterialTheme.colorScheme.primary.copy(alpha = if (liquidGlassEnabled) 0.85f else 1f),
+            trackColor = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = if (liquidGlassEnabled) 0.10f else 0.14f),
             drawStopIndicator = { },
             modifier = Modifier
                 .fillMaxWidth()
+                .then(if (liquidGlassEnabled) Modifier.padding(horizontal = 24.dp) else Modifier)
                 .height(2.dp)
                 .align(Alignment.BottomCenter),
         )
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (liquidGlassEnabled) Modifier.padding(horizontal = 6.dp) else Modifier),
         ) {
-            val iconButtonColor = MaterialTheme.colorScheme.onSecondaryContainer
+            val iconButtonColor = if (liquidGlassEnabled) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.onSecondaryContainer
+            }
             Box(Modifier.weight(1f)) {
                 mediaMetadata?.let {
                     MiniMediaInfo(

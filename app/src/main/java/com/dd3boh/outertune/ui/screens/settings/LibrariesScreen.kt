@@ -31,6 +31,7 @@ import androidx.navigation.NavController
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.TopBarInsets
+import com.dd3boh.outertune.ui.component.AdaptiveGlassScreen
 import com.dd3boh.outertune.ui.component.PreferenceGroupTitle
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.utils.backToMain
@@ -47,42 +48,31 @@ fun LibrariesScreen(
     val libraries by rememberLibraries(R.raw.aboutlibraries)
     val uriHandler = LocalUriHandler.current
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(LocalPlayerAwareWindowInsets.current),
-        horizontalAlignment = Alignment.CenterHorizontally,
+    AdaptiveGlassScreen(
+        title = stringResource(R.string.oss_licenses_title),
+        navController = navController,
+        scrollBehavior = scrollBehavior,
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = SettingsContentWidth)
-                .fillMaxWidth()
-                .fillMaxHeight(),
+                .fillMaxSize()
+                .windowInsetsPadding(LocalPlayerAwareWindowInsets.current),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            SettingsNavPreference(
-                title = { Text("AnhePlayer-Mobile · GPL-3.0") },
-                description = stringResource(R.string.oss_project_license_full_text),
-                onClick = { uriHandler.openUri("$APP_PROJECT_URL/blob/main/LICENSE") },
-            )
-            PreferenceGroupTitle(title = stringResource(R.string.oss_dependency_licenses_title))
-            LibrariesContainer(libraries, Modifier.fillMaxWidth().weight(1f))
+            Column(
+                modifier = Modifier
+                    .widthIn(max = SettingsContentWidth)
+                    .fillMaxWidth()
+                    .fillMaxHeight(),
+            ) {
+                SettingsNavPreference(
+                    title = { Text("AnhePlayer-Mobile · GPL-3.0") },
+                    description = stringResource(R.string.oss_project_license_full_text),
+                    onClick = { uriHandler.openUri("$APP_PROJECT_URL/blob/main/LICENSE") },
+                )
+                PreferenceGroupTitle(title = stringResource(R.string.oss_dependency_licenses_title))
+                LibrariesContainer(libraries, Modifier.fillMaxWidth().weight(1f))
+            }
         }
     }
-
-    TopAppBar(
-        title = { Text(stringResource(R.string.oss_licenses_title)) },
-        navigationIcon = {
-            IconButton(
-                onClick = navController::navigateUp,
-                onLongClick = navController::backToMain
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = null
-                )
-            }
-        },
-        windowInsets = TopBarInsets,
-        scrollBehavior = scrollBehavior
-    )
 }

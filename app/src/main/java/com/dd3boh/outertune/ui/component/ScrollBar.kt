@@ -21,7 +21,7 @@ val DefaultScrollbar: ScrollbarSettings
     @Composable
     get() =
         ScrollbarSettings.Default.copy(
-            thumbThickness = 8.dp,
+            thumbThickness = 4.dp,
             thumbUnselectedColor = MaterialTheme.colorScheme.primary,
             thumbSelectedColor = MaterialTheme.colorScheme.secondary, // TODO: re-eval colour
             hideDelayMillis = 2000,

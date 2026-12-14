@@ -104,6 +104,9 @@ import com.dd3boh.outertune.db.entities.Song
 import com.dd3boh.outertune.extensions.toMediaItem
 import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
+import com.dd3boh.outertune.ui.component.AdaptiveGlassBackdropBox
+import com.dd3boh.outertune.ui.component.AdaptiveTopBar
+import com.dd3boh.outertune.ui.component.AdaptiveTopBarIconButton
 import com.dd3boh.outertune.ui.component.AutoResizeText
 import com.dd3boh.outertune.ui.component.EmptyPlaceholder
 import com.dd3boh.outertune.ui.component.ContentEmptyState
@@ -587,68 +590,42 @@ fun AutoPlaylistScreen(
 
         ScrollToTopManager(navController, lazyListState)
         val insetsPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues()
-        if (isLandscapeSplit) {
-            LandscapeDetailSplit(
-                insetsPadding = insetsPadding,
-                leftWeight = 0.36f,
-                leftContent = {
-                    autoHeaderBlock(104.dp)
-                },
-                rightContent = { listPadding ->
-                    autoSongsList(listPadding, false)
-                },
-            )
-        } else {
-            autoSongsList(insetsPadding, true)
-        }
-
-        TopAppBar(
-            title = {
-                if (isSearching) {
-                    TextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        placeholder = {
-                            Text(
-                                text = stringResource(R.string.search),
-                                style = MaterialTheme.typography.titleLarge
+        AdaptiveGlassBackdropBox(
+            overlay = { screenBackdrop ->
+                AdaptiveTopBar(
+                    titleContent = {
+                        if (isSearching) {
+                            TextField(
+                                value = query,
+                                onValueChange = { query = it },
+                                placeholder = {
+                                    Text(
+                                        text = stringResource(R.string.search),
+                                        style = MaterialTheme.typography.titleLarge
+                                    )
+                                },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.titleLarge,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                colors = TextFieldDefaults.colors(
+                                    focusedContainerColor = Color.Transparent,
+                                    unfocusedContainerColor = Color.Transparent,
+                                    focusedIndicatorColor = Color.Transparent,
+                                    unfocusedIndicatorColor = Color.Transparent,
+                                    disabledIndicatorColor = Color.Transparent,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(focusRequester)
                             )
-                        },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.titleLarge,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent,
-                            focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent,
-                            disabledIndicatorColor = Color.Transparent,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(focusRequester)
-                    )
-                } else if (showTopBarTitle) {
-                    Text(playlist.name)
-                }
-            },
-            actions = {
-                if (!isSearching) {
-                    IconButton(
-                        onClick = {
-                            isSearching = true
+                        } else if (showTopBarTitle) {
+                            Text(playlist.name)
                         }
-                    ) {
-                        Icon(
-                            Icons.Rounded.Search,
-                            contentDescription = null
-                        )
-                    }
-                }
-            },
-            navigationIcon = {
-                IconButton(
-                    onClick = {
+                    },
+                    navController = navController,
+                    backdrop = screenBackdrop,
+                    scrollBehavior = scrollBehavior,
+                    onBack = {
                         if (isSearching) {
                             isSearching = false
                             query = TextFieldValue()
@@ -656,43 +633,61 @@ fun AutoPlaylistScreen(
                             navController.navigateUp()
                         }
                     },
-                    onLongClick = {
+                    onBackLongClick = if (!isSearching) { { navController.backToMain() } } else null,
+                    actions = { isGlass, backdrop ->
                         if (!isSearching) {
-                            navController.backToMain()
+                            AdaptiveTopBarIconButton(
+                                isGlass = isGlass,
+                                backdrop = backdrop,
+                                onClick = { isSearching = true },
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Search,
+                                    contentDescription = null
+                                )
+                            }
                         }
-                    }
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = null
+                    },
+                )
+
+                FloatingFooter(inSelectMode) {
+                    SelectHeader(
+                        navController = navController,
+                        selectedItems = selection.mapNotNull { id ->
+                            songs.find { it.song.id == id }
+                        }.map { it.toMediaMetadata() },
+                        totalItemCount = songs.size,
+                        onSelectAll = {
+                            selection.clear()
+                            selection.addAll(songs.map { it.song.id })
+                        },
+                        onDeselectAll = { selection.clear() },
+                        menuState = menuState,
+                        onDismiss = onExitSelectionMode
                     )
                 }
-            },
-            windowInsets = TopBarInsets,
-            scrollBehavior = scrollBehavior
-        )
-
-        FloatingFooter(inSelectMode) {
-            SelectHeader(
-                navController = navController,
-                selectedItems = selection.mapNotNull { id ->
-                    songs.find { it.song.id == id }
-                }.map { it.toMediaMetadata() },
-                totalItemCount = songs.size,
-                onSelectAll = {
-                    selection.clear()
-                    selection.addAll(songs.map { it.song.id })
-                },
-                onDeselectAll = { selection.clear() },
-                menuState = menuState,
-                onDismiss = onExitSelectionMode
-            )
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .windowInsetsPadding(LocalPlayerAwareWindowInsets.current)
+                        .align(Alignment.BottomCenter)
+                )
+            }
+        ) {
+            if (isLandscapeSplit) {
+                LandscapeDetailSplit(
+                    insetsPadding = insetsPadding,
+                    leftWeight = 0.36f,
+                    leftContent = {
+                        autoHeaderBlock(104.dp)
+                    },
+                    rightContent = { listPadding ->
+                        autoSongsList(listPadding, false)
+                    },
+                )
+            } else {
+                autoSongsList(insetsPadding, true)
+            }
         }
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .windowInsetsPadding(LocalPlayerAwareWindowInsets.current)
-                .align(Alignment.BottomCenter)
-        )
     }
 }

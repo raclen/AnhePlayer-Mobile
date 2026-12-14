@@ -17,12 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -30,14 +25,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.dd3boh.outertune.R
-import com.dd3boh.outertune.constants.TopBarInsets
+import com.dd3boh.outertune.ui.component.AdaptiveGlassScreen
 import com.dd3boh.outertune.ui.component.PreferenceGroupTitle
-import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.screens.settings.fragments.DownloadsFrag
 import com.dd3boh.outertune.ui.screens.settings.fragments.ImageCacheFrag
 import com.dd3boh.outertune.ui.screens.settings.fragments.SongCacheFrag
 import com.dd3boh.outertune.ui.theme.SaltGroupedCard
-import com.dd3boh.outertune.ui.utils.backToMain
 
 
 @SuppressLint("PrivateResource")
@@ -48,59 +41,48 @@ fun StorageSettings(
     scrollBehavior: TopAppBarScrollBehavior,
 ) {
 
-    SettingsContentPane(
-        modifier = Modifier.fillMaxHeight(),
-        columnModifier = Modifier
-            .verticalScroll(rememberScrollState())
+    AdaptiveGlassScreen(
+        title = stringResource(R.string.storage),
+        navController = navController,
+        scrollBehavior = scrollBehavior,
     ) {
-        PreferenceGroupTitle(
-            title = stringResource(R.string.downloaded_songs)
-        )
-
-        SaltGroupedCard(
-            modifier = Modifier.fillMaxWidth().animateContentSize()
+        SettingsContentPane(
+            modifier = Modifier.fillMaxHeight(),
+            columnModifier = Modifier
+                .verticalScroll(rememberScrollState())
         ) {
-            DownloadsFrag()
-        }
-        Spacer(modifier = Modifier.height(16.dp))
+            PreferenceGroupTitle(
+                title = stringResource(R.string.downloaded_songs)
+            )
+
+            SaltGroupedCard(
+                modifier = Modifier.fillMaxWidth().animateContentSize()
+            ) {
+                DownloadsFrag()
+            }
+            Spacer(modifier = Modifier.height(16.dp))
 
 
-        PreferenceGroupTitle(
-            title = stringResource(R.string.song_cache)
-        )
+            PreferenceGroupTitle(
+                title = stringResource(R.string.song_cache)
+            )
 
-        SaltGroupedCard(
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            SongCacheFrag()
-        }
-        Spacer(modifier = Modifier.height(16.dp))
+            SaltGroupedCard(
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                SongCacheFrag()
+            }
+            Spacer(modifier = Modifier.height(16.dp))
 
-        PreferenceGroupTitle(
-            title = stringResource(R.string.image_cache)
-        )
+            PreferenceGroupTitle(
+                title = stringResource(R.string.image_cache)
+            )
 
-        SaltGroupedCard(
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            ImageCacheFrag()
+            SaltGroupedCard(
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                ImageCacheFrag()
+            }
         }
     }
-
-    TopAppBar(
-        title = { Text(stringResource(R.string.storage)) },
-        navigationIcon = {
-            IconButton(
-                onClick = navController::navigateUp,
-                onLongClick = navController::backToMain
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = null
-                )
-            }
-        },
-        windowInsets = TopBarInsets,
-        scrollBehavior = scrollBehavior
-    )
 }

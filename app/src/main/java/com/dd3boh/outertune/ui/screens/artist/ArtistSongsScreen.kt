@@ -55,6 +55,8 @@ import com.dd3boh.outertune.constants.SwipeToQueueKey
 import com.dd3boh.outertune.constants.TopBarInsets
 import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
+import com.dd3boh.outertune.ui.component.AdaptiveGlassBackdropBox
+import com.dd3boh.outertune.ui.component.AdaptiveTopBar
 import com.dd3boh.outertune.ui.component.FloatingFooter
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import com.dd3boh.outertune.ui.component.SelectHeader
@@ -116,150 +118,143 @@ fun ArtistSongsScreen(
             .padding(bottom = 32.dp)
     ) {
         val columns = adaptiveListColumns()
-        LazyColumn(
-            state = lazyListState,
-            contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues(),
-            modifier = Modifier.padding(bottom = if (inSelectMode) 64.dp else 0.dp)
-        ) {
-            item(
-                key = "header",
-                contentType = CONTENT_TYPE_HEADER
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(start = 16.dp, end = 8.dp)
-                ) {
-                    SortHeader(
-                        sortType = sortType,
-                        sortDescending = sortDescending,
-                        onSortTypeChange = onSortTypeChange,
-                        onSortDescendingChange = onSortDescendingChange,
-                        sortTypeText = { sortType ->
-                            when (sortType) {
-                                ArtistSongSortType.CREATE_DATE -> R.string.sort_by_create_date
-                                ArtistSongSortType.NAME -> R.string.sort_by_name
-                            }
-                        }
-                    )
-
-                    Spacer(Modifier.weight(1f))
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = pluralStringResource(R.plurals.n_song, songs.size, songs.size),
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        ActionDropdown(
-                            actions = listOf(
-                                DropdownItem(
-                                    title = stringResource(R.string.shuffle),
-                                    leadingIcon = { Icon(Icons.Rounded.Shuffle, null) },
-                                    action = {
-                                        playerConnection.playQueue(
-                                            ListQueue(
-                                                title = artist?.artist?.name,
-                                                items = songs.map { it.toMediaMetadata() },
-                                                startShuffled = true,
-                                                playlistId = null,
-                                            )
-                                        )
-                                    }
-                                ),
-                            )
-                        )
-                    }
-                }
-            }
-
-            val thumbnailSize = (ListThumbnailSize.value * density.density).roundToInt()
-            itemsInGridRows(
-                columns = columns,
-                items = songs,
-                key = { _, item -> item.id },
-                horizontalSpacing = 4.dp,
-            ) { index, song ->
-                SongListItem(
-                    song = song,
+        AdaptiveGlassBackdropBox(
+            overlay = { screenBackdrop ->
+                AdaptiveTopBar(
+                    title = artist?.artist?.name.orEmpty(),
                     navController = navController,
-                    snackbarHostState = snackbarHostState,
+                    backdrop = screenBackdrop,
+                    scrollBehavior = scrollBehavior,
+                )
 
-                    isActive = song.song.id == mediaMetadata?.id,
-                    isPlaying = isPlaying,
-                    inSelectMode = inSelectMode,
-                    isSelected = selection.contains(song.id),
-                    onSelectedChange = {
-                        inSelectMode = true
-                        if (it) {
-                            selection.add(song.id)
-                        } else {
-                            selection.remove(song.id)
-                        }
-                    },
-                    swipeEnabled = swipeEnabled,
-
-                    thumbnailSize = thumbnailSize,
-                    onPlay = {
-                        playerConnection.playQueue(
-                            ListQueue(
-                                title = artist?.artist?.name,
-                                items = songs.map { it.toMediaMetadata() },
-                                startIndex = index
-                            )
-                        )
-                    },
+                FloatingFooter(inSelectMode) {
+                    SelectHeader(
+                        navController = navController,
+                        selectedItems = selection.mapNotNull { songId ->
+                            songs.find { it.id == songId }
+                        }.map { it.toMediaMetadata() },
+                        totalItemCount = songs.size,
+                        onSelectAll = {
+                            selection.clear()
+                            selection.addAll(songs.map { it.id })
+                        },
+                        onDeselectAll = { selection.clear() },
+                        menuState = menuState,
+                        onDismiss = onExitSelectionMode
+                    )
+                }
+                SnackbarHost(
+                    hostState = snackbarHostState,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        // grid cell
+                        .windowInsetsPadding(LocalPlayerAwareWindowInsets.current)
+                        .align(Alignment.BottomCenter)
                 )
             }
-        }
-        LazyColumnScrollbar(
-            state = lazyListState,
-        )
-
-        TopAppBar(
-            title = { Text(artist?.artist?.name.orEmpty()) },
-            navigationIcon = {
-                IconButton(
-                    onClick = navController::navigateUp,
-                    onLongClick = navController::backToMain
+        ) {
+            LazyColumn(
+                state = lazyListState,
+                contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues(),
+                modifier = Modifier.padding(bottom = if (inSelectMode) 64.dp else 0.dp)
+            ) {
+                item(
+                    key = "header",
+                    contentType = CONTENT_TYPE_HEADER
                 ) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = null
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(start = 16.dp, end = 8.dp)
+                    ) {
+                        SortHeader(
+                            sortType = sortType,
+                            sortDescending = sortDescending,
+                            onSortTypeChange = onSortTypeChange,
+                            onSortDescendingChange = onSortDescendingChange,
+                            sortTypeText = { sortType ->
+                                when (sortType) {
+                                    ArtistSongSortType.CREATE_DATE -> R.string.sort_by_create_date
+                                    ArtistSongSortType.NAME -> R.string.sort_by_name
+                                }
+                            }
+                        )
+
+                        Spacer(Modifier.weight(1f))
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = pluralStringResource(R.plurals.n_song, songs.size, songs.size),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            ActionDropdown(
+                                actions = listOf(
+                                    DropdownItem(
+                                        title = stringResource(R.string.shuffle),
+                                        leadingIcon = { Icon(Icons.Rounded.Shuffle, null) },
+                                        action = {
+                                            playerConnection.playQueue(
+                                                ListQueue(
+                                                    title = artist?.artist?.name,
+                                                    items = songs.map { it.toMediaMetadata() },
+                                                    startShuffled = true,
+                                                    playlistId = null,
+                                                )
+                                            )
+                                        }
+                                    ),
+                                )
+                            )
+                        }
+                    }
+                }
+
+                val thumbnailSize = (ListThumbnailSize.value * density.density).roundToInt()
+                itemsInGridRows(
+                    columns = columns,
+                    items = songs,
+                    key = { _, item -> item.id },
+                    horizontalSpacing = 4.dp,
+                ) { index, song ->
+                    SongListItem(
+                        song = song,
+                        navController = navController,
+                        snackbarHostState = snackbarHostState,
+
+                        isActive = song.song.id == mediaMetadata?.id,
+                        isPlaying = isPlaying,
+                        inSelectMode = inSelectMode,
+                        isSelected = selection.contains(song.id),
+                        onSelectedChange = {
+                            inSelectMode = true
+                            if (it) {
+                                selection.add(song.id)
+                            } else {
+                                selection.remove(song.id)
+                            }
+                        },
+                        swipeEnabled = swipeEnabled,
+
+                        thumbnailSize = thumbnailSize,
+                        onPlay = {
+                            playerConnection.playQueue(
+                                ListQueue(
+                                    title = artist?.artist?.name,
+                                    items = songs.map { it.toMediaMetadata() },
+                                    startIndex = index
+                                )
+                            )
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            // grid cell
                     )
                 }
-            },
-            windowInsets = TopBarInsets,
-            scrollBehavior = scrollBehavior
-        )
-
-
-        FloatingFooter(inSelectMode) {
-            SelectHeader(
-                navController = navController,
-                selectedItems = selection.mapNotNull { songId ->
-                    songs.find { it.id == songId }
-                }.map { it.toMediaMetadata() },
-                totalItemCount = songs.size,
-                onSelectAll = {
-                    selection.clear()
-                    selection.addAll(songs.map { it.id })
-                },
-                onDeselectAll = { selection.clear() },
-                menuState = menuState,
-                onDismiss = onExitSelectionMode
+            }
+            LazyColumnScrollbar(
+                state = lazyListState,
             )
         }
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .windowInsetsPadding(LocalPlayerAwareWindowInsets.current)
-                .align(Alignment.BottomCenter)
-        )
     }
 }

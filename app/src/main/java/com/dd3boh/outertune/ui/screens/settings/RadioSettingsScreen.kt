@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Lock
@@ -21,8 +20,8 @@ import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarScrollBehavior
+import com.dd3boh.outertune.ui.component.AdaptiveGlassScreen
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -79,11 +78,16 @@ fun RadioSettingsScreen(
         mutableStateOf(BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context))
     }
 
-    SettingsContentPane(
-        modifier = Modifier.fillMaxHeight(),
-        columnModifier = Modifier
-            .verticalScroll(rememberScrollState())
+    AdaptiveGlassScreen(
+        title = "电台设置",
+        navController = navController,
+        scrollBehavior = scrollBehavior,
     ) {
+        SettingsContentPane(
+            modifier = Modifier.fillMaxHeight(),
+            columnModifier = Modifier
+                .verticalScroll(rememberScrollState())
+        ) {
         PreferenceGroupTitle(title = "电台偏好")
 
         SaltGroupedCard(
@@ -185,21 +189,5 @@ fun RadioSettingsScreen(
 
         Spacer(modifier = Modifier.height(96.dp))
     }
-
-    TopAppBar(
-        title = { Text("电台设置") },
-        navigationIcon = {
-            IconButton(
-                onClick = navController::navigateUp,
-                onLongClick = navController::backToMain
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = null
-                )
-            }
-        },
-        windowInsets = TopBarInsets,
-        scrollBehavior = scrollBehavior
-    )
+    }
 }

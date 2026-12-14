@@ -104,6 +104,9 @@
     <string name="copied">已复制到剪贴板</string>
     <string name="edit_lyrics">编辑歌词</string>
     <string name="search_lyrics">搜索歌词</string>
+    <string name="lyrics_font_size">调整歌词字号</string>
+    <string name="audio_fade_title">淡入淡出</string>
+    <string name="audio_fade_description">播放/暂停与切歌时音量渐变</string>
     <string name="edit_song">编辑歌曲</string>
     <string name="song_title">歌名</string>
     <string name="song_artists">音乐人</string>
@@ -242,10 +245,6 @@
     <string name="queue">播放队列</string>
     <string name="hide_explicit">隐藏不适宜内容</string>
     <string name="enable_lrclib">使用 LrcLib 提供歌词</string>
-    <string name="auto_match_lyrics_title">自动匹配歌词</string>
-    <string name="auto_match_lyrics_description">原平台缺少歌词时，自动从其他在线音乐平台搜索匹配</string>
-    <string name="auto_match_covers_title">自动匹配封面</string>
-    <string name="auto_match_covers_description">本地歌曲缺少内嵌封面时，自动联网匹配专辑封面并缓存离线</string>
     <string name="save_to_local">保存到本地</string>
     <string name="cover_manage">封面管理</string>
     <string name="options">选项</string>

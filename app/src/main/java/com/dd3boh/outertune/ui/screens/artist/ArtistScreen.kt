@@ -42,6 +42,7 @@ import com.dd3boh.outertune.constants.ListThumbnailSize
 import com.dd3boh.outertune.constants.TopBarInsets
 import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
+import com.dd3boh.outertune.ui.component.AdaptiveGlassScreen
 import com.dd3boh.outertune.ui.component.items.AlbumGridItem
 import com.dd3boh.outertune.ui.component.items.SongListItem
 import com.dd3boh.outertune.ui.component.NavigationTitle
@@ -71,21 +72,14 @@ fun ArtistScreen(
     val snackbarHostState = com.dd3boh.outertune.LocalSnackbarHostState.current
     val thumbnailSize = (ListThumbnailSize.value * androidx.compose.ui.platform.LocalDensity.current.density).roundToInt()
 
-    Column(Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text(artist?.artist?.name.orEmpty()) },
-            navigationIcon = {
-                IconButton(onClick = navController::navigateUp, onLongClick = navController::backToMain) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, null)
-                }
-            },
-            windowInsets = TopBarInsets,
-            scrollBehavior = scrollBehavior
-        )
+    AdaptiveGlassScreen(
+        title = artist?.artist?.name.orEmpty(),
+        navController = navController,
+        scrollBehavior = scrollBehavior,
+    ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = LocalPlayerAwareWindowInsets.current
-                .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom).asPaddingValues(),
+            contentPadding = LocalPlayerAwareWindowInsets.current.asPaddingValues(),
         ) {
             item {
                 Row(

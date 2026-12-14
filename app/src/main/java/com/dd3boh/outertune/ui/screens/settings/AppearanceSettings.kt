@@ -16,12 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -29,14 +24,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.dd3boh.outertune.R
-import com.dd3boh.outertune.constants.TopBarInsets
+import com.dd3boh.outertune.ui.component.AdaptiveGlassScreen
 import com.dd3boh.outertune.ui.component.PreferenceGroupTitle
-import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.screens.settings.fragments.AppearanceMiscFrag
 import com.dd3boh.outertune.ui.screens.settings.fragments.ThemeAppFrag
 import com.dd3boh.outertune.ui.screens.settings.fragments.ThemePlayerFrag
 import com.dd3boh.outertune.ui.theme.SaltGroupedCard
-import com.dd3boh.outertune.ui.utils.backToMain
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
@@ -44,55 +37,43 @@ fun AppearanceSettings(
     navController: NavController,
     scrollBehavior: TopAppBarScrollBehavior,
 ) {
-
-    SettingsContentPane(
-        modifier = Modifier.fillMaxHeight(),
-        columnModifier = Modifier
-            .verticalScroll(rememberScrollState())
+    AdaptiveGlassScreen(
+        title = stringResource(R.string.appearance),
+        navController = navController,
+        scrollBehavior = scrollBehavior,
     ) {
-        PreferenceGroupTitle(
-            title = stringResource(R.string.theme)
-        )
-        SaltGroupedCard(
-            modifier = Modifier.fillMaxWidth()
+        SettingsContentPane(
+            modifier = Modifier.fillMaxHeight(),
+            columnModifier = Modifier
+                .verticalScroll(rememberScrollState())
         ) {
-            ThemeAppFrag()
-        }
-        Spacer(modifier = Modifier.height(16.dp))
-
-        PreferenceGroupTitle(title = "播放器")
-
-        SaltGroupedCard(
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            ThemePlayerFrag()
-        }
-        Spacer(modifier = Modifier.height(16.dp))
-
-        PreferenceGroupTitle(title = "界面")
-
-        SaltGroupedCard(
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            AppearanceMiscFrag()
-        }
-        Spacer(modifier = Modifier.height(48.dp))
-    }
-
-    TopAppBar(
-        title = { Text(stringResource(R.string.appearance)) },
-        navigationIcon = {
-            IconButton(
-                onClick = navController::navigateUp,
-                onLongClick = navController::backToMain
+            PreferenceGroupTitle(
+                title = stringResource(R.string.theme)
+            )
+            SaltGroupedCard(
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(
-                    Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = null
-                )
+                ThemeAppFrag()
             }
-        },
-        windowInsets = TopBarInsets,
-        scrollBehavior = scrollBehavior
-    )
+            Spacer(modifier = Modifier.height(16.dp))
+
+            PreferenceGroupTitle(title = "播放器")
+
+            SaltGroupedCard(
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                ThemePlayerFrag()
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+
+            PreferenceGroupTitle(title = "界面")
+
+            SaltGroupedCard(
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                AppearanceMiscFrag()
+            }
+            Spacer(modifier = Modifier.height(48.dp))
+        }
+    }
 }

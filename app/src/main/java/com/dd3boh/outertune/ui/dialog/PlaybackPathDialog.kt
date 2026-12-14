@@ -75,6 +75,11 @@ fun PlaybackPathDialog(
                     Text(stringResource(R.string.playback_path_history), style = MaterialTheme.typography.labelLarge)
                     if (state.steps.isEmpty()) Text(stringResource(R.string.playback_path_empty))
                     state.steps.forEach { step -> PlaybackPathRow(step, isPlaying, playbackState) }
+                    state.defaultSourceSaved?.let { saved ->
+                        Text(if (saved) "已将起播成功的音源保存为默认音源" else "当前音源已起播，但默认音源保存失败",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                    }
                     Text(
                         text = stringResource(R.string.playback_path_note),
                         style = MaterialTheme.typography.bodySmall,
@@ -110,7 +115,9 @@ private fun PlaybackPathRow(step: PlaybackPathStep, isPlaying: Boolean, playback
             )
         }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(step.platform.displayName, style = MaterialTheme.typography.titleSmall)
+            Text(listOfNotNull(step.sourceLabel, step.platform.displayName.takeUnless {
+                step.platform == com.dd3boh.outertune.models.PlaybackPlatform.UNKNOWN && step.sourceId != null
+            }).joinToString(" · "), style = MaterialTheme.typography.titleSmall)
             val label = when (step.status) {
                 PlaybackPathStatus.SEARCHING -> R.string.playback_path_searching
                 PlaybackPathStatus.RESOLVING -> R.string.playback_path_resolving
@@ -129,13 +136,14 @@ private fun PlaybackPathRow(step: PlaybackPathStep, isPlaying: Boolean, playback
             Text(stringResource(label), color = color, style = MaterialTheme.typography.bodyMedium)
             if (step.failures.isNotEmpty()) {
                 val failures = step.failures.map { failure ->
-                    stringResource(when (failure) {
-                        PlaybackPathFailure.SEARCH -> R.string.playback_path_failure_search
-                        PlaybackPathFailure.RESOLVE -> R.string.playback_path_failure_resolve
-                        PlaybackPathFailure.MEDIA -> R.string.playback_path_failure_media
-                        PlaybackPathFailure.STARTUP_TIMEOUT -> R.string.playback_path_failure_startup
-                        PlaybackPathFailure.STALL_TIMEOUT -> R.string.playback_path_failure_stall
-                    })
+                    when (failure) {
+                        PlaybackPathFailure.INITIALIZE -> "音源初始化失败"
+                        PlaybackPathFailure.SEARCH -> stringResource(R.string.playback_path_failure_search)
+                        PlaybackPathFailure.RESOLVE -> stringResource(R.string.playback_path_failure_resolve)
+                        PlaybackPathFailure.MEDIA -> stringResource(R.string.playback_path_failure_media)
+                        PlaybackPathFailure.STARTUP_TIMEOUT -> stringResource(R.string.playback_path_failure_startup)
+                        PlaybackPathFailure.STALL_TIMEOUT -> stringResource(R.string.playback_path_failure_stall)
+                    }
                 }.joinToString("、")
                 Text(stringResource(R.string.playback_path_previous_failures, failures),
                     color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)

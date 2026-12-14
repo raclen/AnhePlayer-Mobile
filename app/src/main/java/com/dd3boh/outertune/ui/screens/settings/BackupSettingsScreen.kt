@@ -14,7 +14,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudDownload
@@ -38,7 +37,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -68,6 +66,7 @@ import com.dd3boh.outertune.constants.WebDavAutoSyncKey
 import com.dd3boh.outertune.constants.WebDavResumeModeKey
 import com.dd3boh.outertune.constants.WebDavUrlKey
 import com.dd3boh.outertune.constants.WebDavUsernameKey
+import com.dd3boh.outertune.ui.component.AdaptiveGlassScreen
 import com.dd3boh.outertune.ui.component.PreferenceEntry
 import com.dd3boh.outertune.ui.component.PreferenceGroupTitle
 import com.dd3boh.outertune.ui.component.SwitchPreference
@@ -290,11 +289,16 @@ fun BackupSettingsScreen(
         }
     }
 
-    SettingsContentPane(
-        modifier = Modifier.fillMaxHeight(),
-        columnModifier = Modifier
-            .verticalScroll(rememberScrollState()),
+    AdaptiveGlassScreen(
+        title = "备份与同步",
+        navController = navController,
+        scrollBehavior = scrollBehavior,
     ) {
+        SettingsContentPane(
+            modifier = Modifier.fillMaxHeight(),
+            columnModifier = Modifier
+                .verticalScroll(rememberScrollState()),
+        ) {
         PreferenceGroupTitle(title = "WebDAV 服务器配置")
 
         SaltGroupedCard(modifier = Modifier.fillMaxWidth()) {
@@ -425,20 +429,7 @@ fun BackupSettingsScreen(
 
         Spacer(modifier = Modifier.height(96.dp))
     }
-
-    TopAppBar(
-        title = { Text("备份与同步") },
-        navigationIcon = {
-            IconButton(
-                onClick = navController::navigateUp,
-                onLongClick = navController::backToMain,
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
-            }
-        },
-        windowInsets = TopBarInsets,
-        scrollBehavior = scrollBehavior,
-    )
+    }
 }
 
 @Composable

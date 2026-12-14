@@ -15,7 +15,6 @@ import android.os.Build
 import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
@@ -74,7 +73,6 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FastRewind
-import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreHoriz
@@ -186,7 +184,6 @@ import com.dd3boh.outertune.ui.component.BottomSheetState
 import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import com.dd3boh.outertune.ui.component.LyricsDisplay
-import com.dd3boh.outertune.ui.component.LyricsFontSizeControlBar
 import com.dd3boh.outertune.ui.component.LyricsSourceBadge
 import com.dd3boh.outertune.ui.component.LyricsStyle
 import com.dd3boh.outertune.ui.component.LyricsView
@@ -204,6 +201,7 @@ import com.dd3boh.outertune.ui.menu.SleepTimerDialog
 import androidx.compose.ui.graphics.luminance
 import com.dd3boh.outertune.ui.theme.AppShapes
 import com.dd3boh.outertune.ui.theme.AppStyle
+import com.dd3boh.outertune.ui.theme.LocalLiquidGlassEnabled
 import com.dd3boh.outertune.ui.theme.extractGradientColors
 import com.dd3boh.outertune.ui.theme.rememberCoverVisualPalette
 import com.dd3boh.outertune.ui.utils.DEFAULT_LYRIC_FONT_SIZE
@@ -287,7 +285,11 @@ fun BottomSheetPlayer(
                 immersive = true,
             )
         },
-        collapsedBackgroundColor = MaterialTheme.colorScheme.surfaceColorAtElevation(6.dp),
+        collapsedBackgroundColor = if (LocalLiquidGlassEnabled.current) {
+            Color.Transparent
+        } else {
+            MaterialTheme.colorScheme.surfaceColorAtElevation(6.dp)
+        },
         onDismiss = {
             playerConnection.softKillPlayer()
         },
@@ -977,10 +979,9 @@ private fun LandscapeRightPane(
     val coroutineScope = rememberCoroutineScope()
 
     val lyricsTextPosition by rememberEnumPreference(LyricsTextPositionKey, LyricsPosition.CENTER)
-    var lyricsFontSize by rememberPreference(LyricFontSizeKey, DEFAULT_LYRIC_FONT_SIZE)
+    val lyricsFontSize by rememberPreference(LyricFontSizeKey, DEFAULT_LYRIC_FONT_SIZE)
     val clampedFontSize = lyricsFontSize.coerceIn(MIN_LYRIC_FONT_SIZE, MAX_LYRIC_FONT_SIZE)
     val lyricsClickable by rememberPreference(LyricClickable, true)
-    var showFontSizeBar by rememberSaveable { mutableStateOf(false) }
 
     val lyricsStyle = remember(onBackgroundColor, clampedFontSize, lyricsTextPosition) {
         LyricsStyle(
@@ -1219,29 +1220,14 @@ private fun LandscapeRightPane(
             }
 
             // 底部悬浮玻璃控制栏：与左侧底部工具栏齐平，不占用顶部歌词空间
-            Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = if (showInlineSourceBadge) Arrangement.spacedBy(8.dp) else Arrangement.SpaceBetween,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
-                AnimatedVisibility(visible = rightTab == LANDSCAPE_TAB_LYRICS && showFontSizeBar) {
-                    LyricsFontSizeControlBar(
-                        fontSize = clampedFontSize,
-                        onFontSizeChange = { lyricsFontSize = it },
-                        accentColor = MaterialTheme.colorScheme.primary,
-                        contentColor = onBackgroundColor,
-                        containerColor = dockContainerColor,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = if (showInlineSourceBadge) Arrangement.spacedBy(8.dp) else Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
                     if (showInlineSourceBadge) {
                         val metadata = mediaMetadata
                         if (rightTab == LANDSCAPE_TAB_LYRICS && metadata != null && lyricsDisplay != LyricsDisplay.Loading) {
@@ -1317,17 +1303,6 @@ private fun LandscapeRightPane(
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
-                                IconButton(
-                                    onClick = { showFontSizeBar = !showFontSizeBar },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.FormatSize,
-                                        contentDescription = "调节歌词字号",
-                                        tint = if (showFontSizeBar) MaterialTheme.colorScheme.primary else onBackgroundColor.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
                                 mediaMetadata?.let { metadata ->
                                     IconButton(
                                         onClick = { menuState.showLyricsMenu(playerConnection, metadata) },
@@ -1377,7 +1352,6 @@ private fun LandscapeRightPane(
                         }
                     }
                 }
-            }
         }
     }
 }

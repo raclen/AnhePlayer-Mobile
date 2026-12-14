@@ -136,6 +136,7 @@ fun SaltGroupedCard(
 /**
  * 列表顶部排序与统计工具栏容器：
  * 窄屏占满横向安全区，宽屏（车机带鱼屏 / 大屏平板）居中限宽，避免左右控件跨距过大。
+ * 开启「流光玻璃效果」时切换为圆润的半透明玻璃高光胶囊样式，避免与其他悬浮玻璃页视觉割裂。
  */
 @Composable
 fun SaltListHeaderCard(
@@ -143,16 +144,32 @@ fun SaltListHeaderCard(
     maxWidth: Dp = 960.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val liquidGlassEnabled = LocalLiquidGlassEnabled.current
     Box(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
-        SaltGroupedCard(
-            modifier = Modifier.widthIn(max = maxWidth),
-            content = content,
-        )
+        if (liquidGlassEnabled) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = maxWidth)
+                    .fillMaxWidth()
+                    .liquidGlass(
+                        backdrop = null,
+                        shape = RoundedCornerShape(22.dp),
+                        shadowElevation = 4.dp,
+                        tintAlpha = 0.72f,
+                    ),
+                content = content,
+            )
+        } else {
+            SaltGroupedCard(
+                modifier = Modifier.widthIn(max = maxWidth),
+                content = content,
+            )
+        }
     }
 }
 

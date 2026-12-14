@@ -11,6 +11,7 @@ package com.dd3boh.outertune.ui.component
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -20,8 +21,10 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.RadioButtonChecked
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.SortByAlpha
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -50,26 +53,47 @@ inline fun <reified T : Enum<T>> SortHeader(
     crossinline onSortDescendingChange: (Boolean) -> Unit,
     crossinline sortTypeText: (T) -> Int,
     modifier: Modifier = Modifier,
+    compactIconMode: Boolean = false,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.padding(vertical = 8.dp)
+        modifier = modifier.padding(vertical = if (compactIconMode) 0.dp else 8.dp)
     ) {
-        Text(
-            text = stringResource(sortTypeText(sortType)),
-            color = MaterialTheme.colorScheme.primary,
-            style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = ripple(bounded = false)
-                ) {
-                    menuExpanded = !menuExpanded
-                }
-                .padding(horizontal = 4.dp, vertical = 8.dp)
-        )
+        if (compactIconMode) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = ripple(bounded = false)
+                    ) {
+                        menuExpanded = !menuExpanded
+                    }
+                    .padding(horizontal = 6.dp, vertical = 6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SortByAlpha,
+                    contentDescription = stringResource(sortTypeText(sortType)),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        } else {
+            Text(
+                text = stringResource(sortTypeText(sortType)),
+                color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = ripple(bounded = false)
+                    ) {
+                        menuExpanded = !menuExpanded
+                    }
+                    .padding(horizontal = 4.dp, vertical = 8.dp)
+            )
+        }
 
         DropdownMenu(
             expanded = menuExpanded,
@@ -80,6 +104,31 @@ inline fun <reified T : Enum<T>> SortHeader(
             shadowElevation = 6.dp,
             modifier = Modifier.widthIn(min = 180.dp)
         ) {
+            if (compactIconMode && sortType != PlaylistSongSortType.CUSTOM) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = if (sortDescending) "当前：降序（点击切为升序）" else "当前：升序（点击切为降序）",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    trailingIcon = {
+                        Icon(
+                            imageVector = if (sortDescending) Icons.Rounded.ArrowDownward else Icons.Rounded.ArrowUpward,
+                            tint = MaterialTheme.colorScheme.primary,
+                            contentDescription = null,
+                        )
+                    },
+                    onClick = {
+                        onSortDescendingChange(!sortDescending)
+                        menuExpanded = false
+                    }
+                )
+                HorizontalDivider(color = AppStyle.surfaces.hairlineColor)
+            }
+
             enumValues<T>().forEach { type ->
                 val isSelected = sortType == type
                 DropdownMenuItem(
@@ -106,7 +155,7 @@ inline fun <reified T : Enum<T>> SortHeader(
             }
         }
 
-        if (sortType != PlaylistSongSortType.CUSTOM) {
+        if (!compactIconMode && sortType != PlaylistSongSortType.CUSTOM) {
             ResizableIconButton(
                 icon = if (sortDescending) Icons.Rounded.ArrowDownward else Icons.Rounded.ArrowUpward,
                 color = MaterialTheme.colorScheme.primary,

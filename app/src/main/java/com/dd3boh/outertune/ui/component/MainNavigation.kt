@@ -85,6 +85,7 @@ import com.dd3boh.outertune.ui.screens.Screens
 import com.dd3boh.outertune.ui.theme.AppCornerRadius
 import com.dd3boh.outertune.ui.theme.AppShapes
 import com.dd3boh.outertune.ui.theme.AppStyle
+import com.dd3boh.outertune.ui.theme.LocalLiquidGlassEnabled
 import com.dd3boh.outertune.utils.rememberPreference
 
 private data class MenuItem(
@@ -524,6 +525,33 @@ fun MainNavigationTopBar(
         else -> return
     }
 
+    val showSearch = currentRoute == Screens.Songs.route || currentRoute == "history" ||
+        currentRoute == Screens.Playlists.route || currentRoute == Screens.Kugou.route ||
+        currentRoute == Screens.Toplist.route || currentRoute == Screens.RecommendSheets.route ||
+        currentRoute == Screens.NeteaseRecommend.route || currentRoute == Screens.Download.route ||
+        currentRoute == "download"
+
+    if (LocalLiquidGlassEnabled.current) {
+        LiquidGlassTopBar(
+            title = title,
+            navigationIcon = {
+                LiquidGlassIconButton(onClick = onOpenDrawer) {
+                    Icon(Icons.Rounded.Menu, contentDescription = "打开菜单")
+                }
+            },
+            actions = {
+                if (showSearch) {
+                    LiquidGlassIconButton(onClick = onSearch) {
+                        Icon(Icons.Rounded.Search, contentDescription = "搜索")
+                    }
+                }
+            },
+            windowInsets = TopBarInsets,
+            scrollBehavior = scrollBehavior,
+        )
+        return
+    }
+
     CenterAlignedTopAppBar(
         title = { Text(title) },
         navigationIcon = {
@@ -532,12 +560,7 @@ fun MainNavigationTopBar(
             }
         },
         actions = {
-            if (currentRoute == Screens.Songs.route || currentRoute == "history" ||
-                currentRoute == Screens.Playlists.route || currentRoute == Screens.Kugou.route ||
-                currentRoute == Screens.Toplist.route || currentRoute == Screens.RecommendSheets.route ||
-                currentRoute == Screens.NeteaseRecommend.route || currentRoute == Screens.Download.route ||
-                currentRoute == "download"
-            ) {
+            if (showSearch) {
                 IconButton(onClick = onSearch) {
                     Icon(Icons.Rounded.Search, contentDescription = "搜索")
                 }

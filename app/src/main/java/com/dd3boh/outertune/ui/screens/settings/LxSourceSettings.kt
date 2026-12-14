@@ -20,7 +20,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
@@ -35,8 +34,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarScrollBehavior
+import com.dd3boh.outertune.ui.component.AdaptiveGlassScreen
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,21 +56,29 @@ import com.dd3boh.outertune.LocalSnackbarHostState
 import com.dd3boh.outertune.constants.LxActiveSourceIdKey
 import com.dd3boh.outertune.constants.LxSourceListKey
 import com.dd3boh.outertune.constants.LxSourceNameKey
+import com.dd3boh.outertune.constants.LxSourceSelectionRevisionKey
 import com.dd3boh.outertune.constants.LxSourceScriptKey
 import com.dd3boh.outertune.constants.TopBarInsets
 import com.dd3boh.outertune.source.lx.LxSourceInstaller
 import com.dd3boh.outertune.source.lx.LxSourceItem
+import com.dd3boh.outertune.source.lx.LxSourceSelection
 import com.dd3boh.outertune.source.lx.LxSourceNameResolver
+import com.dd3boh.outertune.source.lx.LxSourceRuntime
 import com.dd3boh.outertune.source.lx.lxJson
 import com.dd3boh.outertune.ui.component.PreferenceEntry
 import com.dd3boh.outertune.ui.component.PreferenceGroupTitle
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.dialog.TextFieldDialog
 import com.dd3boh.outertune.ui.utils.backToMain
+import com.dd3boh.outertune.utils.dataStore
 import com.dd3boh.outertune.utils.rememberPreference
+import androidx.datastore.preferences.core.edit
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.encodeToString
 import java.util.UUID
+
+private const val LEGACY_SOURCE_ID = LxSourceSelection.LEGACY_SOURCE_ID
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,10 +90,10 @@ fun LxSourceSettings(
     val snackbarHostState = LocalSnackbarHostState.current
     val coroutineScope = rememberCoroutineScope()
 
-    val (sourceListJson, onSourceListChange) = rememberPreference(LxSourceListKey, "")
-    val (activeSourceId, onActiveSourceIdChange) = rememberPreference(LxActiveSourceIdKey, "")
-    val (legacyScript, onLegacyScriptChange) = rememberPreference(LxSourceScriptKey, "")
-    val (legacyName, onLegacyNameChange) = rememberPreference(LxSourceNameKey, "")
+    val sourceListJson = rememberPreference(LxSourceListKey, "").value
+    val activeSourceId = rememberPreference(LxActiveSourceIdKey, "").value
+    val legacyScript = rememberPreference(LxSourceScriptKey, "").value
+    val legacyName = rememberPreference(LxSourceNameKey, "").value
 
     var showUrlDialog by remember { mutableStateOf(false) }
     var isDownloading by remember { mutableStateOf(false) }
@@ -102,7 +109,7 @@ fun LxSourceSettings(
                 ?: LxSourceNameResolver.resolve(legacyScript)
             listOf(
                 LxSourceItem(
-                    id = UUID.randomUUID().toString(),
+                    id = LEGACY_SOURCE_ID,
                     name = name,
                     script = legacyScript,
                     version = LxSourceNameResolver.parseMeta(legacyScript).version,
@@ -113,58 +120,74 @@ fun LxSourceSettings(
         }
     }
 
-    // 首次迁移旧音源持久化
-    LaunchedEffect(sourceList) {
+    fun saveSelection(message: String, update: (List<LxSourceItem>, String) -> Pair<List<LxSourceItem>, String>) {
+        // 先让正在进行的自动提升失去当前 selection ownership，再排队一次原子写入。
+        LxSourceRuntime.beginManualSourceChange()
+        coroutineScope.launch {
+            try {
+                context.dataStore.edit { settings ->
+                    val (sources, activeId) = update(LxSourceSelection.readSources(settings), settings[LxActiveSourceIdKey].orEmpty())
+                    val selected = sources.firstOrNull { it.id == activeId } ?: sources.firstOrNull()
+                    settings[LxSourceListKey] = lxJson.encodeToString(sources)
+                    settings[LxActiveSourceIdKey] = selected?.id.orEmpty()
+                    settings[LxSourceScriptKey] = selected?.script.orEmpty()
+                    settings[LxSourceNameKey] = selected?.name.orEmpty()
+                    settings[LxSourceSelectionRevisionKey] = (settings[LxSourceSelectionRevisionKey] ?: 0L) + 1L
+                }
+                snackbarHostState.showSnackbar(message)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                snackbarHostState.showSnackbar("音源设置保存失败，请重试")
+            }
+        }
+    }
+
+    // 首次迁移旧音源持久化：只在 edit 临界段确认仍没有多音源列表，避免覆盖并发导入。
+    LaunchedEffect(sourceListJson, legacyScript, legacyName) {
         if (sourceListJson.isBlank() && sourceList.isNotEmpty()) {
-            onSourceListChange(lxJson.encodeToString(sourceList))
-            if (activeSourceId.isBlank()) {
-                onActiveSourceIdChange(sourceList.first().id)
+            LxSourceRuntime.beginManualSourceChange()
+            try {
+                context.dataStore.edit { settings ->
+                    if (!settings[LxSourceListKey].isNullOrBlank()) return@edit
+                    val current = LxSourceSelection.readSources(settings)
+                    val selected = current.firstOrNull { it.id == settings[LxActiveSourceIdKey] } ?: current.firstOrNull() ?: return@edit
+                    settings[LxSourceListKey] = lxJson.encodeToString(current)
+                    settings[LxActiveSourceIdKey] = selected.id
+                    settings[LxSourceScriptKey] = selected.script
+                    settings[LxSourceNameKey] = selected.name
+                    settings[LxSourceSelectionRevisionKey] = (settings[LxSourceSelectionRevisionKey] ?: 0L) + 1L
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                snackbarHostState.showSnackbar("音源迁移保存失败，请重试")
             }
         }
     }
 
     // 保存/追加新音源
     val addOrUpdateSource: (LxSourceItem) -> Unit = { newItem ->
-        val updated = sourceList.filter { it.script != newItem.script }.toMutableList()
-        updated.add(0, newItem)
-        val serialized = lxJson.encodeToString(updated)
-        onSourceListChange(serialized)
-        onActiveSourceIdChange(newItem.id)
-        onLegacyScriptChange(newItem.script)
-        onLegacyNameChange(newItem.name)
-        coroutineScope.launch {
-            snackbarHostState.showSnackbar("已导入并启用音源：${newItem.name}")
+        saveSelection("已导入并启用音源：${newItem.name}") { current, _ ->
+            (listOf(newItem) + current.filter { it.script != newItem.script }) to newItem.id
         }
     }
 
     // 切换当前激活音源
     val switchActiveSource: (LxSourceItem) -> Unit = { item ->
-        onActiveSourceIdChange(item.id)
-        onLegacyScriptChange(item.script)
-        onLegacyNameChange(item.name)
-        coroutineScope.launch {
-            snackbarHostState.showSnackbar("已切换为当前音源：${item.name}")
+        saveSelection("已切换为当前音源：${item.name}") { current, _ ->
+            check(current.any { it.id == item.id }) { "音源已移除" }
+            current to item.id
         }
     }
 
     // 删除音源
     val deleteSource: (LxSourceItem) -> Unit = { item ->
-        val updated = sourceList.filter { it.id != item.id }
-        onSourceListChange(lxJson.encodeToString(updated))
-        if (activeSourceId == item.id) {
-            val nextActive = updated.firstOrNull()
-            if (nextActive != null) {
-                onActiveSourceIdChange(nextActive.id)
-                onLegacyScriptChange(nextActive.script)
-                onLegacyNameChange(nextActive.name)
-            } else {
-                onActiveSourceIdChange("")
-                onLegacyScriptChange("")
-                onLegacyNameChange("")
-            }
-        }
-        coroutineScope.launch {
-            snackbarHostState.showSnackbar("已移除音源：${item.name}")
+        saveSelection("已移除音源：${item.name}") { current, activeId ->
+            val updated = current.filter { it.id != item.id }
+            val active = current.firstOrNull { it.id == activeId } ?: current.firstOrNull()
+            val nextId = if (active?.id == item.id) updated.firstOrNull()?.id.orEmpty() else active?.id.orEmpty()
+            updated to nextId
         }
     }
 
@@ -185,11 +208,16 @@ fun LxSourceSettings(
         }
     }
 
-    SettingsContentPane(
-        modifier = Modifier.fillMaxHeight(),
-        columnModifier = Modifier
-            .verticalScroll(rememberScrollState()),
+    AdaptiveGlassScreen(
+        title = "洛雪音源",
+        navController = navController,
+        scrollBehavior = scrollBehavior,
     ) {
+        SettingsContentPane(
+            modifier = Modifier.fillMaxHeight(),
+            columnModifier = Modifier
+                .verticalScroll(rememberScrollState()),
+        ) {
         PreferenceGroupTitle(title = "导入音源")
 
         SaltGroupedCard(modifier = Modifier.fillMaxWidth()) {
@@ -329,6 +357,7 @@ fun LxSourceSettings(
             AudioQualityPreferences(includeKugou = false)
         }
     }
+    }
 
     if (showUrlDialog) {
         TextFieldDialog(
@@ -360,15 +389,4 @@ fun LxSourceSettings(
             onDismiss = { showUrlDialog = false },
         )
     }
-
-    TopAppBar(
-        title = { Text("洛雪音源") },
-        navigationIcon = {
-            IconButton(onClick = navController::navigateUp, onLongClick = navController::backToMain) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, null)
-            }
-        },
-        windowInsets = TopBarInsets,
-        scrollBehavior = scrollBehavior,
-    )
 }

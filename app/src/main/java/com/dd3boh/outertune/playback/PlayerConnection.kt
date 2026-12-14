@@ -20,7 +20,6 @@ import androidx.media3.common.Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
 import androidx.media3.common.Player.REPEAT_MODE_OFF
 import androidx.media3.common.Player.STATE_ENDED
 import androidx.media3.common.Timeline
-import com.dd3boh.outertune.constants.AutoMatchCoversKey
 import com.dd3boh.outertune.db.MusicDatabase
 import com.dd3boh.outertune.db.entities.LyricsEntity.Companion.uninitializedLyric
 import com.dd3boh.outertune.extensions.currentMetadata
@@ -350,8 +349,6 @@ class PlayerConnection(
                             }
                             return@withContext
                         }
-
-                        if (!service.dataStore.get(AutoMatchCoversKey, true)) return@withContext
 
                         val missedAt = synchronized(missedCoverCache) { missedCoverCache[metadata.id] }
                         if (missedAt != null && System.currentTimeMillis() - missedAt < COVER_MISS_TTL_MS) {

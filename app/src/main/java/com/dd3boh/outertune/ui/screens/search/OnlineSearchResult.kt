@@ -1,6 +1,7 @@
 package com.dd3boh.outertune.ui.screens.search
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -24,8 +25,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -142,10 +146,22 @@ fun OnlineSearchResult(navController: NavController, viewModel: OnlineSearchView
 
                 val listState = rememberLazyListState()
                 val playlistSupported = LxPlaylistClient.supports(state.source)
+                val hasLocalResults = if (searchingSongs) state.localSongs.isNotEmpty() else state.localPlaylists.isNotEmpty()
                 val hasOnlineResults = if (searchingSongs) state.items.isNotEmpty() else state.playlists.isNotEmpty()
+                var hasUserScrolled by remember(state.source, state.type) { mutableStateOf(false) }
 
-                LaunchedEffect(state.type) {
-                    listState.scrollToItem(0)
+                LaunchedEffect(listState, state.source, state.type) {
+                    listState.interactionSource.interactions.collect { interaction ->
+                        if (interaction is DragInteraction.Start) {
+                            hasUserScrolled = true
+                        }
+                    }
+                }
+
+                LaunchedEffect(state.source, state.type, hasLocalResults, hasOnlineResults) {
+                    if (!hasUserScrolled) {
+                        listState.scrollToItem(0)
+                    }
                 }
 
                 LoadMoreOnScroll(
@@ -265,7 +281,10 @@ fun OnlineSearchResult(navController: NavController, viewModel: OnlineSearchView
                                     )
                                 }
                             }
-                            item(key = "footer") { SearchPageFooter(state.isLoading, state.hasMore, state.error, viewModel::loadMore) }
+                            // 空态加载指示器使用独立 key，避免结果插入其上方时 Compose 锚定到 footer 自动滚到底部。
+                            item(key = if (empty) "initial_footer" else "footer") {
+                                SearchPageFooter(state.isLoading, state.hasMore, state.error, viewModel::loadMore)
+                            }
                         }
                     }
                     LazyColumnScrollbar(state = listState)

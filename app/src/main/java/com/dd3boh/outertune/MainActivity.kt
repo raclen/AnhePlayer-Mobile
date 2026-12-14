@@ -138,6 +138,7 @@ import com.dd3boh.outertune.constants.DynamicThemeKey
 import com.dd3boh.outertune.constants.EnabledTabsKey
 import com.dd3boh.outertune.constants.HighContrastKey
 import com.dd3boh.outertune.constants.LibraryFilterKey
+import com.dd3boh.outertune.constants.LiquidGlassKey
 import com.dd3boh.outertune.constants.MinMiniPlayerHeight
 import com.dd3boh.outertune.constants.MiniPlayerHeight
 import com.dd3boh.outertune.constants.NavigationBarAnimationSpec
@@ -212,7 +213,11 @@ import com.dd3boh.outertune.ui.screens.settings.ExtensionsSettingsScreen
 import com.dd3boh.outertune.ui.screens.settings.RadioSettingsScreen
 import com.dd3boh.outertune.ui.screens.settings.SettingsScreen
 import com.dd3boh.outertune.ui.screens.settings.StorageSettings
+import com.dd3boh.outertune.ui.theme.LocalLiquidGlassEnabled
+import com.dd3boh.outertune.ui.theme.LocalMainBackdrop
 import com.dd3boh.outertune.ui.theme.OuterTuneTheme
+import com.dd3boh.outertune.ui.theme.liquidGlassBackdrop
+import com.dd3boh.outertune.ui.theme.rememberLiquidGlassBackdropState
 import com.dd3boh.outertune.ui.utils.MEDIA_PERMISSION_LEVEL
 import com.dd3boh.outertune.ui.utils.appBarScrollBehavior
 import com.dd3boh.outertune.ui.utils.calculateUiScaleFactor
@@ -615,20 +620,27 @@ class MainActivity : ComponentActivity() {
                         return 0.dp
                     }
 
+                    val liquidGlassEnabled by rememberPreference(LiquidGlassKey, defaultValue = true)
+                    val mainBackdrop = rememberLiquidGlassBackdropState()
+                    val miniPlayerExtraBottom = if (liquidGlassEnabled) 10.dp else 0.dp
+
                     val playerBottomSheetState = rememberBottomSheetState(
                         dismissedBound = 0.dp,
-                        collapsedBound = bottomInset + MiniPlayerHeight + getNavPadding(),
+                        collapsedBound = bottomInset + MiniPlayerHeight + miniPlayerExtraBottom + getNavPadding(),
                         expandedBound = maxHeight,
                     )
 
                     val playerAwareWindowInsets =
                         remember(
                             bottomInset,
+                            liquidGlassEnabled,
                             playerBottomSheetState.isDismissed,
                         ) {
                             var bottom = bottomInset
 
-                            if (!playerBottomSheetState.isDismissed) bottom += MiniPlayerHeight
+                            if (!playerBottomSheetState.isDismissed) {
+                                bottom += MiniPlayerHeight + miniPlayerExtraBottom
+                            }
                             windowsInsets
                                 .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
                                 .add(cutoutInsets.only(WindowInsetsSides.Horizontal))
@@ -662,6 +674,8 @@ class MainActivity : ComponentActivity() {
                         LocalShimmerTheme provides ShimmerTheme,
                         LocalNetworkConnected provides isNetworkConnected,
                         LocalSnackbarHostState provides snackbarHostState,
+                        LocalLiquidGlassEnabled provides liquidGlassEnabled,
+                        LocalMainBackdrop provides if (liquidGlassEnabled) mainBackdrop else null,
                     ) {
                         Box(
                             modifier = Modifier
@@ -1233,7 +1247,14 @@ class MainActivity : ComponentActivity() {
                                 },
                             ) {
                                 Box(Modifier.fillMaxSize()) {
-                                    navHost()
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .liquidGlassBackdrop(mainBackdrop, enabled = liquidGlassEnabled)
+                                            .background(MaterialTheme.colorScheme.surface)
+                                    ) {
+                                        navHost()
+                                    }
                                     SearchBarContainer(navController, scrollBehavior)
                                     MainNavigationTopBar(
                                         currentRoute = navBackStackEntry?.destination?.route,

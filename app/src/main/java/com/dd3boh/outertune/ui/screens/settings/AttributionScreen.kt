@@ -14,14 +14,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
 import com.dd3boh.outertune.ui.theme.SaltGroupedCard
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -29,14 +25,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.dd3boh.outertune.R
-import com.dd3boh.outertune.constants.TopBarInsets
+import com.dd3boh.outertune.ui.component.AdaptiveGlassScreen
 import com.dd3boh.outertune.ui.component.ContributorCard
 import com.dd3boh.outertune.ui.component.ContributorInfo
 import com.dd3boh.outertune.ui.component.ContributorType.CUSTOM
 import com.dd3boh.outertune.ui.component.ContributorType.MAINTAINER
 import com.dd3boh.outertune.ui.component.PreferenceGroupTitle
-import com.dd3boh.outertune.ui.component.button.IconButton
-import com.dd3boh.outertune.ui.utils.backToMain
 import com.dd3boh.outertune.updates.APP_PROJECT_URL
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -45,66 +39,55 @@ fun AttributionScreen(
     navController: NavController,
     scrollBehavior: TopAppBarScrollBehavior,
 ) {
-    SettingsContentPane(
-        modifier = Modifier.fillMaxHeight(),
-        columnModifier = Modifier
-            .verticalScroll(rememberScrollState())
+    AdaptiveGlassScreen(
+        title = stringResource(R.string.attribution_title),
+        navController = navController,
+        scrollBehavior = scrollBehavior,
     ) {
-        Text(
-            text = "AnhePlayer-Mobile",
-            style = MaterialTheme.typography.titleSmall,
-            modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
-        )
-        SaltGroupedCard(
-            modifier = Modifier.fillMaxWidth()
+        SettingsContentPane(
+            modifier = Modifier.fillMaxHeight(),
+            columnModifier = Modifier
+                .verticalScroll(rememberScrollState())
         ) {
-            ContributorCard(
-                contributor = ContributorInfo(
-                    name = "当下的七炎",
-                    alias = "raclen",
-                    type = listOf(MAINTAINER),
-                    url = "https://github.com/raclen",
-                )
+            Text(
+                text = "AnhePlayer-Mobile",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
             )
-            ContributorCard(
-                contributor = ContributorInfo(
-                    name = stringResource(R.string.all_contributors),
-                    type = listOf(CUSTOM),
-                    url = "$APP_PROJECT_URL/graphs/contributors",
-                )
-            )
-        }
-        Spacer(modifier = Modifier.height(16.dp))
-
-        PreferenceGroupTitle(title = stringResource(R.string.attribution_upstream_title))
-        SaltGroupedCard(
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            upstreamContributors.forEach {
+            SaltGroupedCard(
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 ContributorCard(
-                    contributor = it,
-                    descriptionColour = MaterialTheme.colorScheme.secondary
+                    contributor = ContributorInfo(
+                        name = "当下的七炎",
+                        alias = "raclen",
+                        type = listOf(MAINTAINER),
+                        url = "https://github.com/raclen",
+                    )
                 )
+                ContributorCard(
+                    contributor = ContributorInfo(
+                        name = stringResource(R.string.all_contributors),
+                        type = listOf(CUSTOM),
+                        url = "$APP_PROJECT_URL/graphs/contributors",
+                    )
+                )
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+
+            PreferenceGroupTitle(title = stringResource(R.string.attribution_upstream_title))
+            SaltGroupedCard(
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                upstreamContributors.forEach {
+                    ContributorCard(
+                        contributor = it,
+                        descriptionColour = MaterialTheme.colorScheme.secondary
+                    )
+                }
             }
         }
     }
-
-    TopAppBar(
-        title = { Text(stringResource(R.string.attribution_title)) },
-        navigationIcon = {
-            IconButton(
-                onClick = navController::navigateUp,
-                onLongClick = navController::backToMain
-            ) {
-                Icon(
-                    Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = null
-                )
-            }
-        },
-        windowInsets = TopBarInsets,
-        scrollBehavior = scrollBehavior
-    )
 }
 
 private val upstreamContributors = listOf(

@@ -95,6 +95,8 @@ import com.dd3boh.outertune.db.entities.Song
 import com.dd3boh.outertune.models.DirectoryTree
 import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
+import com.dd3boh.outertune.ui.component.AdaptiveGlassBackdropBox
+import com.dd3boh.outertune.ui.component.AdaptiveTopBar
 import com.dd3boh.outertune.ui.component.FloatingFooter
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import com.dd3boh.outertune.ui.component.ScrollToTopManager
@@ -282,8 +284,72 @@ fun FolderScreen(
         }
     }
 
-    Box(
-        modifier = Modifier.fillMaxSize()
+    AdaptiveGlassBackdropBox(
+        overlay = { screenBackdrop ->
+            if (!isRoot) {
+                AdaptiveTopBar(
+                    titleContent = {
+                        Column {
+                            val title = currDir.currentDir.substringAfterLast('/')
+                            val subtitle = currDir.getFullPath().substringBeforeLast('/')
+                            Text(
+                                text = if (currDir.currentDir == "storage") {
+                                    stringResource(R.string.local_player_settings_title)
+                                } else {
+                                    title
+                                },
+                                overflow = TextOverflow.Ellipsis,
+                                maxLines = 1
+                            )
+
+                            if (!subtitle.isBlank()) {
+                                Text(
+                                    text = subtitle,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    },
+                    navController = navController,
+                    backdrop = screenBackdrop,
+                    onBack = {
+                        if (isSearching) {
+                            isSearching = false
+                            query = TextFieldValue()
+                        } else {
+                            navController.navigateUp()
+                        }
+                    },
+                    onBackLongClick = if (!isSearching) { { navController.backToMain() } } else null,
+                )
+            }
+
+            FloatingFooter(inSelectMode) {
+                SelectHeader(
+                    navController = navController,
+                    selectedItems = selection.mapNotNull { songId ->
+                        mutableSongs.find { it.id == songId }
+                    }.map { it.toMediaMetadata() },
+                    totalItemCount = mutableSongs.size,
+                    onSelectAll = {
+                        selection.clear()
+                        selection.addAll(mutableSongs.map { it.id }.distinctBy { it })
+                    },
+                    onDeselectAll = { selection.clear() },
+                    menuState = menuState,
+                    onDismiss = onExitSelectionMode
+                )
+            }
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .windowInsetsPadding(LocalPlayerAwareWindowInsets.current)
+                    .align(Alignment.BottomCenter)
+            )
+        }
     ) {
         ScrollToTopManager(navController, lazyListState)
         LazyColumn(
@@ -559,78 +625,6 @@ fun FolderScreen(
         }
         LazyColumnScrollbar(
             state = lazyListState,
-        )
-
-        if (!isRoot) {
-            TopAppBar(title = {
-                Column {
-                    val title = currDir.currentDir.substringAfterLast('/')
-                    val subtitle = currDir.getFullPath().substringBeforeLast('/')
-                    Text(
-                        text = if (currDir.currentDir == "storage") {
-                            stringResource(R.string.local_player_settings_title)
-                        } else {
-                            title
-                        },
-                        overflow = TextOverflow.Ellipsis,
-                        maxLines = 1
-                    )
-
-                    if (!subtitle.isBlank()) {
-                        Text(
-                            text = subtitle,
-                            color = MaterialTheme.colorScheme.secondary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }, navigationIcon = {
-                IconButton(
-                    onClick = {
-                        if (isSearching) {
-                            isSearching = false
-                            query = TextFieldValue()
-                        } else {
-                            navController.navigateUp()
-                        }
-                    },
-                    onLongClick = {
-                        if (!isSearching) {
-                            navController.backToMain()
-                        }
-                    },
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = null
-                    )
-                }
-            }, windowInsets = TopBarInsets)
-        }
-
-        FloatingFooter(inSelectMode) {
-            SelectHeader(
-                navController = navController,
-                selectedItems = selection.mapNotNull { songId ->
-                    mutableSongs.find { it.id == songId }
-                }.map { it.toMediaMetadata() },
-                totalItemCount = mutableSongs.size,
-                onSelectAll = {
-                    selection.clear()
-                    selection.addAll(mutableSongs.map { it.id }.distinctBy { it })
-                },
-                onDeselectAll = { selection.clear() },
-                menuState = menuState,
-                onDismiss = onExitSelectionMode
-            )
-        }
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-                .windowInsetsPadding(LocalPlayerAwareWindowInsets.current)
-                .align(Alignment.BottomCenter)
         )
     }
 }

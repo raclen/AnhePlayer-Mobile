@@ -42,8 +42,9 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarScrollBehavior
+import com.dd3boh.outertune.ui.component.AdaptiveGlassScreen
+import com.dd3boh.outertune.ui.component.AdaptiveTopBarIconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -149,9 +150,25 @@ fun LocalFoldersSettings(
 
     val hiddenCount = folders.count { it.uri.toString() in hiddenKeys }
 
-    SettingsContentPane(
-        modifier = Modifier.fillMaxHeight(),
+    AdaptiveGlassScreen(
+        title = stringResource(R.string.grp_local_media),
+        navController = navController,
+        scrollBehavior = scrollBehavior,
+        actions = { isGlass, backdrop ->
+            if (!isScanning) {
+                AdaptiveTopBarIconButton(
+                    isGlass = isGlass,
+                    backdrop = backdrop,
+                    onClick = { startScan() },
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.hidden_folders_rescan))
+                }
+            }
+        },
     ) {
+        SettingsContentPane(
+            modifier = Modifier.fillMaxHeight(),
+        ) {
         // 顶部状态行
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -238,24 +255,7 @@ fun LocalFoldersSettings(
             LazyColumnScrollbar(state = lazyListState)
         }
     }
-
-    TopAppBar(
-        title = { Text(stringResource(R.string.grp_local_media)) },
-        navigationIcon = {
-            IconButton(onClick = navController::navigateUp, onLongClick = navController::backToMain) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, null)
-            }
-        },
-        actions = {
-            if (!isScanning) {
-                IconButton(onClick = { startScan() }) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.hidden_folders_rescan))
-                }
-            }
-        },
-        windowInsets = TopBarInsets,
-        scrollBehavior = scrollBehavior,
-    )
+    }
 }
 
 @Composable

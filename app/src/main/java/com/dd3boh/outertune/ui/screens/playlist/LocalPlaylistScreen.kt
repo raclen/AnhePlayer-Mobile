@@ -106,6 +106,9 @@ import com.dd3boh.outertune.extensions.move
 import com.dd3boh.outertune.extensions.toMediaItem
 import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
+import com.dd3boh.outertune.ui.component.AdaptiveGlassBackdropBox
+import com.dd3boh.outertune.ui.component.AdaptiveTopBar
+import com.dd3boh.outertune.ui.component.AdaptiveTopBarIconButton
 import com.dd3boh.outertune.ui.component.AutoResizeText
 import com.dd3boh.outertune.ui.component.EmptyPlaceholder
 import com.dd3boh.outertune.ui.component.FloatingFooter
@@ -467,76 +470,42 @@ fun LocalPlaylistScreen(
         ScrollToTopManager(navController, lazyListState)
 
         val insetsPadding = LocalPlayerAwareWindowInsets.current.union(WindowInsets.ime).asPaddingValues()
-        if (isLandscapeSplit && !isSearching) {
-            val playlist = playlistWithSongs.first!!
-            LandscapeDetailSplit(
-                insetsPadding = insetsPadding,
-                leftWeight = 0.36f,
-                leftContent = {
-                    LocalPlaylistHeader(
-                        playlist = playlist,
-                        songs = playlistWithSongs.second,
-                        onShowEditDialog = { showEditDialog = true },
-                        snackbarHostState = snackbarHostState,
-                        modifier = Modifier,
-                        thumbnailSizeDp = 104.dp,
-                    )
-                },
-                rightContent = { listPadding ->
-                    playlistSongsList(listPadding)
-                },
-            )
-        } else {
-            playlistSongsList(insetsPadding)
-        }
-
-        TopAppBar(
-            title = {
-                if (isSearching) {
-                    TextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        placeholder = {
-                            Text(
-                                text = stringResource(R.string.search),
-                                style = MaterialTheme.typography.titleLarge
+        AdaptiveGlassBackdropBox(
+            overlay = { screenBackdrop ->
+                AdaptiveTopBar(
+                    titleContent = {
+                        if (isSearching) {
+                            TextField(
+                                value = query,
+                                onValueChange = { query = it },
+                                placeholder = {
+                                    Text(
+                                        text = stringResource(R.string.search),
+                                        style = MaterialTheme.typography.titleLarge
+                                    )
+                                },
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.titleLarge,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                colors = TextFieldDefaults.colors(
+                                    focusedContainerColor = Color.Transparent,
+                                    unfocusedContainerColor = Color.Transparent,
+                                    focusedIndicatorColor = Color.Transparent,
+                                    unfocusedIndicatorColor = Color.Transparent,
+                                    disabledIndicatorColor = Color.Transparent,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(focusRequester)
                             )
-                        },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.titleLarge,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent,
-                            focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent,
-                            disabledIndicatorColor = Color.Transparent,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(focusRequester)
-                    )
-                } else if (showTopBarTitle) {
-                    Text( playlistWithSongs.first?.playlist?.name.orEmpty())
-                }
-            },
-            actions = {
-                if (!isSearching) {
-                    IconButton(
-                        onClick = {
-                            isSearching = true
+                        } else if (showTopBarTitle) {
+                            Text(playlistWithSongs.first?.playlist?.name.orEmpty())
                         }
-                    ) {
-                        Icon(
-                            Icons.Rounded.Search,
-                            contentDescription = null
-                        )
-                    }
-                }
-            },
-            navigationIcon = {
-                IconButton(
-                    onClick = {
+                    },
+                    navController = navController,
+                    backdrop = screenBackdrop,
+                    scrollBehavior = scrollBehavior,
+                    onBack = {
                         if (isSearching) {
                             isSearching = false
                             query = TextFieldValue()
@@ -544,44 +513,69 @@ fun LocalPlaylistScreen(
                             navController.navigateUp()
                         }
                     },
-                    onLongClick = {
+                    onBackLongClick = if (!isSearching) { { navController.backToMain() } } else null,
+                    actions = { isGlass, backdrop ->
                         if (!isSearching) {
-                            navController.backToMain()
+                            AdaptiveTopBarIconButton(
+                                isGlass = isGlass,
+                                backdrop = backdrop,
+                                onClick = { isSearching = true },
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Search,
+                                    contentDescription = null
+                                )
+                            }
                         }
-                    }
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = null
+                    },
+                )
+
+                FloatingFooter(inSelectMode) {
+                    // 和歌曲列表共用筛选结果；按歌单条目 ID 区分重复歌曲。
+                    val visibleSongsByKey = remember(visibleSongs) { visibleSongs.associateBy { it.selectionKey } }
+                    SelectHeader(
+                        navController = navController,
+                        selectedItems = selection.mapNotNull { visibleSongsByKey[it]?.song?.toMediaMetadata() },
+                        totalItemCount = visibleSongs.size,
+                        onSelectAll = {
+                            selection.clear()
+                            selection.addAll(visibleSongsByKey.keys)
+                        },
+                        onDeselectAll = { selection.clear() },
+                        menuState = menuState,
+                        onDismiss = onExitSelectionMode
                     )
                 }
-            },
-//            windowInsets = TopBarInsets,
-            scrollBehavior = scrollBehavior
-        )
-
-        FloatingFooter(inSelectMode) {
-            // 和歌曲列表共用筛选结果；按歌单条目 ID 区分重复歌曲。
-            val visibleSongsByKey = remember(visibleSongs) { visibleSongs.associateBy { it.selectionKey } }
-            SelectHeader(
-                navController = navController,
-                selectedItems = selection.mapNotNull { visibleSongsByKey[it]?.song?.toMediaMetadata() },
-                totalItemCount = visibleSongs.size,
-                onSelectAll = {
-                    selection.clear()
-                    selection.addAll(visibleSongsByKey.keys)
-                },
-                onDeselectAll = { selection.clear() },
-                menuState = menuState,
-                onDismiss = onExitSelectionMode
-            )
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                )
+            }
+        ) {
+            if (isLandscapeSplit && !isSearching) {
+                val playlist = playlistWithSongs.first!!
+                LandscapeDetailSplit(
+                    insetsPadding = insetsPadding,
+                    leftWeight = 0.36f,
+                    leftContent = {
+                        LocalPlaylistHeader(
+                            playlist = playlist,
+                            songs = playlistWithSongs.second,
+                            onShowEditDialog = { showEditDialog = true },
+                            snackbarHostState = snackbarHostState,
+                            modifier = Modifier,
+                            thumbnailSizeDp = 104.dp,
+                        )
+                    },
+                    rightContent = { listPadding ->
+                        playlistSongsList(listPadding)
+                    },
+                )
+            } else {
+                playlistSongsList(insetsPadding)
+            }
         }
-        SnackbarHost(
-            hostState = snackbarHostState,
-            modifier = Modifier
-//                .windowInsetsPadding(LocalPlayerAwareWindowInsets.current.union(WindowInsets.ime))
-                .align(Alignment.BottomCenter)
-        )
     }
 }
 

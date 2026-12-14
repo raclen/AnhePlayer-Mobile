@@ -18,7 +18,15 @@ class RadioBrowserClientTest {
         assertEquals(null to null, RadioConstants.getBitrateRange("all"))
         assertEquals(128 to null, RadioConstants.getBitrateRange("128"))
         assertEquals(320 to 320, RadioConstants.getBitrateRange("320"))
-        assertEquals(12, RadioConstants.GENRE_FILTERS.size)
+        assertEquals(11, RadioConstants.GENRE_FILTERS.size)
+        assertEquals("pop", RadioConstants.DEFAULT_GENRE_TAG)
+        assertEquals(RadioConstants.DEFAULT_GENRE_TAG, GlobalDirectoryState().selectedGenreTag)
+        assertEquals("流行", RadioConstants.GENRE_FILTERS.first().label)
+        assertEquals(RadioConstants.DEFAULT_GENRE_TAG, RadioConstants.GENRE_FILTERS.first().tag)
+        assertEquals("综合", RadioConstants.GENRE_FILTERS.last().label)
+        assertEquals("mixed", RadioConstants.GENRE_FILTERS.last().tag)
+        assertFalse(RadioConstants.GENRE_FILTERS.any { it.label == "全部" })
+        assertEquals(RadioConstants.GENRE_FILTERS.size, RadioConstants.GENRE_FILTERS.map { it.tag }.distinct().size)
         assertEquals(RadioMode.DOMESTIC, RadioMode.fromKey("unknown"))
         assertEquals(RadioMode.INTERNATIONAL, RadioMode.fromKey("international"))
 
@@ -35,6 +43,42 @@ class RadioBrowserClientTest {
         assertEquals("中国香港 · 粤语 / 中文", subtitle)
         assertFalse(subtitle.contains("128"))
         assertFalse(subtitle.contains("AAC"))
+    }
+
+    @Test
+    fun directoryRefreshKeepsVisibleStationsWithoutReusingOldPagination() {
+        val station = RadioStation(stationUuid = validUuid1, name = "Previous country station")
+        val previous = GlobalDirectoryState(stations = listOf(station), loaded = true, hasMore = true, nextOffset = 40)
+        assertTrue(previous.canLoadMore)
+
+        val refreshing = previous.startRefresh()
+        assertEquals(previous.stations, refreshing.stations)
+        assertEquals(0, refreshing.nextOffset)
+        assertFalse(refreshing.hasMore)
+        assertFalse(refreshing.canLoadMore)
+        assertFalse(refreshing.copy(loading = false, failed = true).canLoadMore)
+        assertFalse(refreshing.copy(loading = false, failed = true, hasMore = true, cached = true).canLoadMore)
+        assertTrue(previous.copy(failed = true, loadMoreFailed = true).canLoadMore)
+    }
+
+    @Test
+    fun countrySelectionCombinesWithDefaultGenreAndSearch() {
+        for (countryCode in listOf("cn", "hk", "tw", "us", "de", "")) {
+            val url = RadioBrowserClient.stationSearchUrl(
+                countryCode = countryCode,
+                language = "english",
+                bitrateKey = "128",
+                tag = RadioConstants.DEFAULT_GENRE_TAG,
+                query = "radio",
+            )
+            assertEquals(countryCode.uppercase().takeIf { it.isNotEmpty() }, url.queryParameter("countrycode"))
+            assertEquals("pop", url.queryParameter("tag"))
+            assertEquals("radio", url.queryParameter("name"))
+            assertEquals("english", url.queryParameter("language"))
+            assertEquals("128", url.queryParameter("bitrateMin"))
+        }
+        assertTrue(RadioConstants.COUNTRY_OPTIONS.any { it.first.isEmpty() })
+        assertTrue(RadioConstants.COUNTRY_OPTIONS.any { it.first == "CN" })
     }
 
     @Test

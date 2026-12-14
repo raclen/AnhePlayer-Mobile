@@ -14,13 +14,13 @@ import java.text.Normalizer
 import java.util.Locale
 import kotlin.math.abs
 
-internal data class LxPlaybackFallbackResult(val song: MediaMetadata, val url: String)
-internal enum class LxPlaybackFallbackStage { SEARCHING, SEARCH_FAILED, NO_MATCH, RESOLVING, RESOLVE_FAILED, READY }
+internal data class LxPlaybackFallbackResult(val song: MediaMetadata, val url: String, val sourceItem: LxSourceItem? = null)
+internal enum class LxPlaybackFallbackStage { INITIALIZING, INITIALIZE_FAILED, SEARCHING, SEARCH_FAILED, NO_MATCH, RESOLVING, RESOLVE_FAILED, READY }
 
 /**
  * 仅供普通洛雪在线歌曲播放失败后调用；不用于下载、本地文件、概念版或电台。
  * 每首原曲创建一个实例，连续调用 next() 时不会再次尝试已搜索过的平台。
- * 返回地址只代表解析成功，实际起播与包含 native 重试的 30 秒预算由播放服务管理。
+ * 返回地址只代表解析成功，实际起播与音源/整轮预算由播放服务管理。
  */
 internal class LxPlaybackFallbackClient(
     private val original: MediaMetadata,
@@ -42,7 +42,9 @@ internal class LxPlaybackFallbackClient(
     private val mutex = Mutex()
     private val platforms = sources.distinctBy { it.sourceId }
     private val excluded = initiallyExcluded.toMutableSet().apply { original.source?.let(::add) }
-    private var attemptedPlatforms = 0
+    private val pendingCandidates = ArrayDeque<Pair<LxSearchSource, LxMusicInfo>>()
+    val exhausted: Boolean get() = !isEligible(original) || targetTitle.base.isBlank() ||
+        pendingCandidates.isEmpty() && platforms.none { it.sourceId !in excluded }
     private val targetTitle = playbackTitle(original.title)
     private val targetArtistNames = original.artists.flatMap { artistParts(it.name) }
     private val targetArtistTokens = targetArtistNames.map(::artistToken)
@@ -63,29 +65,38 @@ internal class LxPlaybackFallbackClient(
 
         // 等待并发 next() 的锁也计入本次预算，不能因排队而无限延长调用。
         return withTimeoutOrNull(totalTimeoutMs) {
-            mutex.withLock { nextInLock() }
+            mutex.withLock {
+                try { nextInLock() } catch (cancelled: CancellationException) {
+                    pendingCandidates.clear()
+                    throw cancelled
+                }
+            }
         }
     }
 
     private suspend fun nextInLock(): LxPlaybackFallbackResult? {
-        while (attemptedPlatforms < MAX_PLATFORMS) {
+        while (true) {
             currentCoroutineContext().ensureActive()
-            val source = platforms.firstOrNull { it.sourceId !in excluded } ?: return null
-            // 搜索开始即消耗平台；失败、超时和调用方取消后都不重新搜索它。
-            excluded += source.sourceId
-            attemptedPlatforms++
-            onStage(source.sourceId, LxPlaybackFallbackStage.SEARCHING)
-            val items = safely {
-                withTimeoutOrNull(searchTimeoutMs) { searchSongs(keyword, source) }
+            if (pendingCandidates.isEmpty()) {
+                val source = platforms.firstOrNull { it.sourceId !in excluded } ?: return null
+                // 搜索开始即消耗平台；失败、超时和调用方取消后都不重新搜索它。
+                excluded += source.sourceId
+                onStage(source.sourceId, LxPlaybackFallbackStage.SEARCHING)
+                val items = safely {
+                    withTimeoutOrNull(searchTimeoutMs) { searchSongs(keyword, source) }
+                }
+                currentCoroutineContext().ensureActive()
+                if (items == null) {
+                    onStage(source.sourceId, LxPlaybackFallbackStage.SEARCH_FAILED)
+                    continue
+                }
+                val ranked = rankCandidates(items, source).take(MAX_CANDIDATES_PER_PLATFORM)
+                if (ranked.isEmpty()) onStage(source.sourceId, LxPlaybackFallbackStage.NO_MATCH)
+                ranked.forEach { pendingCandidates.addLast(source to it) }
             }
-            currentCoroutineContext().ensureActive()
-            if (items == null) {
-                onStage(source.sourceId, LxPlaybackFallbackStage.SEARCH_FAILED)
-                continue
-            }
-            val ranked = rankCandidates(items, source).take(MAX_CANDIDATES_PER_PLATFORM)
-            if (ranked.isEmpty()) onStage(source.sourceId, LxPlaybackFallbackStage.NO_MATCH)
-            for (candidate in ranked) {
+            while (pendingCandidates.isNotEmpty()) {
+                // 在解析前移出队列，取消/超时也不能重新尝试同一候选。
+                val (source, candidate) = pendingCandidates.removeFirst()
                 currentCoroutineContext().ensureActive()
                 onStage(source.sourceId, LxPlaybackFallbackStage.RESOLVING)
                 val result = safely {
@@ -106,7 +117,6 @@ internal class LxPlaybackFallbackClient(
                 onStage(source.sourceId, LxPlaybackFallbackStage.RESOLVE_FAILED)
             }
         }
-        return null
     }
 
     private fun rankCandidates(items: List<LxMusicInfo>, source: LxSearchSource): List<LxMusicInfo> =
@@ -177,7 +187,6 @@ internal class LxPlaybackFallbackClient(
     )
 
     private companion object {
-        const val MAX_PLATFORMS = 3
         const val MAX_CANDIDATES_PER_PLATFORM = 2
         const val MAX_DURATION_DIFFERENCE_SECONDS = 5L
 
