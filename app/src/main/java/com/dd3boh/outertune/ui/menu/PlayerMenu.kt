@@ -104,6 +104,7 @@ import com.dd3boh.outertune.ui.dialog.AudioFadeDialog
 import com.dd3boh.outertune.ui.dialog.CoverMenuDialog
 import com.dd3boh.outertune.ui.dialog.DetailsDialog
 import com.dd3boh.outertune.ui.dialog.PlaybackPathDialog
+import com.dd3boh.outertune.ui.dialog.rememberDownloadQualityLauncher
 import com.dd3boh.outertune.ui.dialog.StandardDialogProperties
 import com.dd3boh.outertune.ui.dialog.audioFadeSummary
 import com.dd3boh.outertune.ui.dialog.standardDialogModifier
@@ -192,6 +193,13 @@ fun PlayerMenu(
             onDismiss()
         }
     }
+    val downloadQualityLauncher = rememberDownloadQualityLauncher(
+        downloadUtil = downloadUtil,
+        onMenuDismiss = onDismiss,
+        onBeforeStandardDownload = { target ->
+            database.transaction { insert(target) }
+        },
+    )
 
 
     var showPitchTempoDialog by rememberSaveable {
@@ -312,7 +320,7 @@ fun PlayerMenu(
                     modifier = itemModifier,
                     viaLx = true,
                     compact = isWideLandscape,
-                    onDownload = { downloadUtil.downloadViaLx(mediaMetadata) },
+                    onDownload = { downloadQualityLauncher.launch(mediaMetadata, viaLx = true) },
                     onRemoveDownload = { lxDownloadId?.let(downloadUtil::delete) },
                 )
             }
@@ -323,8 +331,7 @@ fun PlayerMenu(
                     modifier = itemModifier,
                     compact = isWideLandscape,
                     onDownload = {
-                        database.transaction { insert(mediaMetadata) }
-                        downloadUtil.download(mediaMetadata)
+                        downloadQualityLauncher.launch(mediaMetadata)
                     },
                     onRemoveDownload = { downloadUtil.delete(mediaMetadata.id) },
                 )

@@ -24,7 +24,9 @@ import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.NewReleases
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import com.dd3boh.outertune.ui.theme.SaltGroupedCard
@@ -38,6 +40,7 @@ import androidx.compose.material3.TopAppBarScrollBehavior
 import com.dd3boh.outertune.ui.component.AdaptiveGlassScreen
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,10 +67,12 @@ import com.dd3boh.outertune.source.lx.LxSourceItem
 import com.dd3boh.outertune.source.lx.LxSourceSelection
 import com.dd3boh.outertune.source.lx.LxSourceNameResolver
 import com.dd3boh.outertune.source.lx.LxSourceRuntime
+import com.dd3boh.outertune.source.lx.LxUpdateAlert
 import com.dd3boh.outertune.source.lx.lxJson
 import com.dd3boh.outertune.ui.component.PreferenceEntry
 import com.dd3boh.outertune.ui.component.PreferenceGroupTitle
 import com.dd3boh.outertune.ui.component.button.IconButton
+import com.dd3boh.outertune.ui.dialog.LxSourceUpdateDialog
 import com.dd3boh.outertune.ui.dialog.TextFieldDialog
 import com.dd3boh.outertune.ui.utils.backToMain
 import com.dd3boh.outertune.utils.dataStore
@@ -97,6 +102,9 @@ fun LxSourceSettings(
 
     var showUrlDialog by remember { mutableStateOf(false) }
     var isDownloading by remember { mutableStateOf(false) }
+    val updateAlerts by LxSourceRuntime.updateAlerts.collectAsState()
+    var inspectingUpdateAlert by remember { mutableStateOf<LxUpdateAlert?>(null) }
+    var replacingTargetSource by remember { mutableStateOf<LxSourceItem?>(null) }
 
     // 内存反序列化多音源列表，兼容旧的单个音源自动迁移
     val sourceList = remember(sourceListJson, legacyScript, legacyName) {
@@ -169,8 +177,9 @@ fun LxSourceSettings(
     // 保存/追加新音源
     val addOrUpdateSource: (LxSourceItem) -> Unit = { newItem ->
         saveSelection("已导入并启用音源：${newItem.name}") { current, _ ->
-            (listOf(newItem) + current.filter { it.script != newItem.script }) to newItem.id
+            LxSourceSelection.upsertOrReplaceByBaseName(current, newItem) to newItem.id
         }
+        LxSourceRuntime.warmActiveSource(force = true)
     }
 
     // 切换当前激活音源
@@ -179,15 +188,42 @@ fun LxSourceSettings(
             check(current.any { it.id == item.id }) { "音源已移除" }
             current to item.id
         }
+        LxSourceRuntime.warmActiveSource(force = true)
     }
 
     // 删除音源
     val deleteSource: (LxSourceItem) -> Unit = { item ->
+        LxSourceRuntime.clearSourceUpdateAlert(item.id)
         saveSelection("已移除音源：${item.name}") { current, activeId ->
             val updated = current.filter { it.id != item.id }
             val active = current.firstOrNull { it.id == activeId } ?: current.firstOrNull()
             val nextId = if (active?.id == item.id) updated.firstOrNull()?.id.orEmpty() else active?.id.orEmpty()
             updated to nextId
+        }
+    }
+
+    val replaceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val target = replacingTargetSource
+        replacingTargetSource = null
+        if (uri != null && target != null) {
+            coroutineScope.launch {
+                val script = runCatching {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                }.getOrNull()
+                if (script.isNullOrBlank()) {
+                    snackbarHostState.showSnackbar("无法读取所选脚本文件")
+                    return@launch
+                }
+                LxSourceRuntime.replaceSourceFromScript(
+                    targetSourceId = target.id,
+                    newScript = script,
+                    hintUrlOrName = uri.lastPathSegment.orEmpty(),
+                ).onSuccess { updated ->
+                    snackbarHostState.showSnackbar("「${updated.name}」已替换为新版本")
+                }.onFailure { err ->
+                    snackbarHostState.showSnackbar("替换失败：${err.message ?: "未知错误"}")
+                }
+            }
         }
     }
 
@@ -308,6 +344,32 @@ fun LxSourceSettings(
 
                         Spacer(modifier = Modifier.width(8.dp))
 
+                        updateAlerts[item.id]?.let { alert ->
+                            IconButton(
+                                onClick = { inspectingUpdateAlert = alert },
+                            ) {
+                                Icon(
+                                    Icons.Rounded.NewReleases,
+                                    contentDescription = "发现更新",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = {
+                                replacingTargetSource = item
+                                replaceLauncher.launch(arrayOf("application/javascript", "text/javascript", "text/plain", "*/*"))
+                            },
+                        ) {
+                            Icon(
+                                Icons.Rounded.UploadFile,
+                                contentDescription = "替换脚本",
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+
                         // 切换按钮
                         if (!isActive) {
                             FilledTonalButton(
@@ -387,6 +449,13 @@ fun LxSourceSettings(
                 }
             },
             onDismiss = { showUrlDialog = false },
+        )
+    }
+
+    inspectingUpdateAlert?.let { alert ->
+        LxSourceUpdateDialog(
+            alert = alert,
+            onDismiss = { inspectingUpdateAlert = null },
         )
     }
 }

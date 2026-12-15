@@ -15,6 +15,7 @@ function createBridge(script) {
   const timers = []
   const results = []
   const cancelled = []
+  const updateAlerts = []
   const sandbox = {
     console: { log() {} },
     __lx_native_call__(runtimeKey, event, data) {
@@ -22,6 +23,7 @@ function createBridge(script) {
       if (event === 'request') http.push(JSON.parse(data))
       if (event === 'response') results.push(JSON.parse(data))
       if (event === 'cancelRequest') cancelled.push(JSON.parse(data))
+      if (event === 'showUpdateAlert') updateAlerts.push(JSON.parse(data))
       if (event === 'init') initialized = true
     },
     __lx_native_call__set_timeout(id, delay, ownerKey) { timers.push({ id, ownerKey }) },
@@ -36,7 +38,7 @@ function createBridge(script) {
   if (!initialized) vm.runInContext(`lx.send('inited', { sources: { kw: { type: 'music', actions: ['musicUrl', 'lyric', 'pic'], qualitys: ['128k', '320k'] } } })`, context)
 
   return {
-    http, timers, results, cancelled,
+    http, timers, results, cancelled, updateAlerts,
     request(requestKey, action = 'musicUrl', source = 'kw', info = { type: '320k' }) {
       const data = { requestKey, data: { source, action, info } }
       assert.equal(sandbox.__lx_native__(key, 'request', JSON.stringify(data)), null)
@@ -202,4 +204,21 @@ test('脚本仍可以主动使用纯文本或非 2xx HTTP 响应', async () => {
   bridge.respond(bridge.http[0], 'https://example.invalid/from-text', 404)
   await flush()
   assert.equal(bridge.results[0].result.data.url, 'https://example.invalid/from-text')
+})
+
+test('updateAlert 只允许发送一次并过滤非 http(s) 链接', () => {
+  const valid = createBridge(`
+    lx.send('updateAlert', { log: '修复取流问题', updateUrl: 'https://example.invalid/new.js' })
+    lx.send('updateAlert', { log: '重复通知' }).catch(() => {})
+  `)
+  assert.deepEqual(valid.updateAlerts, [
+    { log: '修复取流问题', updateUrl: 'https://example.invalid/new.js', name: '测试音源' },
+  ])
+
+  const unsafe = createBridge(`
+    lx.send('updateAlert', { log: '仅说明', updateUrl: 'javascript:alert(1)' })
+  `)
+  assert.equal(unsafe.updateAlerts.length, 1)
+  assert.equal(unsafe.updateAlerts[0].log, '仅说明')
+  assert.equal(unsafe.updateAlerts[0].updateUrl, undefined)
 })

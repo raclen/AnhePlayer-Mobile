@@ -431,8 +431,14 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
   }
   const handleShowUpdateAlert = (data, resolve, reject) => {
     if (!data || typeof data != 'object') return reject(new Error('parameter format error.'))
-    if (!data.log || typeof data.log != 'string') return reject(new Error('log is required.'))
-    if (data.updateUrl && !/^https?:\/\/[^\s$.?#].[^\s]*$/.test(data.updateUrl) && data.updateUrl.length > 1024) delete data.updateUrl
+    if (typeof data.log !== 'string' || !data.log.trim()) return reject(new Error('log is required.'))
+    if (
+      typeof data.updateUrl !== 'string' ||
+      !/^https?:\/\/[^\s$.?#].[^\s]*$/i.test(data.updateUrl) ||
+      data.updateUrl.length > 1024
+    ) {
+      delete data.updateUrl
+    }
     if (data.log.length > 1024) data.log = data.log.substring(0, 1024) + '...'
     nativeCall(NATIVE_EVENTS_NAMES.showUpdateAlert, { log: data.log, updateUrl: data.updateUrl, name })
     resolve()

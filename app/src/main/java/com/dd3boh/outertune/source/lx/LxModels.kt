@@ -22,6 +22,17 @@ data class LxSourceItem(
     val addedAt: Long = System.currentTimeMillis(),
 )
 
+data class LxUpdateAlert(
+    val sourceId: String,
+    val sourceHash: String,
+    val sourceName: String,
+    val currentVersion: String? = null,
+    val log: String,
+    val updateUrl: String? = null,
+) {
+    val fingerprint: String get() = "$log\n${updateUrl.orEmpty()}"
+}
+
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class LxMusicInfo(

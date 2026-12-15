@@ -93,6 +93,7 @@ import com.dd3boh.outertune.source.kugou.KugouLxDownloadAdapter
 import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.component.PlayingIndicatorBox
 import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
+import com.dd3boh.outertune.ui.dialog.rememberDownloadQualityLauncher
 import com.dd3boh.outertune.ui.menu.PlayerMenuAction
 import com.dd3boh.outertune.ui.menu.PlayerMenuDownloadAction
 import com.dd3boh.outertune.ui.menu.PlayerMenuLayout
@@ -676,6 +677,10 @@ private fun KugouSongMenu(
         configuration.screenWidthDp > configuration.screenHeightDp
     val liked = storedSong?.song?.liked ?: song.liked
     val actionIconSize = if (isWideLandscape) 22.dp else 24.dp
+    val downloadQualityLauncher = rememberDownloadQualityLauncher(
+        downloadUtil = downloadUtil,
+        onMenuDismiss = onDismiss,
+    )
 
     val actionEntries: List<@Composable (Modifier) -> Unit> = buildList {
         if (KugouLxDownloadAdapter.isConceptSong(song)) {
@@ -691,8 +696,7 @@ private fun KugouSongMenu(
                         if (!saving.value) lxDownloadId?.let(downloadUtil::delete)
                     },
                     onDownload = {
-                        onDismiss()
-                        if (!saving.value) downloadUtil.downloadViaLx(song)
+                        if (!saving.value) downloadQualityLauncher.launch(song, viaLx = true)
                     },
                 )
             }

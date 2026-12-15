@@ -10,7 +10,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.dd3boh.outertune.constants.DownloadQualityKey
 import com.dd3boh.outertune.constants.KugouPlaybackQualityKey
 import com.dd3boh.outertune.constants.LxSourceQualityKey
 import com.dd3boh.outertune.source.kugou.KugouPlaybackProtocol
@@ -30,7 +29,6 @@ private fun qualityLabel(quality: String): String = when (quality) {
 @Composable
 fun AudioQualityPreferences(includeKugou: Boolean = true) {
     val (playbackQuality, onPlaybackQualityChange) = rememberPreference(LxSourceQualityKey, "320k")
-    val (downloadQuality, onDownloadQualityChange) = rememberPreference(DownloadQualityKey, "320k")
     SettingsListPreference(
         title = { Text("洛雪播放音质") },
         icon = { Icon(Icons.Rounded.HighQuality, null) },
@@ -40,16 +38,8 @@ fun AudioQualityPreferences(includeKugou: Boolean = true) {
         onValueSelected = onPlaybackQualityChange,
     )
     if (includeKugou) KugouPlaybackQualityPreference()
-    SettingsListPreference(
-        title = { Text("下载音质（洛雪）") },
-        icon = { Icon(Icons.Rounded.HighQuality, null) },
-        selectedValue = downloadQuality,
-        values = LxAudioQualities,
-        valueText = { qualityLabel(it) },
-        onValueSelected = onDownloadQualityChange,
-    )
     Text(
-        "播放与下载分别保存；实际音质取决于歌曲、音源支持和账号权益。播放偏好用于后续取流，下载偏好只影响新任务，不转换已有缓存或下载。",
+        "实际播放音质取决于歌曲、音源支持和账号权益；仅用于后续在线取流，不转换已有缓存或下载。下载音质请在发起下载时按单曲选择。",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),

@@ -7,6 +7,8 @@ import com.dd3boh.outertune.constants.LxSourceListKey
 import com.dd3boh.outertune.constants.LxSourceScriptKey
 import com.dd3boh.outertune.constants.LxSourceSelectionRevisionKey
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -72,5 +74,54 @@ class LxSourceSelectionTest {
         val current = LxSourceSelection.readSources(settings)
         assertEquals(listOf(second), current)
         assertFalse(current.any { it.id == first.id })
+    }
+
+    @Test fun `update alert payload validates log and rejects unsafe external urls`() {
+        val valid = LxSourceSelection.parseUpdateAlertPayload(
+            buildJsonObject {
+                put("log", JsonPrimitive("  发现新版本 2.0  "))
+                put("updateUrl", JsonPrimitive("https://example.com/releases/v2"))
+            },
+        )
+        assertEquals("发现新版本 2.0" to "https://example.com/releases/v2", valid)
+
+        val unsafe = LxSourceSelection.parseUpdateAlertPayload(
+            buildJsonObject {
+                put("log", JsonPrimitive("修复问题"))
+                put("updateUrl", JsonPrimitive("javascript:alert(1)"))
+            },
+        )
+        assertEquals("修复问题" to null, unsafe)
+
+        val withCreds = LxSourceSelection.validateExternalUpdateUrl("https://user:pass@example.com/a.js")
+        assertNull(withCreds)
+
+        assertNull(LxSourceSelection.parseUpdateAlertPayload(buildJsonObject { put("log", JsonPrimitive("   ")) }))
+    }
+
+    @Test fun `manual replacement updates target source in place and rejects duplicates`() {
+        val oldFlower = LxSourceItem("id-1", "野花 v1.0.0", "// @name 野花\n// @version 1.0.0", version = "1.0.0")
+        val other = LxSourceItem("id-2", "B", "script b", version = "1.0.0")
+        val list = listOf(oldFlower, other)
+
+        assertTrue(LxSourceSelection.replaceSource(list, "id-1", oldFlower.script).isFailure)
+        assertTrue(LxSourceSelection.replaceSource(list, "id-1", other.script).isFailure)
+
+        val replaced = LxSourceSelection.replaceSource(
+            list,
+            "id-1",
+            "// @name 野花\n// @version 2.0.0\nconsole.log('ok')",
+        ).getOrThrow()
+
+        assertEquals(2, replaced.first.size)
+        assertEquals("id-1", replaced.second.id)
+        assertEquals("2.0.0", replaced.second.version)
+        assertEquals("野花 v2.0.0", replaced.second.name)
+
+        val upserted = LxSourceSelection.upsertOrReplaceByBaseName(
+            list,
+            LxSourceItem("id-3", "野花 v2.0.0", "new script", version = "2.0.0"),
+        )
+        assertEquals(listOf("id-3", "id-2"), upserted.map { it.id })
     }
 }

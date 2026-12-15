@@ -7,7 +7,6 @@ import androidx.core.net.toUri
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.DownloadExtraPathKey
 import com.dd3boh.outertune.constants.DownloadPathKey
-import com.dd3boh.outertune.constants.DownloadQualityKey
 import com.dd3boh.outertune.db.MusicDatabase
 import com.dd3boh.outertune.db.entities.PlaylistSong
 import com.dd3boh.outertune.db.entities.Song
@@ -72,11 +71,13 @@ data class DownloadFailure(
 
 data class DownloadMetadataNotice(val title: String, val warning: DownloadMetadataWarning)
 
-/** 实际保存音质与请求不一致时的告知（降档回退不静默） */
+/** 下载音质反馈：未知可选音质时在完成后告知实际音质，指定音质降档时提示实际保存档位。 */
 data class DownloadQualityNotice(
     val title: String,
     val requestedQuality: String,
     val actualQuality: String,
+    val displayQuality: String = downloadQualityDisplayName(actualQuality),
+    val isUnknownSelection: Boolean = false,
 )
 
 /** 直接将洛雪解析后的音频写入用户选择的下载目录，不使用 Media3 下载缓存。 */
@@ -93,8 +94,14 @@ class DownloadUtil @Inject constructor(
     // 取消、替换与终态事件在同一锁内对账，避免已排队的旧事件恢复已删除的下载。
     private val downloadStateLock = Any()
 
+    private data class FailedDownloadRequest(
+        val song: MediaMetadata,
+        val qualities: List<String>,
+        val qualitySelectionKnown: Boolean,
+    )
+
     /** 失败歌曲的歌信息缓存，供「重试」使用（不依赖数据库里一定存在） */
-    private val failedDownloadRequests = ConcurrentHashMap<String, MediaMetadata>()
+    private val failedDownloadRequests = ConcurrentHashMap<String, FailedDownloadRequest>()
 
     private val _downloadFailures = MutableSharedFlow<DownloadFailure>(
         extraBufferCapacity = 8,
@@ -135,24 +142,38 @@ class DownloadUtil @Inject constructor(
             listOfNotNull(downloadUri, storedUri).distinct().firstNotNullOfOrNull { readDownloadedAudioDetails(context, it) }
         }
 
-    fun download(song: MediaMetadata) {
-        enqueueDownload(song)
+    fun download(
+        song: MediaMetadata,
+        selectedQuality: String? = null,
+        qualitySelectionKnown: Boolean = selectedQuality != null,
+    ) {
+        enqueueDownload(song, selectedQuality, qualitySelectionKnown)
     }
 
     /** 生成独立 kg_ 下载任务，原 kgc_ 条目的播放、喜欢和歌单关联保持不变。 */
-    fun downloadViaLx(song: MediaMetadata) {
+    fun downloadViaLx(
+        song: MediaMetadata,
+        selectedQuality: String? = null,
+        qualitySelectionKnown: Boolean = selectedQuality != null,
+    ) {
         val target = try {
             KugouLxDownloadAdapter.toDownloadSong(song)
         } catch (error: IOException) {
             reportDownloadFailure(song.id, song.title, error.message.orEmpty(), retryable = false)
             return
         }
-        enqueueDownload(target)
+        enqueueDownload(target, selectedQuality, qualitySelectionKnown)
     }
 
-    fun download(song: SongEntity) {
+    fun download(
+        song: SongEntity,
+        selectedQuality: String? = null,
+        qualitySelectionKnown: Boolean = selectedQuality != null,
+    ) {
         CoroutineScope(dlCoroutine).launch {
-            database.song(song.id).first()?.toMediaMetadata()?.let(::enqueueDownload)
+            database.song(song.id).first()?.toMediaMetadata()?.let {
+                enqueueDownload(it, selectedQuality, qualitySelectionKnown)
+            }
         }
     }
 
@@ -278,7 +299,20 @@ class DownloadUtil @Inject constructor(
         downloads.update { stored + it.filterValues { date -> date == STATE_DOWNLOADING } }
     }
 
-    private fun enqueueDownload(song: MediaMetadata) = synchronized(downloadStateLock) {
+    private fun enqueueDownload(
+        song: MediaMetadata,
+        selectedQuality: String? = null,
+        qualitySelectionKnown: Boolean = selectedQuality != null,
+    ) {
+        val qualities = downloadQualityFallbacks(selectedQuality ?: DEFAULT_DOWNLOAD_QUALITY)
+        enqueueDownloadWithQualities(song, qualities, qualitySelectionKnown)
+    }
+
+    private fun enqueueDownloadWithQualities(
+        song: MediaMetadata,
+        qualities: List<String>,
+        qualitySelectionKnown: Boolean,
+    ) = synchronized(downloadStateLock) {
         if (com.dd3boh.outertune.source.SourceCapabilities.isConcept(song.source) || song.id.startsWith(com.dd3boh.outertune.source.kugou.KUGOU_CONCEPT_ID_PREFIX)) {
             pendingDownloadRequests.remove(song.id)
             failedDownloadRequests.remove(song.id)
@@ -288,7 +322,7 @@ class DownloadUtil @Inject constructor(
         if (downloads.value.containsKey(song.id)) return@synchronized
         if (song.source == null) {
             // 没有可用的音源信息：以前这里是静默 return，用户点下载毫无反应
-            failedDownloadRequests[song.id] = song
+            failedDownloadRequests[song.id] = FailedDownloadRequest(song, qualities, qualitySelectionKnown)
             reportDownloadFailure(
                 mediaId = song.id,
                 title = song.title,
@@ -297,9 +331,8 @@ class DownloadUtil @Inject constructor(
             return@synchronized
         }
 
-        val quality = context.dataStore.get(DownloadQualityKey, DEFAULT_DOWNLOAD_QUALITY)
         failedDownloadRequests.remove(song.id)
-        pendingDownloadRequests[song.id] = PendingDownloadRequest(song, downloadQualityFallbacks(quality))
+        pendingDownloadRequests[song.id] = PendingDownloadRequest(song, qualities, qualitySelectionKnown)
         downloads.update { it + (song.id to STATE_DOWNLOADING) }
         startDownload(song.id)
     }
@@ -315,7 +348,11 @@ class DownloadUtil @Inject constructor(
                 currentCoroutineContext().ensureActive()
                 database.transaction { insert(pending.song) }
                 val quality = pending.currentQuality
-                val audio = LxSourceRuntime.resolveAudio(pending.song, qualityOverride = quality)
+                val audio = LxSourceRuntime.resolveAudio(
+                    pending.song,
+                    qualityOverride = quality,
+                    allowAnyQualityIfUnknown = !pending.qualitySelectionKnown,
+                )
                 // 记录实际解析到的音质，成功后与请求音质对比，降档时提示用户
                 synchronized(downloadStateLock) {
                     // 用户可在脚本解析期间取消；旧解析不能重新启动已取消或替换的下载。
@@ -379,15 +416,34 @@ class DownloadUtil @Inject constructor(
             registerDownloadSong(mediaId, downloadedAt, localPath)
         }
         downloads.update { it + (mediaId to downloadedAt) }
-        // 实际音质与请求不一致（降档回退）时如实告知，避免用户误以为拿到了所选音质
-        pending.let { request ->
-            val actual = request.actualQuality
-            if (actual != null && actual != request.requestedQuality) {
+        // 未知可选音质时下载完成后告知实际音质；指定音质降档时提示实际保存档位。
+        if (!pending.qualitySelectionKnown) {
+            val resolvedQuality = pending.actualQuality ?: pending.requestedQuality
+            val songTitle = pending.song.title
+            val requestedQuality = pending.requestedQuality
+            CoroutineScope(dlCoroutine).launch {
+                val details = runCatching { readAudioDetails(mediaId, localPath) }.getOrNull()
+                val displayQuality = formatDetectedDownloadQuality(resolvedQuality, details)
                 _downloadQualityNotices.tryEmit(
                     DownloadQualityNotice(
-                        title = request.song.title,
-                        requestedQuality = request.requestedQuality,
+                        title = songTitle,
+                        requestedQuality = requestedQuality,
+                        actualQuality = resolvedQuality,
+                        displayQuality = displayQuality,
+                        isUnknownSelection = true,
+                    ),
+                )
+            }
+        } else {
+            val actual = pending.actualQuality
+            if (actual != null && actual != pending.requestedQuality) {
+                _downloadQualityNotices.tryEmit(
+                    DownloadQualityNotice(
+                        title = pending.song.title,
+                        requestedQuality = pending.requestedQuality,
                         actualQuality = actual,
+                        displayQuality = downloadQualityDisplayName(actual),
+                        isUnknownSelection = false,
                     ),
                 )
             }
@@ -404,8 +460,12 @@ class DownloadUtil @Inject constructor(
     fun retryFailedDownload(songId: String) {
         if (downloads.value[songId] == STATE_DOWNLOADING) return
         CoroutineScope(dlCoroutine).launch {
-            val metadata = failedDownloadRequests[songId]
-                ?: database.song(songId).first()?.toMediaMetadata()
+            val failed = failedDownloadRequests[songId]
+            if (failed != null) {
+                enqueueDownloadWithQualities(failed.song, failed.qualities, failed.qualitySelectionKnown)
+                return@launch
+            }
+            val metadata = database.song(songId).first()?.toMediaMetadata()
             if (metadata == null) {
                 reportDownloadFailure(
                     mediaId = songId,
@@ -413,7 +473,7 @@ class DownloadUtil @Inject constructor(
                     reason = context.getString(R.string.download_error_no_song),
                 )
             } else {
-                enqueueDownload(metadata)
+                enqueueDownload(metadata, selectedQuality = null, qualitySelectionKnown = false)
             }
         }
     }
@@ -421,7 +481,9 @@ class DownloadUtil @Inject constructor(
     private fun markDownloadFailed(mediaId: String, error: Throwable?) {
         val pending = pendingDownloadRequests[mediaId]
         val title = pending?.song?.title
-        pending?.song?.let { failedDownloadRequests[mediaId] = it }
+        pending?.let {
+            failedDownloadRequests[mediaId] = FailedDownloadRequest(it.song, it.allQualities, it.qualitySelectionKnown)
+        }
         pendingDownloadRequests.remove(mediaId)
         downloads.update { it - mediaId }
         database.transaction { updateDownloadStatus(mediaId, null) }
@@ -565,7 +627,10 @@ internal fun downloadQualityDisplayName(quality: String): String = when (quality
 internal class PendingDownloadRequest(
     val song: MediaMetadata,
     private val qualities: List<String>,
+    val qualitySelectionKnown: Boolean = true,
 ) {
+    val allQualities: List<String>
+        get() = qualities
     private var resolutionJob: Job? = null
     private var resolutionRequestId: String? = null
 

@@ -76,12 +76,12 @@
     <string name="m3u_import_playlist_failed">导入失败</string>
     <string name="auto_scanner_title">自动扫描</string>
     <string name="lx_source_title">洛雪音源</string>
-    <string name="lx_source_description">导入 JS 音源与设置播放、下载音质</string>
+    <string name="lx_source_description">导入 JS 音源与设置播放音质</string>
     <string name="grp_content_and_download">内容与下载</string>
     <string name="grp_local_media">本地媒体</string>
     <string name="grp_local_media_description">扫描音乐文件夹与管理隐藏</string>
     <string name="grp_download_storage">下载与存储</string>
-    <string name="grp_download_storage_description">下载目录、下载音质与缓存清理</string>
+    <string name="grp_download_storage_description">下载目录与缓存清理</string>
     <string name="grp_display_and_behavior">播放与界面</string>
     <string name="lx_auto_switch_source_title">播放失败自动换源</string>
     <string name="lx_auto_switch_source_description">在线歌曲播放失败时，先尝试其他平台，再尝试其他已导入的洛雪音源</string>
@@ -271,6 +271,7 @@
     <string name="download_error_save">文件保存失败</string>
     <string name="download_error_invalid_content">下载内容不是有效音频（可能是加密格式或错误页）</string>
     <string name="download_quality_fallback">《%1$s》按 %2$s 音质保存（请求 %3$s）</string>
+    <string name="download_quality_detected">《%1$s》下载完成，音质：%2$s</string>
     <string name="clear_downloads_confirm">确定要移除所有下载内容吗？只会移除主下载文件夹中的下载内容。</string>
     <string name="clear_image_cache_confirm">确定要清除图像缓存吗？所有现有相册缩略图都将被删除。</string>
     <string name="dl_calculate_size">点击以计算下载大小</string>

@@ -160,6 +160,7 @@ import com.dd3boh.outertune.ui.component.MainNavigationDrawer
 import com.dd3boh.outertune.ui.component.MainNavigationTopBar
 import com.dd3boh.outertune.ui.component.AppUpdatePrompt
 import com.dd3boh.outertune.ui.component.PlaybackErrorDialog
+import com.dd3boh.outertune.ui.dialog.LxSourceUpdatePrompt
 import com.dd3boh.outertune.ui.dialog.StandardDialogProperties
 import com.dd3boh.outertune.ui.dialog.standardDialogModifier
 import com.dd3boh.outertune.ui.component.shimmer.ShimmerTheme
@@ -292,6 +293,7 @@ class MainActivity : ComponentActivity() {
         isActivityResumed = true
         observeAudioPermission(checkSelfPermission(MEDIA_PERMISSION_LEVEL) == PackageManager.PERMISSION_GRANTED)
         appUpdateViewModel.checkAutomatically()
+        com.dd3boh.outertune.source.lx.LxSourceRuntime.warmActiveSource()
         com.dd3boh.outertune.source.kugou.KugouConcept.onForeground()
         webDavSyncManager.onAppForeground()
     }
@@ -483,13 +485,22 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 downloadUtil.downloadQualityNotices.collect { notice ->
                     snapshotFlow { isActivityResumed && hasActivityWindowFocus }.first { it }
-                    snackbarHostState.showSnackbar(
-                        message = getString(
+                    val message = if (notice.isUnknownSelection) {
+                        getString(
+                            R.string.download_quality_detected,
+                            notice.title,
+                            notice.displayQuality,
+                        )
+                    } else {
+                        getString(
                             R.string.download_quality_fallback,
                             notice.title,
-                            downloadQualityDisplayName(notice.actualQuality),
+                            notice.displayQuality,
                             downloadQualityDisplayName(notice.requestedQuality),
-                        ),
+                        )
+                    }
+                    snackbarHostState.showSnackbar(
+                        message = message,
                         withDismissAction = true,
                         duration = SnackbarDuration.Long,
                     )
@@ -1372,6 +1383,15 @@ class MainActivity : ComponentActivity() {
                                     },
                                 )
                             }
+
+                            LxSourceUpdatePrompt(
+                                canShow = isActivityResumed && hasActivityWindowFocus && startupScanComplete &&
+                                    drawerState.currentValue == DrawerValue.Closed &&
+                                    drawerState.targetValue == DrawerValue.Closed &&
+                                    !showExitConfirmDialog &&
+                                    !menuState.isVisible &&
+                                    playbackErrorDialogInfo == null,
+                            )
 
                             if (BuildConfig.DEBUG) {
                                 val debugColour = Color.Red

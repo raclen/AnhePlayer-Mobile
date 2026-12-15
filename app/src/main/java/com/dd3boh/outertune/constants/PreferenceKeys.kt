@@ -52,9 +52,9 @@ val LxAutoSwitchSourceKey = booleanPreferencesKey("lxAutoSwitchSource")
 const val DEFAULT_LX_AUTO_SWITCH_SOURCE = true
 // 同 ID 往返切换也作废旧恢复结果。
 val LxSourceSelectionRevisionKey = longPreferencesKey("lxSourceSelectionRevision")
+val LxDismissedUpdateAlertsKey = stringPreferencesKey("lxDismissedUpdateAlerts")
 val LxSourceQualityKey = stringPreferencesKey("lxSourceQuality")
-val DownloadQualityKey = stringPreferencesKey("downloadQuality")
-// 概念版直连不与洛雪播放或下载共用音质，默认仍保持原有的 128k。
+// 概念版直连不与洛雪播放共用音质，默认仍保持原有的 128k。
 val KugouPlaybackQualityKey = stringPreferencesKey("kugouPlaybackQuality")
 
 /**

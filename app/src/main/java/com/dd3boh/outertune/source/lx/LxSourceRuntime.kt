@@ -9,25 +9,35 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import com.dd3boh.outertune.BuildConfig
 import com.dd3boh.outertune.constants.LxActiveSourceIdKey
+import com.dd3boh.outertune.constants.LxDismissedUpdateAlertsKey
 import com.dd3boh.outertune.constants.LxSourceListKey
 import com.dd3boh.outertune.constants.LxSourceNameKey
 import com.dd3boh.outertune.constants.LxSourceSelectionRevisionKey
 import com.dd3boh.outertune.constants.LxSourceQualityKey
 import com.dd3boh.outertune.constants.LxSourceScriptKey
 import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.playback.hasExplicitQualityMetadata
+import com.dd3boh.outertune.playback.withoutQualityRestrictions
 import com.dd3boh.outertune.utils.dataStore
 import com.whl.quickjs.android.QuickJSLoader
 import com.whl.quickjs.wrapper.QuickJSContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -77,10 +87,16 @@ object LxSourceRuntime {
         .readTimeout(HTTP_MAX_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .writeTimeout(HTTP_MAX_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .build()
+    private val runtimeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val runtimes = mutableMapOf<String, ScriptRuntime>()
     private var defaultHash: String? = null
     private var playbackHash: String? = null
     private val selectionEpoch = AtomicLong()
+    private val _updateAlerts = MutableStateFlow<Map<String, LxUpdateAlert>>(emptyMap())
+    val updateAlerts: StateFlow<Map<String, LxUpdateAlert>> = _updateAlerts.asStateFlow()
+    private val _pendingUpdateQueue = MutableStateFlow<List<LxUpdateAlert>>(emptyList())
+    val pendingUpdateQueue: StateFlow<List<LxUpdateAlert>> = _pendingUpdateQueue.asStateFlow()
+    @Volatile private var lastWarmedHash: String? = null
 
     internal data class SourceSnapshot(
         val sources: List<LxSourceItem>,
@@ -142,6 +158,26 @@ object LxSourceRuntime {
     internal suspend fun supportedPlaybackSources(item: LxSourceItem): Set<String> =
         withScript(item.script, playback = true) { _, instance -> instance.capabilities.await() }
 
+    /** 仅读取已预热的当前音源音质声明，避免界面点击时阻塞等待。 */
+    internal fun cachedDeclaredQualitiesForSource(source: String?): List<String>? {
+        val normalized = source?.takeIf { it.isNotBlank() } ?: return null
+        val hash = synchronized(this) { defaultHash } ?: return null
+        return synchronized(this) { runtimes[hash]?.declaredQualitiesSnapshot }?.get(normalized)
+    }
+
+    /** 读取当前激活音源声明的可选音质列表（超时或未导入返回 null）。 */
+    internal suspend fun declaredQualitiesForSource(source: String?, timeoutMs: Long = 1_500L): List<String>? {
+        val normalized = source?.takeIf { it.isNotBlank() } ?: return null
+        cachedDeclaredQualitiesForSource(normalized)?.let { return it }
+        if (!::appContext.isInitialized) return null
+        val script = runCatching { getActiveScript() }.getOrNull() ?: return null
+        return runCatching {
+            withTimeoutOrNull(timeoutMs) {
+                withScript(script) { _, instance -> instance.declaredQualities.await()[normalized] }
+            }
+        }.getOrNull()
+    }
+
     internal suspend fun resolveForSource(metadata: MediaMetadata, item: LxSourceItem): String =
         resolveAudioWithScript(metadata, null, item.script, playback = true).url
 
@@ -186,6 +222,8 @@ object LxSourceRuntime {
         val handler = Handler(thread.looper)
         val ready = CompletableDeferred<LxBridgeDispatcher>()
         val capabilities = CompletableDeferred<Set<String>>()
+        val declaredQualities = CompletableDeferred<Map<String, List<String>>>()
+        @Volatile var declaredQualitiesSnapshot: Map<String, List<String>>? = null
         var owners = 0
         // QuickJS 的创建和销毁只在所属线程；停用时可先关闭已发布的回调分发器。
         var context: QuickJSContext? = null
@@ -197,6 +235,7 @@ object LxSourceRuntime {
             closed = true
             ready.completeExceptionally(IllegalStateException("洛雪音源已切换"))
             capabilities.completeExceptionally(IllegalStateException("洛雪音源已切换"))
+            declaredQualities.completeExceptionally(IllegalStateException("洛雪音源已切换"))
             bridge?.close()
             if (!handler.post(::releaseOnRuntimeThread)) thread.quitSafely()
         }
@@ -215,21 +254,145 @@ object LxSourceRuntime {
         appContext = context.applicationContext
     }
 
+    /** 后台预热当前默认音源以触发脚本内的 updateAlert 检查，不阻塞界面。 */
+    fun warmActiveSource(force: Boolean = false) {
+        if (!::appContext.isInitialized) return
+        runtimeScope.launch {
+            runCatching {
+                val active = sourceSnapshot().sources.firstOrNull() ?: return@launch
+                val hash = active.script.sha256()
+                if (!force && lastWarmedHash == hash && runtimes[hash]?.closed == false) return@launch
+                lastWarmedHash = hash
+                withScript(active.script) { _, _ -> }
+            }
+        }
+    }
+
+    fun dismissUpdatePrompt(sourceId: String) {
+        _pendingUpdateQueue.value = _pendingUpdateQueue.value.filterNot { it.sourceId == sourceId }
+    }
+
+    fun clearSourceUpdateAlert(sourceId: String) {
+        _updateAlerts.value = _updateAlerts.value - sourceId
+        dismissUpdatePrompt(sourceId)
+    }
+
+    suspend fun isUpdateAlertDismissed(alert: LxUpdateAlert): Boolean {
+        if (!::appContext.isInitialized) return false
+        val settings = appContext.dataStore.data.first()
+        return readDismissedAlerts(settings)[alert.sourceId] == alert.fingerprint
+    }
+
+    suspend fun setUpdateAlertDismissed(alert: LxUpdateAlert, dismissed: Boolean) {
+        if (!::appContext.isInitialized) return
+        appContext.dataStore.edit { settings ->
+            val next = readDismissedAlerts(settings).toMutableMap()
+            if (dismissed) {
+                next[alert.sourceId] = alert.fingerprint
+            } else {
+                next.remove(alert.sourceId)
+            }
+            if (next.isEmpty()) {
+                settings.remove(LxDismissedUpdateAlertsKey)
+            } else {
+                settings[LxDismissedUpdateAlertsKey] = lxJson.encodeToString(next)
+            }
+        }
+    }
+
+    /** 先在独立 QuickJS 运行时验证新脚本，再原位替换目标音源并清除旧更新提示。 */
+    suspend fun replaceSourceFromScript(
+        targetSourceId: String,
+        newScript: String,
+        hintUrlOrName: String = "",
+        sourceUrl: String? = null,
+    ): Result<LxSourceItem> = withContext(Dispatchers.IO) {
+        check(::appContext.isInitialized) { "洛雪音源运行时尚未初始化" }
+        beginManualSourceChange()
+        runCatching {
+            val precheck = LxSourceSelection.replaceSource(
+                current = LxSourceSelection.readSources(appContext.dataStore.data.first()),
+                targetSourceId = targetSourceId,
+                newScript = newScript,
+                hintUrlOrName = hintUrlOrName,
+                sourceUrl = sourceUrl,
+            ).getOrThrow()
+
+            // 先验证新脚本能正常初始化并声明能力，失败不覆盖现有可用音源
+            withScript(precheck.second.script) { _, _ -> }
+
+            lateinit var replacedItem: LxSourceItem
+            var wasActive = false
+            appContext.dataStore.edit { settings ->
+                val current = LxSourceSelection.readSources(settings)
+                val (updatedList, updatedItem) = LxSourceSelection.replaceSource(
+                    current = current,
+                    targetSourceId = targetSourceId,
+                    newScript = newScript,
+                    hintUrlOrName = hintUrlOrName,
+                    sourceUrl = sourceUrl,
+                ).getOrThrow()
+                replacedItem = updatedItem
+                val activeId = settings[LxActiveSourceIdKey].orEmpty()
+                wasActive = activeId == targetSourceId || (activeId.isBlank() && current.firstOrNull()?.id == targetSourceId)
+                settings[LxSourceListKey] = lxJson.encodeToString(updatedList)
+                if (wasActive) {
+                    settings[LxActiveSourceIdKey] = updatedItem.id
+                    settings[LxSourceScriptKey] = updatedItem.script
+                    settings[LxSourceNameKey] = updatedItem.name
+                }
+                settings[LxSourceSelectionRevisionKey] = (settings[LxSourceSelectionRevisionKey] ?: 0L) + 1L
+                val dismissed = readDismissedAlerts(settings).toMutableMap()
+                if (dismissed.remove(targetSourceId) != null) {
+                    if (dismissed.isEmpty()) settings.remove(LxDismissedUpdateAlertsKey)
+                    else settings[LxDismissedUpdateAlertsKey] = lxJson.encodeToString(dismissed)
+                }
+            }
+
+            if (wasActive) {
+                synchronized(this@LxSourceRuntime) {
+                    defaultHash = replacedItem.script.sha256()
+                    lastWarmedHash = defaultHash
+                    pruneRuntimes()
+                }
+            }
+            clearSourceUpdateAlert(targetSourceId)
+            replacedItem
+        }
+    }
+
+    private fun readDismissedAlerts(settings: Preferences): Map<String, String> {
+        val raw = settings[LxDismissedUpdateAlertsKey]?.takeIf { it.isNotBlank() } ?: return emptyMap()
+        return runCatching { lxJson.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
+    }
+
     internal data class ResolvedAudio(val url: String, val quality: String)
 
     suspend fun resolve(metadata: MediaMetadata, qualityOverride: String? = null): String =
         resolveAudio(metadata, qualityOverride).url
 
-    internal suspend fun resolveAudio(metadata: MediaMetadata, qualityOverride: String? = null): ResolvedAudio =
-        resolveAudioWithScript(metadata, qualityOverride, requireScript())
+    internal suspend fun resolveAudio(
+        metadata: MediaMetadata,
+        qualityOverride: String? = null,
+        allowAnyQualityIfUnknown: Boolean = false,
+    ): ResolvedAudio =
+        resolveAudioWithScript(metadata, qualityOverride, requireScript(), allowAnyQualityIfUnknown = allowAnyQualityIfUnknown)
 
-    private suspend fun resolveAudioWithScript(metadata: MediaMetadata, qualityOverride: String?, script: String,
-        playback: Boolean = false): ResolvedAudio = withScript(script, playback) { bridge, _ ->
+    private suspend fun resolveAudioWithScript(
+        metadata: MediaMetadata,
+        qualityOverride: String?,
+        script: String,
+        playback: Boolean = false,
+        allowAnyQualityIfUnknown: Boolean = false,
+    ): ResolvedAudio = withScript(script, playback) { bridge, _ ->
         check(::appContext.isInitialized) { "洛雪音源运行时尚未初始化" }
 
         val source = metadata.source ?: error("歌曲缺少洛雪来源信息")
-        val musicInfo = metadata.sourceData?.let { lxJson.parseToJsonElement(it).jsonObject.toScriptMusicInfo() }
+        var musicInfo = metadata.sourceData?.let { lxJson.parseToJsonElement(it).jsonObject.toScriptMusicInfo() }
             ?: error("歌曲缺少洛雪音源参数")
+        if (allowAnyQualityIfUnknown && !hasExplicitQualityMetadata(metadata.sourceData)) {
+            musicInfo = musicInfo.withoutQualityRestrictions()
+        }
         val quality = qualityOverride ?: appContext.dataStore.data.first()[LxSourceQualityKey] ?: DEFAULT_QUALITY
         val data = buildJsonObject {
             put("source", source)
@@ -334,22 +497,29 @@ object LxSourceRuntime {
                     override fun warn(info: String) { Log.w(TAG, info) }
                     override fun error(info: String) { Log.e(TAG, info) }
                 })
-                createNativeBridge(js, runtimeHandler, runtimeKey, dispatcher) { info ->
+                createNativeBridge(js, runtimeHandler, runtimeKey, hash, dispatcher) { info ->
                     if (info["status"]?.jsonPrimitive?.contentOrNull != "true") {
                         instance.capabilities.completeExceptionally(IllegalStateException("洛雪音源初始化失败"))
+                        instance.declaredQualities.completeExceptionally(IllegalStateException("洛雪音源初始化失败"))
                         // native init 回调仍在执行 JS，只排队销毁，不能在当前栈内 destroy。
                         instance.close()
                     } else {
                         val sources = (info["info"] as? JsonObject)?.get("sources") as? JsonObject
+                        val declaredBySource = linkedMapOf<String, List<String>>()
                         val supported = sources.orEmpty().mapNotNull { (source, value) ->
                             val details = value as? JsonObject ?: return@mapNotNull null
                             val actions = details["actions"] as? JsonArray
                             val qualitys = details["qualitys"] as? JsonArray
-                            if (actions?.any { (it as? JsonPrimitive)?.contentOrNull == "musicUrl" } == true && !qualitys.isNullOrEmpty()) {
-                                if (source == "qishui") "qs" else source
+                            val qualityList = qualitys.orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) }
+                            if (actions?.any { (it as? JsonPrimitive)?.contentOrNull == "musicUrl" } == true && qualityList.isNotEmpty()) {
+                                val normalized = if (source == "qishui") "qs" else source
+                                declaredBySource[normalized] = qualityList
+                                normalized
                             } else null
                         }.toSet()
+                        instance.declaredQualitiesSnapshot = declaredBySource
                         instance.capabilities.complete(supported)
+                        instance.declaredQualities.complete(declaredBySource)
                     }
                 }
                 js.evaluate(appContext.assets.open("script/user-api-preload.js").bufferedReader().use { it.readText() })
@@ -362,6 +532,7 @@ object LxSourceRuntime {
                 instance.closed = true
                 instance.ready.completeExceptionally(IllegalStateException("加载洛雪音源失败"))
                 instance.capabilities.completeExceptionally(IllegalStateException("加载洛雪音源失败"))
+                instance.declaredQualities.completeExceptionally(IllegalStateException("加载洛雪音源失败"))
                 instance.releaseOnRuntimeThread()
             }
         }
@@ -369,10 +540,10 @@ object LxSourceRuntime {
         return instance
     }
 
-    private fun createNativeBridge(js: QuickJSContext, runtimeHandler: Handler, runtimeKey: String, bridge: LxBridgeDispatcher,
-        onInit: (JsonObject) -> Unit) {
+    private fun createNativeBridge(js: QuickJSContext, runtimeHandler: Handler, runtimeKey: String, scriptHash: String,
+        bridge: LxBridgeDispatcher, onInit: (JsonObject) -> Unit) {
         js.getGlobalObject().setProperty("__lx_native_call__") { args ->
-            if (args[0] == runtimeKey) handleScriptAction(args[1] as String, args[2] as String, bridge, onInit)
+            if (args[0] == runtimeKey) handleScriptAction(args[1] as String, args[2] as String, scriptHash, bridge, onInit)
             null
         }
         js.getGlobalObject().setProperty("__lx_native_call__set_timeout") { args ->
@@ -398,14 +569,45 @@ object LxSourceRuntime {
         js.getGlobalObject().setProperty("__lx_native_call__utils_rsa_encrypt") { "" }
     }
 
-    private fun handleScriptAction(action: String, data: String, bridge: LxBridgeDispatcher, onInit: (JsonObject) -> Unit) {
+    private fun handleScriptAction(action: String, data: String, scriptHash: String,
+        bridge: LxBridgeDispatcher, onInit: (JsonObject) -> Unit) {
         val payload = runCatching { lxJson.parseToJsonElement(data) }.getOrNull() ?: return
         when (action) {
             "request" -> (payload as? JsonObject)?.let { executeHttpRequest(it, bridge) }
             "cancelRequest" -> (payload as? JsonPrimitive)?.contentOrNull?.let(bridge::cancelHttpCall)
             "response" -> (payload as? JsonObject)?.let(bridge::respond)
             "init" -> (payload as? JsonObject)?.let(onInit)
+            "showUpdateAlert" -> (payload as? JsonObject)?.let { onScriptUpdateAlert(scriptHash, it) }
             "log" -> Log.d(TAG, data)
+        }
+    }
+
+    private fun onScriptUpdateAlert(scriptHash: String, payload: JsonObject) {
+        val parsed = LxSourceSelection.parseUpdateAlertPayload(payload) ?: return
+        val (log, updateUrl) = parsed
+        runtimeScope.launch {
+            val settings = if (::appContext.isInitialized) appContext.dataStore.data.first() else null
+            val ordered = settings?.let { LxSourceSelection.orderedSources(it) }.orEmpty()
+            val matched = ordered.firstOrNull { it.script.sha256() == scriptHash }
+            val fallbackName = (payload["name"] as? JsonPrimitive)?.contentOrNull?.trim()
+                ?.takeIf { it.isNotEmpty() && it != "AnhePlayer 洛雪音源" }
+                ?: "自定义音源"
+            val sourceId = matched?.id ?: scriptHash
+            val alert = LxUpdateAlert(
+                sourceId = sourceId,
+                sourceHash = scriptHash,
+                sourceName = matched?.name ?: fallbackName,
+                currentVersion = matched?.version,
+                log = log,
+                updateUrl = updateUrl,
+            )
+            _updateAlerts.value = _updateAlerts.value + (sourceId to alert)
+
+            val isActive = ordered.firstOrNull()?.id == matched?.id || scriptHash == defaultHash
+            val dismissed = settings?.let { readDismissedAlerts(it)[sourceId] == alert.fingerprint } ?: false
+            if (isActive && !dismissed && _pendingUpdateQueue.value.none { it.sourceId == sourceId }) {
+                _pendingUpdateQueue.value = _pendingUpdateQueue.value + alert
+            }
         }
     }
 

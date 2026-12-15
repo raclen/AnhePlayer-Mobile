@@ -73,6 +73,7 @@ import com.dd3boh.outertune.ui.dialog.ArtistDialog
 import com.dd3boh.outertune.ui.dialog.CoverMenuDialog
 import com.dd3boh.outertune.ui.dialog.DetailsDialog
 import com.dd3boh.outertune.ui.dialog.TextFieldDialog
+import com.dd3boh.outertune.ui.dialog.rememberDownloadQualityLauncher
 import com.dd3boh.outertune.ui.utils.DeleteLocalSongsConfirmDialog
 import com.dd3boh.outertune.ui.utils.albumBrowseRoute
 import com.dd3boh.outertune.ui.utils.artistBrowseRoute
@@ -142,6 +143,10 @@ fun SongMenu(
             onDismiss()
         }
     }
+    val downloadQualityLauncher = rememberDownloadQualityLauncher(
+        downloadUtil = downloadUtil,
+        onMenuDismiss = onDismiss,
+    )
 
     if (!usePlayerMenuStyle) {
         ListItem(
@@ -240,14 +245,14 @@ fun SongMenu(
             downloadAction(
                 localDateTime = lxDownload,
                 viaLx = true,
-                onDownload = { downloadUtil.downloadViaLx(mediaMetadata) },
+                onDownload = { downloadQualityLauncher.launch(mediaMetadata, viaLx = true) },
                 onRemoveDownload = { lxDownloadId?.let(downloadUtil::delete) },
             )
         } else if (com.dd3boh.outertune.source.SourceCapabilities.canDownload(mediaMetadata))
             downloadAction(
                 localDateTime = download,
                 onDownload = {
-                    downloadUtil.download(song.toMediaMetadata())
+                    downloadQualityLauncher.launch(song.toMediaMetadata())
                 },
                 onRemoveDownload = {
                     if (song.song.localPath != null) {
