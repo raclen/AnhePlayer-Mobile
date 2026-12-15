@@ -86,6 +86,7 @@ import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.playback.DownloadUtil
 import com.dd3boh.outertune.source.kugou.KUGOU_CONCEPT_SOURCE
+import com.dd3boh.outertune.source.kugou.KugouAccountPlaylist
 import com.dd3boh.outertune.source.kugou.KugouAccountStatus
 import com.dd3boh.outertune.source.kugou.KugouCollection
 import com.dd3boh.outertune.source.kugou.KugouConcept
@@ -385,15 +386,42 @@ internal fun KugouCollectionTile(collection: KugouCollection, navController: Nav
 }
 
 @Composable
-internal fun KugouCollectionRow(collection: KugouCollection, type: String, navController: NavController, preview: Boolean = false) {
+internal fun KugouCollectionRow(
+    collection: KugouCollection,
+    type: String,
+    navController: NavController,
+    preview: Boolean = false,
+    compact: Boolean = false,
+) {
+    val coverSize = when {
+        preview -> 96.dp
+        compact -> 54.dp
+        else -> 68.dp
+    }
     Row(
-        Modifier.fillMaxWidth().clickable { navController.navigate(collectionRoute(type, collection.id)) }
-            .heightIn(min = 80.dp).padding(horizontal = 16.dp, vertical = if (preview) 14.dp else 10.dp),
+        Modifier
+            .fillMaxWidth()
+            .clickable { navController.navigate(collectionRoute(type, collection.id)) }
+            .heightIn(min = if (compact) 70.dp else 80.dp)
+            .padding(horizontal = if (compact) 14.dp else 16.dp, vertical = if (preview) 14.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        KugouCover(collection.coverUrl, Modifier.size(if (preview) 96.dp else 68.dp), cornerRadius = if (preview) 12.dp else 8.dp)
-        Column(Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(collection.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        KugouCover(
+            collection.coverUrl,
+            Modifier.size(coverSize),
+            cornerRadius = if (preview) 12.dp else 10.dp,
+        )
+        Column(
+            Modifier.weight(1f).padding(start = if (compact) 12.dp else 14.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp),
+        ) {
+            Text(
+                collection.title,
+                style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                fontWeight = if (compact) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = if (compact) 1 else 2,
+                overflow = TextOverflow.Ellipsis,
+            )
             if (preview && collection.songs.isNotEmpty()) {
                 collection.songs.take(3).forEachIndexed { index, song ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -410,13 +438,92 @@ internal fun KugouCollectionRow(collection: KugouCollection, type: String, navCo
                     }
                 }
             } else if (collection.description.isNotBlank()) {
-                Text(collection.description, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    collection.description,
+                    maxLines = if (compact) 1 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                    style = if (compact) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         if (!preview) {
-            Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp).size(20.dp))
+            Icon(
+                Icons.Rounded.ChevronRight,
+                null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 8.dp).size(20.dp),
+            )
         }
+    }
+}
+
+/**
+ * 账号歌单列表行，与 [KugouCollectionRow] 的紧凑列表模式保持一致的封面与信息层级。
+ */
+@Composable
+internal fun KugouAccountPlaylistRow(
+    playlist: KugouAccountPlaylist,
+    accountScope: String,
+    navController: NavController,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable { navController.navigate(kugouAccountPlaylistRoute(playlist.listId, accountScope)) }
+            .heightIn(min = 70.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        KugouCover(playlist.coverUrl, Modifier.size(54.dp), cornerRadius = 10.dp)
+        Column(
+            Modifier.weight(1f).padding(start = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                playlist.title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (playlist.isDefault) {
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                        shadowElevation = 0.dp,
+                        tonalElevation = 0.dp,
+                    ) {
+                        Text(
+                            text = "默认歌单",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                        )
+                    }
+                }
+                playlist.songCount?.let { count ->
+                    Text(
+                        text = "$count 首",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        Icon(
+            Icons.Rounded.ChevronRight,
+            null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 8.dp).size(20.dp),
+        )
     }
 }
 

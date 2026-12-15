@@ -48,9 +48,15 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarScrollBehavior
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -66,11 +72,18 @@ import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEachReversed
@@ -82,6 +95,7 @@ import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.LocalSnackbarHostState
 import com.dd3boh.outertune.MainActivity
+import com.dd3boh.outertune.ManualLocalRefreshStatus
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.CONTENT_TYPE_HEADER
 import com.dd3boh.outertune.constants.CONTENT_TYPE_SONG
@@ -108,6 +122,7 @@ import com.dd3boh.outertune.ui.component.SortHeader
 import com.dd3boh.outertune.ui.component.items.SongListItem
 import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
 import com.dd3boh.outertune.ui.dialog.DefaultDialog
+import com.dd3boh.outertune.ui.theme.AppStyle
 import com.dd3boh.outertune.ui.theme.LocalLiquidGlassEnabled
 import com.dd3boh.outertune.ui.theme.SaltListHeaderCard
 import com.dd3boh.outertune.ui.theme.liquidGlassBackdrop
@@ -132,6 +147,7 @@ import kotlin.math.roundToInt
 @Composable
 fun LibrarySongsScreen(
     navController: NavController,
+    scrollBehavior: TopAppBarScrollBehavior? = null,
     viewModel: LibrarySongsViewModel = hiltViewModel(),
     libraryFilterContent: @Composable (() -> Unit)? = null
 ) {
@@ -151,6 +167,7 @@ fun LibrarySongsScreen(
     val swipeEnabled by rememberPreference(SwipeToQueueKey, true)
 
     val songs by viewModel.allSongs.collectAsState()
+    val isRefreshing by viewModel.isRefreshing.collectAsState()
     val scannerState by LocalMediaScanner.scannerState.collectAsState()
     val browsingLocal = filter == SongFilter.LIBRARY || filter == SongFilter.RECENT
     val hasPermission = activity?.hasAudioPermission
@@ -162,9 +179,48 @@ fun LibrarySongsScreen(
     val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
 
     val lazyListState = rememberLazyListState()
+    val pullState = rememberPullToRefreshState()
     val coroutineScope = rememberCoroutineScope()
     val liquidGlassEnabled = LocalLiquidGlassEnabled.current
     val screenBackdrop = rememberLiquidGlassBackdropState()
+
+    LaunchedEffect(viewModel) {
+        viewModel.refreshResults.collect { result ->
+            when (result.status) {
+                ManualLocalRefreshStatus.COMPLETED -> {
+                    val message = if (result.scannedLocalMedia) {
+                        context.getString(R.string.scanner_auto_end)
+                    } else {
+                        "下载歌曲刷新完成！"
+                    }
+                    snackbarHostState.showSnackbar(
+                        message = message,
+                        withDismissAction = true,
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+                ManualLocalRefreshStatus.MISSING_PERMISSION -> {
+                    if (activity != null) {
+                        activity.permissionLauncher.launch(MEDIA_PERMISSION_LEVEL)
+                    } else {
+                        snackbarHostState.showSnackbar(
+                            message = context.getString(R.string.scanner_missing_storage_perm),
+                            withDismissAction = true,
+                            duration = SnackbarDuration.Short,
+                        )
+                    }
+                }
+                ManualLocalRefreshStatus.FAILED -> {
+                    val reason = result.errorMessage?.takeIf { it.isNotBlank() } ?: "未知错误"
+                    snackbarHostState.showSnackbar(
+                        message = "${context.getString(R.string.scanner_scan_fail)}: $reason",
+                        withDismissAction = true,
+                        duration = SnackbarDuration.Short,
+                    )
+                }
+            }
+        }
+    }
 
     // multiselect
     var inSelectMode by rememberSaveable { mutableStateOf(false) }
@@ -257,17 +313,55 @@ fun LibrarySongsScreen(
         val currentSongs = songs.orEmpty()
         val songsById = remember(currentSongs) { currentSongs.associateBy { it.id } }
         val selectedSongs = selection.mapNotNull { songsById[it] }
+        val listTopPadding = baseInsets.calculateTopPadding() + if (showFloatingGlassControls || showSelectionControls) 52.dp else 0.dp
         val listContentPadding = PaddingValues(
             start = baseInsets.calculateStartPadding(layoutDirection),
             end = baseInsets.calculateEndPadding(layoutDirection),
-            top = baseInsets.calculateTopPadding() + if (showFloatingGlassControls || showSelectionControls) 52.dp else 0.dp,
+            top = listTopPadding,
             bottom = baseInsets.calculateBottomPadding() + if (showSelectionControls) 84.dp else 0.dp,
         )
 
         ScrollToTopManager(navController, lazyListState)
+        val bar = scrollBehavior?.state
+        // 列表回到顶部后，若顶栏仍处于收起状态，先把剩余下拉量交给顶栏展开再触发刷新。
+        val revealBar = remember(bar, lazyListState) {
+            if (bar == null) null else object : NestedScrollConnection {
+                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                    if (source != NestedScrollSource.UserInput || available.y <= 0f ||
+                        lazyListState.canScrollBackward || bar.heightOffset >= 0f
+                    ) return Offset.Zero
+                    val delta = minOf(available.y, -bar.heightOffset)
+                    bar.heightOffset += delta
+                    return Offset(0f, delta)
+                }
+            }
+        }
+        val triggerRefresh = {
+            if (needsPermission) {
+                if (activity != null) {
+                    activity.permissionLauncher.launch(MEDIA_PERMISSION_LEVEL)
+                } else {
+                    Toast.makeText(context, context.getString(R.string.scanner_missing_storage_perm), Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                viewModel.refreshLocalSongs(includeLocalMedia = browsingLocal)
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .pullToRefresh(
+                    state = pullState,
+                    isRefreshing = isRefreshing,
+                    enabled = !inSelectMode,
+                    onRefresh = {
+                        val barExpanded = bar == null || bar.heightOffset >= 0f
+                        if (!lazyListState.canScrollBackward && barExpanded) {
+                            triggerRefresh()
+                        }
+                    },
+                )
+                .then(if (revealBar != null) Modifier.nestedScroll(revealBar) else Modifier)
                 .liquidGlassBackdrop(screenBackdrop, enabled = liquidGlassEnabled)
                 .background(MaterialTheme.colorScheme.background)
         ) {
@@ -322,13 +416,13 @@ fun LibrarySongsScreen(
                                 onAction = { activity?.permissionLauncher?.launch(MEDIA_PERMISSION_LEVEL) },
                                 modifier = Modifier.heightIn(min = emptyHeight),
                             )
-                            checkingMedia || songs == null -> Box(
+                            checkingMedia || isRefreshing || songs == null -> Box(
                                 Modifier.fillMaxWidth().heightIn(min = emptyHeight),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                     CircularProgressIndicator(Modifier.padding(bottom = 12.dp))
-                                    if (checkingMedia) Text(stringResource(R.string.library_scanning))
+                                    if (checkingMedia || isRefreshing) Text(stringResource(R.string.library_scanning))
                                 }
                             }
                             else -> {
@@ -400,6 +494,39 @@ fun LibrarySongsScreen(
             LazyColumnScrollbar(
                 state = lazyListState,
             )
+        }
+
+        if (!inSelectMode) {
+            val indicatorModifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = listTopPadding)
+            if (isRefreshing && currentSongs.isNotEmpty()) {
+                Surface(
+                    modifier = indicatorModifier.padding(top = 4.dp),
+                    shape = CircleShape,
+                    color = AppStyle.surfaces.popupBackground,
+                    border = AppStyle.hairlineBorder,
+                    shadowElevation = 4.dp,
+                    tonalElevation = 0.dp,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Text("正在刷新", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            } else if (!isRefreshing) {
+                PullToRefreshDefaults.Indicator(
+                    state = pullState,
+                    isRefreshing = false,
+                    modifier = indicatorModifier,
+                )
+            }
         }
 
         // 流光玻璃顶部悬浮胶囊（左侧随机总曲数，右侧排序与批量选中按钮）

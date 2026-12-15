@@ -25,6 +25,7 @@ import com.dd3boh.outertune.playback.DownloadUtil
 import com.dd3boh.outertune.playback.PlayerConnection
 import com.dd3boh.outertune.ui.utils.MEDIA_PERMISSION_LEVEL
 import com.dd3boh.outertune.ui.utils.clearDtCache
+import com.dd3boh.outertune.ui.utils.notifyLocalLibraryChanged
 import com.dd3boh.outertune.utils.dataStore
 import com.dd3boh.outertune.utils.enumPreference
 import com.dd3boh.outertune.utils.get
@@ -62,6 +63,164 @@ internal data class ScanInitResult(
     val status: ScanStatus,
     val localScanAttempted: Boolean = false,
 )
+
+internal enum class ManualLocalRefreshStatus {
+    COMPLETED,
+    MISSING_PERMISSION,
+    FAILED,
+}
+
+internal data class ManualLocalRefreshResult(
+    val status: ManualLocalRefreshStatus,
+    val scannedLocalMedia: Boolean = false,
+    val errorMessage: String? = null,
+)
+
+private data class LocalScanConfig(
+    val scannerSensitivity: ScannerMatchCriteria,
+    val scannerImpl: ScannerImpl,
+    val scanPaths: String,
+    val excludedScanPaths: String,
+    val strictExtensions: Boolean,
+    val strictFilePaths: Boolean,
+)
+
+private fun readLocalScanConfig(context: Context): LocalScanConfig {
+    val scannerSensitivity by enumPreference(
+        context = context,
+        key = ScannerSensitivityKey,
+        defaultValue = ScannerMatchCriteria.LEVEL_2,
+    )
+    val scannerImpl by enumPreference(
+        context = context,
+        key = ScannerImplKey,
+        defaultValue = ScannerImpl.TAGLIB,
+    )
+    return LocalScanConfig(
+        scannerSensitivity = scannerSensitivity,
+        scannerImpl = scannerImpl,
+        scanPaths = context.dataStore.get(ScanPathsKey, defaultValue = ""),
+        excludedScanPaths = context.dataStore.get(ExcludedScanPathsKey, defaultValue = ""),
+        strictExtensions = context.dataStore.get(ScannerStrictExtKey, defaultValue = false),
+        strictFilePaths = context.dataStore.get(ScannerStrictFilePathsKey, defaultValue = false),
+    )
+}
+
+/** 根据当前扫描设置执行一次本地媒体扫描，返回是否因缺少权限而中止。 */
+private suspend fun runConfiguredLocalMediaScan(
+    context: Context,
+    database: MusicDatabase,
+    config: LocalScanConfig,
+    onScanStarted: suspend () -> Unit = {},
+): Boolean = withLocalMediaScanner(context, config.scannerImpl) { scanner ->
+    if (context.checkSelfPermission(MEDIA_PERMISSION_LEVEL) != PackageManager.PERMISSION_GRANTED) {
+        return@withLocalMediaScanner false
+    }
+    currentCoroutineContext().ensureActive()
+    onScanStarted()
+    if (config.scannerImpl == ScannerImpl.MEDIASTORE) {
+        scanner.fullMediaStoreSync(
+            database = database,
+            scanPaths = uriListFromString(config.scanPaths),
+            excludedScanPaths = uriListFromString(config.excludedScanPaths),
+            matchCriteria = config.scannerSensitivity,
+            strictFileNames = config.strictExtensions,
+            strictFilePaths = config.strictFilePaths,
+            refreshExisting = false,
+        )
+    } else {
+        // equivalent to (quick scan)
+        val files = scanner.scanLocal(config.scanPaths, config.excludedScanPaths)
+        scanner.quickSync(
+            database,
+            files,
+            config.scannerSensitivity,
+            config.strictExtensions,
+            config.strictFilePaths,
+        )
+    }
+    currentCoroutineContext().ensureActive()
+    true
+}
+
+/** 执行本地歌曲刷新决策（供运行时调用与非 UI 单元测试复用）。 */
+internal suspend fun executeLocalSongsRefresh(
+    includeLocalMedia: Boolean,
+    localLibEnable: Boolean,
+    hasAudioPermission: Boolean,
+    scanDownloads: suspend () -> Unit,
+    scanLocalMedia: suspend () -> Boolean,
+    onLocalLibraryUpdated: suspend (scannedLocalMedia: Boolean) -> Unit,
+    onError: (Throwable) -> Unit = ::reportException,
+): ManualLocalRefreshResult {
+    return try {
+        val shouldScanLocal = includeLocalMedia && localLibEnable
+        if (shouldScanLocal && !hasAudioPermission) {
+            return ManualLocalRefreshResult(ManualLocalRefreshStatus.MISSING_PERMISSION)
+        }
+
+        scanDownloads()
+        if (!shouldScanLocal) {
+            if (!localLibEnable) {
+                onLocalLibraryUpdated(false)
+            }
+            return ManualLocalRefreshResult(
+                status = ManualLocalRefreshStatus.COMPLETED,
+                scannedLocalMedia = false,
+            )
+        }
+
+        if (!scanLocalMedia()) {
+            return ManualLocalRefreshResult(ManualLocalRefreshStatus.MISSING_PERMISSION)
+        }
+
+        currentCoroutineContext().ensureActive()
+        onLocalLibraryUpdated(true)
+        ManualLocalRefreshResult(
+            status = ManualLocalRefreshStatus.COMPLETED,
+            scannedLocalMedia = true,
+        )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        onError(e)
+        ManualLocalRefreshResult(
+            status = ManualLocalRefreshStatus.FAILED,
+            errorMessage = e.message,
+        )
+    }
+}
+
+/** 供本地歌曲页下拉刷新调用，忽略自动扫描冷却且不中断当前播放。 */
+internal suspend fun refreshLocalSongsLibrary(
+    context: Context,
+    database: MusicDatabase,
+    downloadUtil: DownloadUtil,
+    includeLocalMedia: Boolean = true,
+): ManualLocalRefreshResult {
+    val localLibEnable = context.dataStore.get(LocalLibraryEnableKey, defaultValue = true)
+    return executeLocalSongsRefresh(
+        includeLocalMedia = includeLocalMedia,
+        localLibEnable = localLibEnable,
+        hasAudioPermission = context.checkSelfPermission(MEDIA_PERMISSION_LEVEL) == PackageManager.PERMISSION_GRANTED,
+        scanDownloads = { downloadUtil.scanDownloads() },
+        scanLocalMedia = {
+            val config = readLocalScanConfig(context)
+            runConfiguredLocalMediaScan(
+                context = context,
+                database = database,
+                config = config,
+            )
+        },
+        onLocalLibraryUpdated = { scannedLocalMedia ->
+            val timeNow = LocalDateTime.now().toInstant(ZoneOffset.UTC).toEpochMilli()
+            context.dataStore.edit { settings -> settings[LastLocalScanKey] = timeNow }
+            if (scannedLocalMedia) {
+                notifyLocalLibraryChanged()
+            }
+        },
+    )
+}
 
 private val localMediaScanMutex = Mutex()
 
@@ -144,54 +303,26 @@ internal suspend fun scanInit(
         }
 
         // auto scanner
-        val scannerSensitivity by enumPreference(
-            context = context,
-            key = ScannerSensitivityKey,
-            defaultValue = ScannerMatchCriteria.LEVEL_2,
-        )
-        val scannerImpl by enumPreference(
-            context = context,
-            key = ScannerImplKey,
-            defaultValue = ScannerImpl.TAGLIB,
-        )
-        val scanPaths = context.dataStore.get(ScanPathsKey, defaultValue = "")
-        val excludedScanPaths = context.dataStore.get(ExcludedScanPathsKey, defaultValue = "")
-        val strictExtensions = context.dataStore.get(ScannerStrictExtKey, defaultValue = false)
-        val strictFilePaths = context.dataStore.get(ScannerStrictFilePathsKey, defaultValue = false)
+        val config = readLocalScanConfig(context)
 
         // local media scan
-        val result = withLocalMediaScanner(context, scannerImpl) { scanner ->
-            if (context.checkSelfPermission(MEDIA_PERMISSION_LEVEL) != PackageManager.PERMISSION_GRANTED) {
-                return@withLocalMediaScanner ScanInitResult(ScanStatus.WAITING_PERMISSION)
-            }
-            currentCoroutineContext().ensureActive()
-            localScanAttempted = true
-            context.dataStore.edit { settings ->
-                settings[LastLocalScanKey] =
-                    timeNow - AUTO_SCAN_COOLDOWN + AUTO_SCAN_SOFT_COOLDOWN // min cooldown to avoid crash loops
-            }
-            Log.i(MAIN_TAG, "Starting local media auto scan")
-            showMessage(context.getString(R.string.scanner_auto_start))
-            withContext(Dispatchers.Main) { playerConnection?.player?.pause() }
-            if (scannerImpl == ScannerImpl.MEDIASTORE) {
-                scanner.fullMediaStoreSync(
-                    database = database,
-                    scanPaths = uriListFromString(scanPaths),
-                    excludedScanPaths = uriListFromString(excludedScanPaths),
-                    matchCriteria = scannerSensitivity,
-                    strictFileNames = strictExtensions,
-                    strictFilePaths = strictFilePaths,
-                    refreshExisting = false,
-                )
-            } else {
-                // equivalent to (quick scan)
-                val files = scanner.scanLocal(scanPaths, excludedScanPaths)
-                scanner.quickSync(database, files, scannerSensitivity, strictExtensions, strictFilePaths)
-            }
-            currentCoroutineContext().ensureActive()
-            ScanInitResult(ScanStatus.COMPLETED, localScanAttempted = true)
-        }
-        if (result.status == ScanStatus.WAITING_PERMISSION) return result
+        val scanned = runConfiguredLocalMediaScan(
+            context = context,
+            database = database,
+            config = config,
+            onScanStarted = {
+                localScanAttempted = true
+                context.dataStore.edit { settings ->
+                    settings[LastLocalScanKey] =
+                        timeNow - AUTO_SCAN_COOLDOWN + AUTO_SCAN_SOFT_COOLDOWN // min cooldown to avoid crash loops
+                }
+                Log.i(MAIN_TAG, "Starting local media auto scan")
+                showMessage(context.getString(R.string.scanner_auto_start))
+                withContext(Dispatchers.Main) { playerConnection?.player?.pause() }
+            },
+        )
+        if (!scanned) return ScanInitResult(ScanStatus.WAITING_PERMISSION)
+        val result = ScanInitResult(ScanStatus.COMPLETED, localScanAttempted = true)
 
         // post scan actions
         currentCoroutineContext().ensureActive()

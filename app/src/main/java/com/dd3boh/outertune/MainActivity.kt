@@ -768,7 +768,7 @@ class MainActivity : ComponentActivity() {
                                         HomeScreen(navController)
                                     }
                                     composable(Screens.Songs.route) {
-                                        LibrarySongsScreen(navController)
+                                        LibrarySongsScreen(navController, scrollBehavior = scrollBehavior)
                                     }
                                     composable(Screens.Folders.route) {
                                         LibraryFoldersScreen(navController, scrollBehavior)

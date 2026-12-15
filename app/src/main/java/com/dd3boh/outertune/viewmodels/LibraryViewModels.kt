@@ -18,6 +18,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.dd3boh.outertune.ManualLocalRefreshResult
 import com.dd3boh.outertune.constants.AlbumFilter
 import com.dd3boh.outertune.constants.AlbumFilterKey
 import com.dd3boh.outertune.constants.AlbumSortDescendingKey
@@ -51,6 +52,8 @@ import com.dd3boh.outertune.db.entities.Playlist
 import com.dd3boh.outertune.db.entities.Song
 import com.dd3boh.outertune.extensions.toEnum
 import com.dd3boh.outertune.models.DirectoryTree
+import com.dd3boh.outertune.playback.DownloadUtil
+import com.dd3boh.outertune.refreshLocalSongsLibrary
 import com.dd3boh.outertune.source.playlist.FavoriteOnlinePlaylist
 import com.dd3boh.outertune.source.playlist.OnlinePlaylistFavorites
 import com.dd3boh.outertune.ui.utils.STORAGE_ROOT
@@ -61,28 +64,75 @@ import com.dd3boh.outertune.utils.reportException
 import com.dd3boh.outertune.utils.scanners.LocalMediaScanner.Companion.refreshLocal
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Duration
 import java.time.LocalDateTime
 import javax.inject.Inject
 
+/** 协调本地歌曲手动下拉刷新：防重入并在结束后复位刷新状态。 */
+internal class LocalSongsRefreshCoordinator(
+    private val scope: CoroutineScope,
+    private val dispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val executeRefresh: suspend (includeLocalMedia: Boolean) -> ManualLocalRefreshResult,
+) {
+    private val mutableIsRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = mutableIsRefreshing.asStateFlow()
+
+    private val mutableResults = Channel<ManualLocalRefreshResult>(Channel.BUFFERED)
+    val results = mutableResults.receiveAsFlow()
+
+    fun refresh(includeLocalMedia: Boolean = true): Boolean {
+        if (!mutableIsRefreshing.compareAndSet(expect = false, update = true)) return false
+        scope.launch(dispatcher) {
+            try {
+                val result = executeRefresh(includeLocalMedia)
+                mutableResults.trySend(result)
+            } finally {
+                mutableIsRefreshing.value = false
+            }
+        }
+        return true
+    }
+}
+
 @HiltViewModel
 class LibrarySongsViewModel @Inject constructor(
-    @ApplicationContext context: Context,
+    @ApplicationContext private val appContext: Context,
     private val database: MusicDatabase,
+    private val downloadUtil: DownloadUtil,
 ) : ViewModel() {
-    val allSongs = getLibrarySongs(context, database)
+    val allSongs = getLibrarySongs(appContext, database)
+
+    private val refreshCoordinator = LocalSongsRefreshCoordinator(viewModelScope) { includeLocalMedia ->
+        refreshLocalSongsLibrary(
+            context = appContext,
+            database = database,
+            downloadUtil = downloadUtil,
+            includeLocalMedia = includeLocalMedia,
+        )
+    }
+    val isRefreshing: StateFlow<Boolean> = refreshCoordinator.isRefreshing
+    internal val refreshResults = refreshCoordinator.results
+
+    fun refreshLocalSongs(includeLocalMedia: Boolean = true) {
+        refreshCoordinator.refresh(includeLocalMedia)
+    }
 
     private fun getLibrarySongs(context: Context, database: MusicDatabase): StateFlow<List<Song>?> {
 

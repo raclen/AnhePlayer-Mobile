@@ -302,6 +302,7 @@ fun LibraryScreen(
             LibraryFilter.SONGS ->
                 LibrarySongsScreen(
                     navController,
+                    scrollBehavior = scrollBehavior,
                     libraryFilterContent = filterContent
                 )
 
