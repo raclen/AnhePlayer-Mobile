@@ -75,6 +75,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.SessionToken
 import com.dd3boh.outertune.MainActivity
 import com.dd3boh.outertune.R
+import com.dd3boh.outertune.cache.AppCacheManager
 import com.dd3boh.outertune.constants.AudioDecoderKey
 import com.dd3boh.outertune.constants.AudioFadeDurationMsKey
 import com.dd3boh.outertune.constants.AudioFadeEnabledKey
@@ -229,6 +230,9 @@ class MusicService : MediaLibraryService(),
     @Inject
     @PlayerCache
     lateinit var playerCache: SimpleCache
+
+    @Inject
+    lateinit var cacheManager: AppCacheManager
 
     // 本地 WMA 首播缓存：512 MiB LRU，失败或取消都不发布半成品。
     private val wmaPlaybackCache by lazy {
@@ -950,8 +954,9 @@ class MusicService : MediaLibraryService(),
             .setCacheWriteDataSinkFactory(
                 HybridCacheDataSinkFactory(playerCache) { dataSpec ->
                     val isLocal = queueBoard.value.getCurrentQueue()?.findSong(dataSpec.key ?: "")?.isLocal == true
-                    Log.d(TAG, "SONG CACHE: ${!isLocal}")
-                    !isLocal
+                    val shouldCache = !isLocal && cacheManager.isCacheEnabled()
+                    Log.d(TAG, "SONG CACHE: $shouldCache")
+                    shouldCache
                 }
             )
             .setFlags(FLAG_IGNORE_CACHE_ON_ERROR)

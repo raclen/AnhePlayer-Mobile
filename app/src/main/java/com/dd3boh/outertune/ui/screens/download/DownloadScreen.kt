@@ -271,6 +271,7 @@ fun DownloadScreen(
                             swipeEnabled = swipeEnabled,
                             showLikedIcon = true,
                             showDownloadIcon = false,
+                            showDeleteDownload = true,
                             usePlayerMenuStyle = true,
                             useCircleSelection = true,
                             thumbnailSize = thumbnailSize,

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -30,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -71,6 +73,7 @@ import com.dd3boh.outertune.ui.component.items.ListItem
 import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
 import com.dd3boh.outertune.ui.dialog.ArtistDialog
 import com.dd3boh.outertune.ui.dialog.CoverMenuDialog
+import com.dd3boh.outertune.ui.dialog.DefaultDialog
 import com.dd3boh.outertune.ui.dialog.DetailsDialog
 import com.dd3boh.outertune.ui.dialog.TextFieldDialog
 import com.dd3boh.outertune.ui.dialog.rememberDownloadQualityLauncher
@@ -96,6 +99,7 @@ fun SongMenu(
     navController: NavController,
     onDismiss: () -> Unit,
     usePlayerMenuStyle: Boolean = true,
+    showDeleteDownload: Boolean = false,
 ) {
     val context = LocalContext.current
     val database = LocalDatabase.current
@@ -135,6 +139,9 @@ fun SongMenu(
         mutableStateOf(false)
     }
     var showDeleteLocalDialog by rememberSaveable {
+        mutableStateOf(false)
+    }
+    var showDeleteDownloadDialog by rememberSaveable {
         mutableStateOf(false)
     }
 
@@ -241,7 +248,18 @@ fun SongMenu(
             }
         }
 
-        if (KugouLxDownloadAdapter.isConceptSong(mediaMetadata)) {
+        // 下载管理页使用独立的删除入口，避免与原来的“移除下载”重复。
+        if (showDeleteDownload) {
+            if (!song.song.isLocal) {
+                action(
+                    icon = Icons.Rounded.Delete,
+                    tint = { MaterialTheme.colorScheme.error },
+                    title = R.string.delete,
+                ) {
+                    showDeleteDownloadDialog = true
+                }
+            }
+        } else if (KugouLxDownloadAdapter.isConceptSong(mediaMetadata)) {
             downloadAction(
                 localDateTime = lxDownload,
                 viaLx = true,
@@ -457,6 +475,37 @@ fun SongMenu(
                 )
             },
             onDismiss = { showDeleteLocalDialog = false },
+        )
+    }
+
+    if (showDeleteDownloadDialog) {
+        DefaultDialog(
+            onDismiss = { showDeleteDownloadDialog = false },
+            title = { Text(text = stringResource(R.string.delete)) },
+            content = {
+                Text(
+                    text = stringResource(R.string.delete_download_confirm, song.song.title),
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.padding(horizontal = 18.dp),
+                )
+            },
+            buttons = {
+                TextButton(onClick = { showDeleteDownloadDialog = false }) {
+                    Text(text = stringResource(android.R.string.cancel))
+                }
+                TextButton(
+                    onClick = {
+                        showDeleteDownloadDialog = false
+                        downloadUtil.delete(originalSong.id)
+                        onDismiss()
+                    },
+                ) {
+                    Text(
+                        text = stringResource(R.string.delete),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
         )
     }
 }

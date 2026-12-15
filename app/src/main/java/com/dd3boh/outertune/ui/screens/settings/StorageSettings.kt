@@ -27,9 +27,8 @@ import androidx.navigation.NavController
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.ui.component.AdaptiveGlassScreen
 import com.dd3boh.outertune.ui.component.PreferenceGroupTitle
+import com.dd3boh.outertune.ui.screens.settings.fragments.CacheFrag
 import com.dd3boh.outertune.ui.screens.settings.fragments.DownloadsFrag
-import com.dd3boh.outertune.ui.screens.settings.fragments.ImageCacheFrag
-import com.dd3boh.outertune.ui.screens.settings.fragments.SongCacheFrag
 import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 
 
@@ -62,26 +61,14 @@ fun StorageSettings(
             }
             Spacer(modifier = Modifier.height(16.dp))
 
-
             PreferenceGroupTitle(
-                title = stringResource(R.string.song_cache)
+                title = stringResource(R.string.cache)
             )
 
             SaltGroupedCard(
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().animateContentSize()
             ) {
-                SongCacheFrag()
-            }
-            Spacer(modifier = Modifier.height(16.dp))
-
-            PreferenceGroupTitle(
-                title = stringResource(R.string.image_cache)
-            )
-
-            SaltGroupedCard(
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                ImageCacheFrag()
+                CacheFrag()
             }
         }
     }

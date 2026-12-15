@@ -48,18 +48,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import coil3.annotation.ExperimentalCoilApi
-import coil3.imageLoader
+import com.dd3boh.outertune.App
 import com.dd3boh.outertune.LocalDownloadUtil
-import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.R
+import com.dd3boh.outertune.cache.CacheQuotaPlanner
 import com.dd3boh.outertune.constants.DownloadExtraPathKey
 import com.dd3boh.outertune.constants.DownloadPathKey
-import com.dd3boh.outertune.constants.MaxImageCacheSizeKey
-import com.dd3boh.outertune.constants.MaxSongCacheSizeKey
+import com.dd3boh.outertune.constants.MaxCacheSizeKey
 import com.dd3boh.outertune.constants.ScanPathsKey
 import com.dd3boh.outertune.constants.ThumbnailCornerRadius
-import com.dd3boh.outertune.extensions.tryOrNull
 import com.dd3boh.outertune.ui.component.PreferenceEntry
 import com.dd3boh.outertune.ui.screens.settings.SettingsChevron
 import com.dd3boh.outertune.ui.screens.settings.SettingsListPreference
@@ -589,20 +586,20 @@ fun ColumnScope.DownloadsFrag() {
 }
 
 @Composable
-fun ColumnScope.SongCacheFrag() {
+fun ColumnScope.CacheFrag() {
     val coroutineScope = rememberCoroutineScope()
-    val playerCache = LocalPlayerConnection.current?.service?.playerCache ?: return
+    val cacheManager = remember { App.instance.cacheManager }
+    val usage by cacheManager.usageFlow.collectAsState()
 
-    val (maxSongCacheSize, onMaxSongCacheSizeChange) = rememberPreference(key = MaxSongCacheSizeKey, defaultValue = 0)
+    val (maxCacheSize, onMaxCacheSizeChange) = rememberPreference(
+        key = MaxCacheSizeKey,
+        defaultValue = CacheQuotaPlanner.DEFAULT_CACHE_SIZE_MB
+    )
 
-    var playerCacheSize by remember {
-        mutableLongStateOf(tryOrNull { playerCache.cacheSpace } ?: 0)
-    }
-
-    LaunchedEffect(playerCache) {
+    LaunchedEffect(cacheManager) {
         while (isActive) {
-            delay(2000)
-            playerCacheSize = tryOrNull { playerCache.cacheSpace } ?: 0
+            cacheManager.refreshUsage()
+            delay(500)
         }
     }
 
@@ -610,17 +607,18 @@ fun ColumnScope.SongCacheFrag() {
         mutableStateOf(false)
     }
 
-    Spacer(modifier = Modifier.height(16.dp))
-    if (maxSongCacheSize != 0) {
-        if (maxSongCacheSize == -1) {
+    if (maxCacheSize != CacheQuotaPlanner.CACHE_OFF_MB) {
+        Spacer(modifier = Modifier.height(16.dp))
+        if (maxCacheSize == CacheQuotaPlanner.CACHE_UNLIMITED_MB) {
             Text(
-                text = stringResource(R.string.size_used, formatFileSize(playerCacheSize)),
+                text = stringResource(R.string.size_used, formatFileSize(usage.totalBytes)),
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
             )
         } else {
+            val maxBytes = maxCacheSize * CacheQuotaPlanner.MB_TO_BYTES
             LinearProgressIndicator(
-                progress = { (playerCacheSize.toFloat() / (maxSongCacheSize * 1024 * 1024L)).coerceIn(0f, 1f) },
+                progress = { (usage.totalBytes.toFloat() / maxBytes).coerceIn(0f, 1f) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 6.dp)
@@ -629,154 +627,47 @@ fun ColumnScope.SongCacheFrag() {
             Text(
                 text = stringResource(
                     R.string.size_used,
-                    "${formatFileSize(playerCacheSize)} / ${formatFileSize(maxSongCacheSize * 1024 * 1024L)}"
+                    "${formatFileSize(usage.totalBytes)} / ${formatFileSize(maxBytes)}"
                 ),
                 style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
             )
         }
-    }
-
-    SettingsListPreference(
-        title = { Text(stringResource(R.string.max_cache_size)) },
-        selectedValue = maxSongCacheSize,
-        values = listOf(0, 128, 256, 512, 1024, 2048, 4096, 8192, -1),
-        valueText = {
-            when (it) {
-                0 -> stringResource(androidx.compose.ui.R.string.state_off)
-                -1 -> stringResource(R.string.unlimited)
-                else -> formatFileSize(it * 1024 * 1024L)
-            }
-        },
-        onValueSelected = onMaxSongCacheSizeChange
-    )
-    InfoLabel(stringResource(R.string.restart_to_apply_changes))
-
-    PreferenceEntry(
-        title = {
-            Text(
-                text = stringResource(R.string.clear_song_cache),
-                color = MaterialTheme.colorScheme.error,
-            )
-        },
-        onClick = {
-            showClearConfirmDialog = true
-        },
-    )
-
-
-    /**
-     * ---------------------------
-     * Dialogs
-     * ---------------------------
-     */
-    if (showClearConfirmDialog) {
-        DefaultDialog(
-            onDismiss = { showClearConfirmDialog = false },
-            content = {
-                Text(
-                    text = stringResource(R.string.clear_song_cache_confirm),
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.padding(horizontal = 18.dp)
-                )
-            },
-            buttons = {
-                TextButton(
-                    onClick = { showClearConfirmDialog = false }
-                ) {
-                    Text(text = stringResource(android.R.string.cancel))
-                }
-
-                TextButton(
-                    onClick = {
-                        showClearConfirmDialog = false
-                        coroutineScope.launch(Dispatchers.IO) {
-                            playerCache.keys.forEach { key ->
-                                playerCache.removeResource(key)
-                            }
-                        }
-                    }
-                ) {
-                    Text(text = stringResource(android.R.string.ok))
-                }
-            }
-        )
-    }
-}
-
-@OptIn(ExperimentalCoilApi::class)
-@Composable
-fun ColumnScope.ImageCacheFrag() {
-    val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
-    val imageDiskCache = context.imageLoader.diskCache ?: return
-
-    val (maxImageCacheSize, onMaxImageCacheSizeChange) = rememberPreference(
-        key = MaxImageCacheSizeKey,
-        defaultValue = 512
-    )
-
-    var imageCacheSize by remember {
-        mutableLongStateOf(imageDiskCache.size)
-    }
-
-    LaunchedEffect(imageDiskCache) {
-        while (isActive) {
-            delay(500)
-            imageCacheSize = imageDiskCache.size
-        }
-    }
-
-    // clear caches when turning off
-    LaunchedEffect(maxImageCacheSize) {
-        if (maxImageCacheSize == 0) {
-            coroutineScope.launch(Dispatchers.IO) {
-                imageDiskCache.clear()
-            }
-        }
-    }
-
-    var showClearConfirmDialog by remember {
-        mutableStateOf(false)
-    }
-
-    if (maxImageCacheSize > 0) {
-        Spacer(modifier = Modifier.height(16.dp))
-        LinearProgressIndicator(
-            progress = { (imageCacheSize.toFloat() / imageDiskCache.maxSize).coerceIn(0f, 1f) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp)
-        )
 
         Text(
             text = stringResource(
-                R.string.size_used,
-                "${formatFileSize(imageCacheSize)} / ${formatFileSize(imageDiskCache.maxSize)}"
+                R.string.cache_usage_breakdown,
+                formatFileSize(usage.songBytes),
+                formatFileSize(usage.imageBytes)
             ),
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
         )
     }
 
     SettingsListPreference(
         title = { Text(stringResource(R.string.max_cache_size)) },
-        selectedValue = maxImageCacheSize,
-        values = listOf(0, 128, 256, 512, 1024, 2048, 4096, 8192),
+        selectedValue = maxCacheSize,
+        values = CacheQuotaPlanner.CACHE_SIZE_PRESETS_MB,
         valueText = {
             when (it) {
-                0 -> stringResource(androidx.compose.ui.R.string.state_off)
-                else -> formatFileSize(it * 1024 * 1024L)
+                CacheQuotaPlanner.CACHE_OFF_MB -> stringResource(androidx.compose.ui.R.string.state_off)
+                CacheQuotaPlanner.CACHE_UNLIMITED_MB -> stringResource(R.string.unlimited)
+                else -> formatFileSize(it * CacheQuotaPlanner.MB_TO_BYTES)
             }
         },
-        onValueSelected = onMaxImageCacheSizeChange
+        onValueSelected = { newValue ->
+            onMaxCacheSizeChange(newValue)
+            cacheManager.updateMaxCacheSize(newValue)
+        }
     )
-    InfoLabel(stringResource(R.string.restart_to_apply_changes))
+    InfoLabel(stringResource(R.string.cache_auto_clean_hint))
 
     PreferenceEntry(
         title = {
             Text(
-                text = stringResource(R.string.clear_image_cache),
+                text = stringResource(R.string.clear_cache),
                 color = MaterialTheme.colorScheme.error,
             )
         },
@@ -785,18 +676,12 @@ fun ColumnScope.ImageCacheFrag() {
         },
     )
 
-
-    /**
-     * ---------------------------
-     * Dialogs
-     * ---------------------------
-     */
     if (showClearConfirmDialog) {
         DefaultDialog(
             onDismiss = { showClearConfirmDialog = false },
             content = {
                 Text(
-                    text = stringResource(R.string.clear_image_cache_confirm),
+                    text = stringResource(R.string.clear_cache_confirm),
                     style = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.padding(horizontal = 18.dp)
                 )
@@ -812,7 +697,7 @@ fun ColumnScope.ImageCacheFrag() {
                     onClick = {
                         showClearConfirmDialog = false
                         coroutineScope.launch(Dispatchers.IO) {
-                            imageDiskCache.clear()
+                            cacheManager.clearAllCaches()
                         }
                     }
                 ) {

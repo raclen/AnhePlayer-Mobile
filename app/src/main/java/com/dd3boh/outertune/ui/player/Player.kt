@@ -102,6 +102,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -158,6 +159,8 @@ import com.dd3boh.outertune.constants.DarkMode
 import com.dd3boh.outertune.constants.DarkModeKey
 import com.dd3boh.outertune.constants.ImmersivePlayerKey
 import com.dd3boh.outertune.constants.ListThumbnailSize
+import com.dd3boh.outertune.constants.ListItemHeight
+import com.dd3boh.outertune.constants.LockQueueKey
 import com.dd3boh.outertune.constants.LyricClickable
 import com.dd3boh.outertune.constants.LyricFontSizeKey
 import com.dd3boh.outertune.constants.LyricsPosition
@@ -172,6 +175,7 @@ import com.dd3boh.outertune.constants.ShowLyricsKey
 import com.dd3boh.outertune.constants.SwipeToSkipKey
 import com.dd3boh.outertune.constants.ThumbnailCornerRadius
 import com.dd3boh.outertune.extensions.isPowerSaver
+import com.dd3boh.outertune.extensions.move
 import com.dd3boh.outertune.extensions.metadata
 import com.dd3boh.outertune.extensions.supportsWideScreen
 import com.dd3boh.outertune.extensions.togglePlayPause
@@ -196,6 +200,7 @@ import com.dd3boh.outertune.ui.component.rememberBottomSheetState
 import com.dd3boh.outertune.ui.component.rememberPlayerPosition
 import com.dd3boh.outertune.ui.component.showLyricsMenu
 import com.dd3boh.outertune.ui.component.toLyricsDisplay
+import com.dd3boh.outertune.ui.dialog.QueueHistoryDialog
 import com.dd3boh.outertune.ui.menu.PlayerMenu
 import com.dd3boh.outertune.ui.menu.SleepTimerDialog
 import androidx.compose.ui.graphics.luminance
@@ -225,6 +230,8 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyListState
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -977,6 +984,8 @@ private fun LandscapeRightPane(
     val menuState = LocalMenuState.current
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
+    val shuffleModeEnabled by playerConnection.shuffleModeEnabled.collectAsState()
+    val repeatMode by playerConnection.repeatMode.collectAsState()
 
     val lyricsTextPosition by rememberEnumPreference(LyricsTextPositionKey, LyricsPosition.CENTER)
     val lyricsFontSize by rememberPreference(LyricFontSizeKey, DEFAULT_LYRIC_FONT_SIZE)
@@ -1088,17 +1097,61 @@ private fun LandscapeRightPane(
                 }
             } else {
                 var showClearConfirm by remember { mutableStateOf(false) }
-                val queueItems = remember(queueWindows, fallbackQueue) {
+                var showQueueHistory by remember { mutableStateOf(false) }
+                var lockQueue by rememberPreference(LockQueueKey, defaultValue = false)
+                val queueItems = remember { mutableStateListOf<QueueSongRow>() }
+                var dragInfo by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+                var dragOriginalRows by remember { mutableStateOf<List<QueueSongRow>?>(null) }
+                LaunchedEffect(queueWindows, fallbackQueue?.id, queueBoard.removalRevision) {
+                    queueItems.clear()
                     if (queueWindows.isNotEmpty()) {
-                        queueWindowRows.update(queueWindows).map { row ->
-                            Triple(row.key, row.windowIndex, row.song)
-                        }
+                        queueItems.addAll(queueWindowRows.update(queueWindows))
                     } else {
-                        fallbackQueue?.getCurrentQueueShuffled().orEmpty().mapIndexed { idx, meta ->
-                            Triple("snapshot_$idx", idx, meta)
+                        queueItems.addAll(
+                            fallbackQueue?.getCurrentQueueShuffled().orEmpty().mapIndexed { index, song ->
+                                QueueSongRow("snapshot_${fallbackQueue?.id}:$index", song, index)
+                            }
+                        )
+                    }
+                }
+                val reorderableState = rememberReorderableLazyListState(
+                    lazyListState = queueListState,
+                    scrollThresholdPadding = WindowInsets.systemBars.add(
+                        WindowInsets(top = ListItemHeight, bottom = ListItemHeight)
+                    ).asPaddingValues(),
+                ) { from, to ->
+                    val fromIndex = queueItems.indexOfFirst { it.key == from.key }
+                    val toIndex = queueItems.indexOfFirst { it.key == to.key }
+                    if (fromIndex !in queueItems.indices || toIndex !in queueItems.indices) {
+                        return@rememberReorderableLazyListState
+                    }
+                    if (dragInfo == null) dragOriginalRows = queueItems.toList()
+                    val initialIndex = dragInfo?.first ?: fromIndex
+                    dragInfo = initialIndex to toIndex
+                    queueItems.move(fromIndex, toIndex)
+                }
+                LaunchedEffect(reorderableState.isAnyItemDragging) {
+                    if (!reorderableState.isAnyItemDragging) {
+                        dragInfo?.let { (from, to) ->
+                            val originalRows = dragOriginalRows
+                            dragInfo = null
+                            dragOriginalRows = null
+                            if (from != to) {
+                                if (queueBoard.moveSong(from, to)) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                } else if (originalRows != null) {
+                                    queueItems.clear()
+                                    queueItems.addAll(originalRows)
+                                }
+                            }
                         }
                     }
                 }
+                val queuePlayMode = PlayMode.from(shuffleModeEnabled, repeatMode)
+                val activeQueueKey = dragOriginalRows?.getOrNull(activeIndex)?.key
+                    ?: queueItems.firstOrNull { it.windowIndex == activeIndex }?.key
+                val activeQueueDisplayIndex = activeQueueKey?.let { key -> queueItems.indexOfFirst { it.key == key } }
+                    ?.takeIf { it in queueItems.indices } ?: activeIndex
 
                 if (showClearConfirm) {
                     com.dd3boh.outertune.ui.dialog.DefaultDialog(
@@ -1130,20 +1183,30 @@ private fun LandscapeRightPane(
                         )
                     }
                 }
+                if (showQueueHistory) QueueHistoryDialog(onDismiss = { showQueueHistory = false })
 
                 Column(modifier = Modifier.fillMaxSize()) {
                     QueueHeaderBar(
-                        activeIndex = activeIndex,
+                        activeIndex = activeQueueDisplayIndex,
                         totalCount = queueItems.size,
+                        queueTitle = queueBoard.getCurrentQueue()?.title.orEmpty(),
+                        playMode = queuePlayMode,
                         contentColor = onBackgroundColor,
                         onLocateActive = {
-                            if (activeIndex in queueItems.indices) {
+                            if (activeQueueDisplayIndex in queueItems.indices) {
                                 coroutineScope.launch {
-                                    queueListState.animateScrollToItem(activeIndex)
+                                    queueListState.animateScrollToItem(activeQueueDisplayIndex)
                                 }
                             }
                         },
                         onClearClick = { showClearConfirm = true },
+                        onHistoryClick = { showQueueHistory = true },
+                        onPlayModeClick = {
+                            queuePlayMode.next().applyTo(playerConnection)
+                            haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        },
+                        isQueueLocked = lockQueue,
+                        onQueueLockClick = { lockQueue = !lockQueue },
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                     )
 
@@ -1175,42 +1238,53 @@ private fun LandscapeRightPane(
                             ) {
                                 itemsIndexed(
                                     items = queueItems,
-                                    key = { _, (key, _, _) -> key }
-                                ) { _, (_, queueIndex, itemMeta) ->
-                                    val isCurrent = queueIndex == activeIndex
-                                    QueueTrackRow(
-                                        song = itemMeta,
-                                        isActive = isCurrent,
-                                        darkSurface = useDarkTheme,
-                                        contentColor = onBackgroundColor,
-                                        onClick = {
-                                            if (queueWindows.isNotEmpty()) {
-                                                if (isCurrent) {
-                                                    playerConnection.player.togglePlayPause()
-                                                } else {
+                                    key = { _, row -> row.key }
+                                ) { _, row ->
+                                    val isCurrent = row.key == activeQueueKey
+                                    val canReorder = !lockQueue && fallbackQueue == null &&
+                                        queueItems.size == queueWindows.size
+                                    ReorderableItem(
+                                        state = reorderableState,
+                                        key = row.key,
+                                        enabled = canReorder,
+                                    ) {
+                                        QueueTrackRow(
+                                            song = row.song,
+                                            isActive = isCurrent,
+                                            darkSurface = useDarkTheme,
+                                            contentColor = onBackgroundColor,
+                                            onClick = {
+                                                val queueIndex = row.windowIndex
+                                                if (queueWindows.isNotEmpty()) {
+                                                    if (isCurrent) {
+                                                        playerConnection.player.togglePlayPause()
+                                                    } else {
+                                                        playerConnection.player.seekToDefaultPosition(queueIndex)
+                                                        playerConnection.player.play()
+                                                    }
+                                                } else if (fallbackQueue != null) {
+                                                    queueBoard.setCurrQueue(fallbackQueue, true)
                                                     playerConnection.player.seekToDefaultPosition(queueIndex)
-                                                    playerConnection.player.play()
+                                                    playerConnection.player.prepare()
+                                                    playerConnection.player.playWhenReady = true
                                                 }
-                                            } else if (fallbackQueue != null) {
-                                                queueBoard.setCurrQueue(fallbackQueue, true)
-                                                playerConnection.player.seekToDefaultPosition(queueIndex)
-                                                playerConnection.player.prepare()
-                                                playerConnection.player.playWhenReady = true
-                                            }
-                                        },
-                                        onRemove = {
-                                            if (queueWindows.isNotEmpty()) {
-                                                if (queueBoard.removeCurrentQueueSong(queueIndex)) {
-                                                    playerConnection.player.removeMediaItem(queueIndex)
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            },
+                                            onRemove = {
+                                                val queueIndex = row.windowIndex
+                                                if (queueWindows.isNotEmpty()) {
+                                                    if (queueBoard.removeCurrentQueueSong(queueIndex)) {
+                                                        playerConnection.player.removeMediaItem(queueIndex)
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    }
+                                                } else if (fallbackQueue != null) {
+                                                    if (queueBoard.removeSong(fallbackQueue, queueIndex)) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    }
                                                 }
-                                            } else if (fallbackQueue != null) {
-                                                if (queueBoard.removeSong(fallbackQueue, queueIndex)) {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                }
-                                            }
-                                        },
-                                    )
+                                            },
+                                            dragHandleModifier = if (canReorder) Modifier.draggableHandle() else null,
+                                        )
+                                    }
                                 }
                             }
                             LazyColumnScrollbar(state = queueListState)

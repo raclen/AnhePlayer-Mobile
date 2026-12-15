@@ -3,14 +3,10 @@ package com.dd3boh.outertune.di
 import android.content.Context
 import androidx.media3.database.DatabaseProvider
 import androidx.media3.database.StandaloneDatabaseProvider
-import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
-import androidx.media3.datasource.cache.NoOpCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
-import com.dd3boh.outertune.constants.MaxSongCacheSizeKey
+import com.dd3boh.outertune.cache.AppCacheManager
 import com.dd3boh.outertune.db.InternalDatabase
 import com.dd3boh.outertune.db.MusicDatabase
-import com.dd3boh.outertune.utils.dataStore
-import com.dd3boh.outertune.utils.get
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -32,6 +28,13 @@ object AppModule {
     fun provideDatabaseProvider(@ApplicationContext context: Context): DatabaseProvider =
         StandaloneDatabaseProvider(context)
 
+    @Singleton
+    @Provides
+    fun provideAppCacheManager(
+        @ApplicationContext context: Context,
+        databaseProvider: DatabaseProvider,
+    ): AppCacheManager = AppCacheManager(context, databaseProvider)
+
     @Qualifier
     @Retention(AnnotationRetention.BINARY)
     annotation class PlayerCache
@@ -39,19 +42,6 @@ object AppModule {
     @Singleton
     @Provides
     @PlayerCache
-    fun providePlayerCache(@ApplicationContext context: Context, databaseProvider: DatabaseProvider): SimpleCache {
-        val constructor = {
-            SimpleCache(
-                context.filesDir.resolve("exoplayer"),
-                when (val cacheSize = context.dataStore[MaxSongCacheSizeKey] ?: 0) {
-                    -1 -> NoOpCacheEvictor()
-                    else -> LeastRecentlyUsedCacheEvictor(cacheSize * 1024 * 1024L)
-                },
-                databaseProvider
-            )
-        }
-        constructor().release()
-        return constructor()
-    }
+    fun providePlayerCache(cacheManager: AppCacheManager): SimpleCache = cacheManager.playerCache
 
 }

@@ -797,6 +797,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                 add(MediaStore.Audio.Media.BITRATE)
                 if (SdkExtensions.getExtensionVersion(Build.VERSION_CODES.TIRAMISU) >= 15) {
                     add(MediaStore.Audio.Media.BITS_PER_SAMPLE)
+                    add(MediaStore.Audio.Media.SAMPLERATE)
                 }
                 add(MediaStore.Audio.Media.GENRE)
                 add(MediaStore.Audio.Media.CD_TRACK_NUMBER)
@@ -841,6 +842,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
 
             var bitrateColumn: Int? = null
             var bitsPerSampleColumn: Int? = null
+            var sampleRateColumn: Int? = null
             var genreColumn: Int? = null
             var trackNumberColumn: Int? = null
             var discNumberColumn: Int? = null
@@ -849,6 +851,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                 bitrateColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.BITRATE)
                 if (SdkExtensions.getExtensionVersion(Build.VERSION_CODES.TIRAMISU) >= 15) {
                     bitsPerSampleColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.BITS_PER_SAMPLE)
+                    sampleRateColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SAMPLERATE)
                 }
                 genreColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.GENRE)
                 trackNumberColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.CD_TRACK_NUMBER)
@@ -902,6 +905,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                 // extra stream info
                 var bitrate: Int? = null
                 var bitsPerSample: Int? = null
+                var sampleRate: Int? = null
                 var genre: String? = null
                 var trackNumber: Int? = null
                 var discNumber: Int? = null
@@ -909,6 +913,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                     bitrate = cursor.getInt(bitrateColumn!!)
                     if (SdkExtensions.getExtensionVersion(Build.VERSION_CODES.TIRAMISU) >= 15) {
                         bitsPerSample = cursor.getInt(bitsPerSampleColumn!!)
+                        sampleRate = cursor.getInt(sampleRateColumn!!)
                     }
                     genre = cursor.getString(genreColumn!!)
                     trackNumber = cursor.getInt(trackNumberColumn!!).takeIf { it > 0 }
@@ -1007,7 +1012,8 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                             mimeType = mime,
                             codecs = mime.substringAfter('/'),
                             bitrate = bitrate ?: -1,
-                            sampleRate = bitsPerSample,
+                            sampleRate = sampleRate,
+                            bitsPerSample = bitsPerSample,
                             contentLength = sizeBytes,
                             loudnessDb = null,
                         )

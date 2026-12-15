@@ -70,6 +70,7 @@
     <string name="action_download">下载</string>
     <string name="downloading">正在下载</string>
     <string name="remove_download">移除下载</string>
+    <string name="delete_download_confirm">Delete the offline file for “%1$s”? Only the offline file and download record will be removed. The song, favorites, and playlists will remain.</string>
     <string name="import_playlist">导入播放列表</string>
     <string name="import_online_playlist">导入歌单</string>
     <string name="import_playlist_hint">粘贴歌单分享链接、文本或纯 ID</string>
@@ -218,6 +219,10 @@
     <string name="clear_image_cache">清除图像缓存</string>
     <string name="max_song_cache_size">歌曲缓存大小</string>
     <string name="clear_song_cache">清除歌曲缓存</string>
+    <string name="clear_cache">清除缓存</string>
+    <string name="clear_cache_confirm">确定要清除所有缓存吗？这将删除已缓存的歌曲和图像。</string>
+    <string name="cache_auto_clean_hint">超出最大缓存大小时将自动清理最早的缓存</string>
+    <string name="cache_usage_breakdown">歌曲缓存 %1$s · 图像缓存 %2$s</string>
     <string name="size_used">已使用 %s</string>
     <string name="privacy">隐私</string>
     <string name="pause_listen_history">暂停听歌历史</string>
@@ -257,6 +262,9 @@
     <string name="big">大</string>
     <string name="not_logged_in">未登录</string>
     <string name="queue">播放队列</string>
+    <string name="queue_order_locked">已锁定队列排序，点击解锁</string>
+    <string name="queue_order_unlocked">队列排序已解锁，点击锁定</string>
+    <string name="queue_reorder_handle">拖动调整歌曲顺序</string>
     <string name="hide_explicit">隐藏不适宜内容</string>
     <string name="enable_lrclib">使用 LrcLib 提供歌词</string>
     <string name="save_to_local">保存到本地</string>

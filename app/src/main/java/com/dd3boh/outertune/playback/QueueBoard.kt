@@ -463,47 +463,41 @@ class QueueBoard(
     }
 
 
-    /**
-     * Move a song in the current queue
-     *
-     * @param fromIndex Song to move
-     * @param toIndex Destination
-     * @param currentMediaItemIndex Index of now playing song
-     *
-     * @return New current position tracker
-     */
-    fun moveSong(fromIndex: Int, toIndex: Int) =
-        getCurrentQueue()?.let { moveSong(it, fromIndex, toIndex) }
+    /** 按播放列表显示顺序移动歌曲，并同步已加载的播放器时间线。 */
+    fun moveSong(fromIndex: Int, toIndex: Int): Boolean =
+        getCurrentQueue()?.let { moveSong(it, fromIndex, toIndex) } ?: false
 
-    /**
-     * Move a song, given a queue.
-     *
-     * @param queue Queue to operate on
-     * @param fromIndex Song to move
-     * @param toIndex Destination
-     *
-     * @return New current position tracker
-     */
+    /** 在指定队列中移动歌曲；fromIndex 和 toIndex 均使用当前显示顺序。 */
     private fun moveSong(
         queue: MultiQueueObject,
         fromIndex: Int,
         toIndex: Int,
-    ): Int {
+    ): Boolean {
         val items = queue.getCurrentQueueShuffled()
-        var newQueuePos = queue.getQueuePosShuffled()
-        val currentMediaItemIndex = player.player.currentMediaItemIndex
+        if (fromIndex !in items.indices || toIndex !in items.indices || fromIndex == toIndex) return false
+        if (queue.shuffled && items.map { it.shuffleIndex }.sorted() != items.indices.toList()) return false
 
-        // update current position only if the move will affect it
-        if (currentMediaItemIndex >= min(fromIndex, toIndex) && currentMediaItemIndex <= max(fromIndex, toIndex)) {
-            if (fromIndex == currentMediaItemIndex) {
+        val currentMediaItemIndex = player.player.currentMediaItemIndex
+        val playerQueueLoaded = getCurrentQueue() === queue && player.player.mediaItemCount == items.size
+        val currentDisplayIndex = if (playerQueueLoaded && currentMediaItemIndex in items.indices) {
+            currentMediaItemIndex
+        } else {
+            queue.getQueuePosShuffled()
+        }
+        if (currentDisplayIndex !in items.indices) return false
+        var newQueuePos = currentDisplayIndex
+
+        // 更新当前曲在显示顺序中的位置；底层队列或随机序号都按条目位置保留重复歌曲。
+        if (currentDisplayIndex >= min(fromIndex, toIndex) && currentDisplayIndex <= max(fromIndex, toIndex)) {
+            if (fromIndex == currentDisplayIndex) {
                 newQueuePos = toIndex
-            } else if (currentMediaItemIndex == toIndex) {
-                if (currentMediaItemIndex < fromIndex) {
+            } else if (currentDisplayIndex == toIndex) {
+                if (currentDisplayIndex < fromIndex) {
                     newQueuePos++
                 } else {
                     newQueuePos--
                 }
-            } else if (toIndex > currentMediaItemIndex) {
+            } else if (toIndex > currentDisplayIndex) {
                 newQueuePos--
             } else {
                 newQueuePos++
@@ -513,12 +507,15 @@ class QueueBoard(
         items.move(fromIndex, toIndex)
         items.fastForEachIndexed { index, song -> song.shuffleIndex = index }
         queue.setCurrentQueuePos(newQueuePos)
+        if (playerQueueLoaded) {
+            player.player.moveMediaItem(fromIndex, toIndex)
+        }
 
         saveQueueSongs(queue)
 
         if (QUEUE_DEBUG)
-            Log.d(TAG, "Moved item from $currentMediaItemIndex to ${queue.queuePos}")
-        return queue.queuePos
+            Log.d(TAG, "Moved item from $currentDisplayIndex to $toIndex; current=${queue.getQueuePosShuffled()}")
+        return true
     }
 
 

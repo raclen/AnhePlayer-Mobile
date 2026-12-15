@@ -24,6 +24,8 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -41,7 +43,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import coil3.compose.AsyncImage
 import com.dd3boh.outertune.BuildConfig
@@ -53,6 +57,7 @@ import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.GridThumbnailHeight
 import com.dd3boh.outertune.constants.ListThumbnailSize
 import com.dd3boh.outertune.constants.ThumbnailCornerRadius
+import com.dd3boh.outertune.db.entities.FormatEntity
 import com.dd3boh.outertune.db.entities.Playlist
 import com.dd3boh.outertune.db.entities.PlaylistSong
 import com.dd3boh.outertune.db.entities.Song
@@ -71,6 +76,7 @@ import com.dd3boh.outertune.utils.makeTimeString
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -95,6 +101,7 @@ fun SongListItem(
     showLikedIcon: Boolean = true,
     showInLibraryIcon: Boolean = true,
     showDownloadIcon: Boolean = true,
+    showDeleteDownload: Boolean = false,
     usePlayerMenuStyle: Boolean = true,
     useCircleSelection: Boolean = false,
 
@@ -104,9 +111,14 @@ fun SongListItem(
     trailingBadge: @Composable RowScope.() -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val database = LocalDatabase.current
     val menuState = LocalMenuState.current
     val haptic = LocalHapticFeedback.current
     val playerConnection = LocalPlayerConnection.current ?: return
+    val audioFormatFlow = remember(song.song.id, song.song.isLocal, database) {
+        if (song.song.isLocal) database.format(song.song.id) else flowOf(null)
+    }
+    val audioFormat by audioFormatFlow.collectAsState(initial = null)
 
     val listItem: @Composable () -> Unit = {
         ListItem(
@@ -120,8 +132,8 @@ fun SongListItem(
                 if (showLikedIcon && song.song.liked) {
                     Icon.Favorite()
                 }
-                if (showInLibraryIcon && song.song.isLocal) {
-                    Icon.FolderCopy()
+                if (song.song.isLocal) {
+                    audioFormat?.localQualityBadge()?.let { AudioQualityBadge(it) }
                 } else if (showInLibraryIcon && song.song.inLibrary != null) {
                     Icon.Library()
                 }
@@ -167,6 +179,7 @@ fun SongListItem(
                                         navController = navController,
                                         onDismiss = menuState::dismiss,
                                         usePlayerMenuStyle = usePlayerMenuStyle,
+                                        showDeleteDownload = showDeleteDownload,
                                     )
                                 }
                             }
@@ -213,6 +226,7 @@ fun SongListItem(
                                 navController = navController,
                                 onDismiss = menuState::dismiss,
                                 usePlayerMenuStyle = usePlayerMenuStyle,
+                                showDeleteDownload = showDeleteDownload,
                             )
                         }
                     } else if (!inSelectMode) {
@@ -230,6 +244,42 @@ fun SongListItem(
         snackbarHostState = snackbarHostState,
         swipeEnabled = swipeEnabled
     )
+}
+
+private fun FormatEntity.localQualityBadge(): String? {
+    val codec = codecs.lowercase().trim()
+    val lossless = codec in setOf("flac", "alac", "ape", "wav", "aiff", "aif", "wavpack", "wv", "trueaudio", "tta", "wma9lossless") ||
+        codec.startsWith("pcm") || mimeType.lowercase() in setOf(
+            "audio/flac", "audio/x-flac", "audio/wav", "audio/x-wav", "audio/aiff", "audio/x-aiff",
+            "audio/ape", "audio/x-ape", "audio/wavpack", "audio/x-wavpack", "audio/raw",
+        )
+    // 兼容旧系统扫描把位深存进采样率的记录，不把 16/24/32 当作 Hz。
+    val bitDepth = bitsPerSample?.takeIf { it > 0 } ?: sampleRate?.takeIf { it in 1..64 }
+    val highResolution = bitDepth?.let { it >= 24 } == true || sampleRate?.let { it > 48_000 } == true
+    return when {
+        codec in setOf("dsf", "dsdiff", "dsd") -> "HR"
+        lossless && highResolution -> "HR"
+        lossless -> "SQ"
+        bitrate >= 320_000 -> "HQ"
+        else -> null
+    }
+}
+
+@Composable
+private fun AudioQualityBadge(label: String) {
+    Surface(
+        shape = RoundedCornerShape(4.dp),
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+            fontSize = 9.sp,
+            lineHeight = 11.sp,
+            fontWeight = FontWeight.Bold,
+        )
+    }
 }
 
 @Composable
