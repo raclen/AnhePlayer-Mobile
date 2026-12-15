@@ -19,7 +19,6 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -69,11 +68,12 @@ internal object AudioFadeMath {
  */
 @OptIn(UnstableApi::class)
 internal class AudioFadeController(
-    private val exoPlayer: ExoPlayer,
+    private val exoPlayer: Player,
     private val scope: CoroutineScope,
     initialEnabled: Boolean = AudioFadeMath.DEFAULT_ENABLED,
     initialDurationMs: Int = AudioFadeMath.DEFAULT_DURATION_MS,
     initialBaseVolume: Float = 1f,
+    private val elapsedRealtimeMs: () -> Long = { SystemClock.elapsedRealtime() },
 ) {
     private var fadeEnabled: Boolean = initialEnabled
     private var fadeDurationMs: Int = AudioFadeMath.sanitizeDurationMs(initialDurationMs)
@@ -83,6 +83,7 @@ internal class AudioFadeController(
 
     private var fadeJob: Job? = null
     private var pendingSkipAction: (() -> Unit)? = null
+    private var pendingSkipIsRelative: Boolean = false
 
     private var emittedPausedForFadeOut: Boolean = false
     private var suppressPendingIsPlayingFalse: Boolean = false
@@ -112,7 +113,8 @@ internal class AudioFadeController(
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
                 fadeEnabled &&
                 exoPlayer.playWhenReady &&
-                !emittedPausedForFadeOut
+                !emittedPausedForFadeOut &&
+                pendingSkipAction == null
             ) {
                 cancelFadeJobOnly()
                 setFadeMultiplier(0f)
@@ -191,18 +193,20 @@ internal class AudioFadeController(
                 cancelFadeJobOnly()
             }
             if (!playWhenReady) {
-                pendingSkipAction = null
+                clearPendingSkip()
                 cancelFadeJobOnly()
                 pendingFadeIn = fadeEnabled
                 setFadeMultiplier(if (fadeEnabled) 0f else 1f)
             } else if (fadeEnabled) {
                 suppressPendingIsPlayingFalse = false
-                if (exoPlayer.isPlaying && pendingFadeIn) {
-                    pendingFadeIn = false
-                    startFadeIn(fromCurrent = true)
-                } else if (!exoPlayer.isPlaying && fadeJob?.isActive != true) {
-                    pendingFadeIn = true
-                    setFadeMultiplier(0f)
+                if (pendingSkipAction == null) {
+                    if (exoPlayer.isPlaying && pendingFadeIn) {
+                        pendingFadeIn = false
+                        startFadeIn(fromCurrent = true)
+                    } else if (!exoPlayer.isPlaying && fadeJob?.isActive != true) {
+                        pendingFadeIn = true
+                        setFadeMultiplier(0f)
+                    }
                 }
             } else {
                 suppressPendingIsPlayingFalse = false
@@ -222,7 +226,9 @@ internal class AudioFadeController(
             }
             suppressPendingIsPlayingFalse = false
             if (isPlaying) {
-                if (fadeEnabled && pendingFadeIn) {
+                if (fadeEnabled && pendingSkipAction == null &&
+                    (pendingFadeIn || (fadeJob?.isActive != true && fadeMultiplier < 0.999f))
+                ) {
                     pendingFadeIn = false
                     startFadeIn(fromCurrent = true)
                 } else if (!fadeEnabled) {
@@ -357,39 +363,82 @@ internal class AudioFadeController(
         }
 
         override fun seekToNext() {
-            performTrackTransition { exoPlayer.seekToNext() }
+            performTrackTransition(isRelative = true) { exoPlayer.seekToNext() }
         }
 
         override fun seekToNextMediaItem() {
-            performTrackTransition { exoPlayer.seekToNextMediaItem() }
+            performTrackTransition(isRelative = true) { exoPlayer.seekToNextMediaItem() }
         }
 
         override fun seekToPrevious() {
-            performTrackTransition { exoPlayer.seekToPrevious() }
+            performTrackTransition(isRelative = true) { exoPlayer.seekToPrevious() }
         }
 
         override fun seekToPreviousMediaItem() {
-            performTrackTransition { exoPlayer.seekToPreviousMediaItem() }
+            performTrackTransition(isRelative = true) { exoPlayer.seekToPreviousMediaItem() }
         }
 
         override fun seekToDefaultPosition() {
-            performTrackTransition { exoPlayer.seekToDefaultPosition() }
+            performTrackTransition(isRelative = true) { exoPlayer.seekToDefaultPosition() }
         }
 
         override fun seekToDefaultPosition(mediaItemIndex: Int) {
             if (mediaItemIndex != exoPlayer.currentMediaItemIndex) {
-                performTrackTransition { exoPlayer.seekToDefaultPosition(mediaItemIndex) }
+                performTrackTransition(isRelative = false) { exoPlayer.seekToDefaultPosition(mediaItemIndex) }
             } else {
+                cancelPendingSkipAndRestoreVolume()
                 super.seekToDefaultPosition(mediaItemIndex)
             }
         }
 
         override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
             if (mediaItemIndex != exoPlayer.currentMediaItemIndex) {
-                performTrackTransition { exoPlayer.seekTo(mediaItemIndex, positionMs) }
+                performTrackTransition(isRelative = false) { exoPlayer.seekTo(mediaItemIndex, positionMs) }
             } else {
+                cancelPendingSkipAndRestoreVolume()
                 super.seekTo(mediaItemIndex, positionMs)
             }
+        }
+
+        override fun setMediaItems(mediaItems: MutableList<MediaItem>) {
+            val hadPendingSkip = cancelPendingSkipBeforeQueueChange()
+            super.setMediaItems(mediaItems)
+            recoverFadeAfterQueueChange(hadPendingSkip)
+        }
+
+        override fun setMediaItems(mediaItems: MutableList<MediaItem>, resetPosition: Boolean) {
+            val hadPendingSkip = cancelPendingSkipBeforeQueueChange()
+            super.setMediaItems(mediaItems, resetPosition)
+            recoverFadeAfterQueueChange(hadPendingSkip)
+        }
+
+        override fun setMediaItems(mediaItems: MutableList<MediaItem>, startIndex: Int, startPositionMs: Long) {
+            val hadPendingSkip = cancelPendingSkipBeforeQueueChange()
+            super.setMediaItems(mediaItems, startIndex, startPositionMs)
+            recoverFadeAfterQueueChange(hadPendingSkip)
+        }
+
+        override fun setMediaItem(mediaItem: MediaItem) {
+            val hadPendingSkip = cancelPendingSkipBeforeQueueChange()
+            super.setMediaItem(mediaItem)
+            recoverFadeAfterQueueChange(hadPendingSkip)
+        }
+
+        override fun setMediaItem(mediaItem: MediaItem, resetPosition: Boolean) {
+            val hadPendingSkip = cancelPendingSkipBeforeQueueChange()
+            super.setMediaItem(mediaItem, resetPosition)
+            recoverFadeAfterQueueChange(hadPendingSkip)
+        }
+
+        override fun setMediaItem(mediaItem: MediaItem, startPositionMs: Long) {
+            val hadPendingSkip = cancelPendingSkipBeforeQueueChange()
+            super.setMediaItem(mediaItem, startPositionMs)
+            recoverFadeAfterQueueChange(hadPendingSkip)
+        }
+
+        override fun clearMediaItems() {
+            cancelForImmediateStop()
+            super.clearMediaItems()
         }
 
         override fun stop() {
@@ -416,7 +465,7 @@ internal class AudioFadeController(
         fadeDurationMs = AudioFadeMath.sanitizeDurationMs(durationMs)
         if (!enabled) {
             pendingSkipAction?.let { action ->
-                pendingSkipAction = null
+                clearPendingSkip()
                 cancelFadeJobOnly()
                 action()
             }
@@ -434,7 +483,7 @@ internal class AudioFadeController(
 
     fun prepareFadeIn() {
         if (!fadeEnabled) return
-        pendingSkipAction = null
+        clearPendingSkip()
         cancelFadeJobOnly()
         if (emittedPausedForFadeOut) {
             emittedPausedForFadeOut = false
@@ -449,7 +498,7 @@ internal class AudioFadeController(
     }
 
     fun cancelForImmediateStop() {
-        pendingSkipAction = null
+        clearPendingSkip()
         cancelFadeJobOnly()
         emittedPausedForFadeOut = false
         suppressPendingIsPlayingFalse = false
@@ -472,7 +521,15 @@ internal class AudioFadeController(
 
     private fun handleSetPlayWhenReady(playWhenReady: Boolean) {
         if (playWhenReady) {
-            pendingSkipAction = null
+            // 队列选曲等路径会在 seekToDefaultPosition 后立即调用 play() 或 playWhenReady = true，
+            // 此时必须保留已在途的淡出切歌任务，避免被取消且音量停留在 0。
+            if (pendingSkipAction != null && !emittedPausedForFadeOut) {
+                if (!exoPlayer.playWhenReady) {
+                    exoPlayer.playWhenReady = true
+                }
+                return
+            }
+            clearPendingSkip()
             if (emittedPausedForFadeOut) {
                 emittedPausedForFadeOut = false
                 cancelFadeJobOnly()
@@ -496,7 +553,7 @@ internal class AudioFadeController(
         }
 
         // 暂停路径
-        pendingSkipAction = null
+        clearPendingSkip()
         if (emittedPausedForFadeOut) return
 
         if (fadeEnabled && exoPlayer.isPlaying) {
@@ -513,9 +570,9 @@ internal class AudioFadeController(
             }
             val durationMs = AudioFadeMath.proportionalDurationMs(fadeDurationMs, startGain)
             fadeJob = scope.launch {
-                val startMs = SystemClock.elapsedRealtime()
+                val startMs = elapsedRealtimeMs()
                 while (isActive && emittedPausedForFadeOut) {
-                    val progress = ((SystemClock.elapsedRealtime() - startMs) / durationMs.toFloat()).coerceIn(0f, 1f)
+                    val progress = ((elapsedRealtimeMs() - startMs) / durationMs.toFloat()).coerceIn(0f, 1f)
                     setFadeMultiplier(AudioFadeMath.fadeOutGain(startGain, progress))
                     if (progress >= 1f) break
                     delay(FRAME_STEP_MS)
@@ -534,11 +591,28 @@ internal class AudioFadeController(
         }
     }
 
-    private fun performTrackTransition(action: () -> Unit) {
-        if (!fadeEnabled || !exoPlayer.isPlaying || emittedPausedForFadeOut) {
+    private fun performTrackTransition(isRelative: Boolean, action: () -> Unit) {
+        if (emittedPausedForFadeOut) {
+            // 暂停淡出尚未结束时切歌：先落定底层暂停，防止新曲目在逻辑暂停态下静音播放。
+            clearPendingSkip()
+            cancelFadeJobOnly()
+            pendingFadeIn = fadeEnabled
+            setFadeMultiplier(if (fadeEnabled) 0f else 1f)
+            exoPlayer.playWhenReady = false
+            emittedPausedForFadeOut = false
+            action()
+            return
+        }
+
+        if (!fadeEnabled || !exoPlayer.isPlaying) {
+            clearPendingSkip()
+            cancelFadeJobOnly()
             if (fadeEnabled && exoPlayer.playWhenReady) {
                 pendingFadeIn = true
                 setFadeMultiplier(0f)
+            } else if (!fadeEnabled) {
+                pendingFadeIn = false
+                setFadeMultiplier(1f)
             }
             action()
             if (fadeEnabled && exoPlayer.isPlaying && pendingFadeIn) {
@@ -548,28 +622,31 @@ internal class AudioFadeController(
             return
         }
 
-        // 快速连点切歌时，立即完成上一首待执行的切歌，再对新曲目做短暂淡出。
+        // 快速连点切歌：相对切歌先完成上一首待切动作以累计步数；绝对选曲直接替换为新目标。
         pendingSkipAction?.let { previous ->
-            pendingSkipAction = null
+            clearPendingSkip()
             cancelFadeJobOnly()
-            previous()
+            if (isRelative) {
+                previous()
+            }
         }
 
         val startGain = fadeMultiplier.coerceIn(0f, 1f)
         val skipOutMs = AudioFadeMath.skipFadeOutDurationMs(fadeDurationMs)
         pendingSkipAction = action
+        pendingSkipIsRelative = isRelative
         cancelFadeJobOnly()
         fadeJob = scope.launch {
-            val startMs = SystemClock.elapsedRealtime()
+            val startMs = elapsedRealtimeMs()
             while (isActive) {
-                val progress = ((SystemClock.elapsedRealtime() - startMs) / skipOutMs.toFloat()).coerceIn(0f, 1f)
+                val progress = ((elapsedRealtimeMs() - startMs) / skipOutMs.toFloat()).coerceIn(0f, 1f)
                 setFadeMultiplier(AudioFadeMath.fadeOutGain(startGain, progress))
                 if (progress >= 1f) break
                 delay(FRAME_STEP_MS)
             }
             if (isActive && pendingSkipAction != null) {
                 val toRun = pendingSkipAction
-                pendingSkipAction = null
+                clearPendingSkip()
                 pendingFadeIn = true
                 setFadeMultiplier(0f)
                 toRun?.invoke()
@@ -595,9 +672,9 @@ internal class AudioFadeController(
         val durationMs = AudioFadeMath.proportionalDurationMs(fadeDurationMs, 1f - startGain)
         setFadeMultiplier(startGain)
         fadeJob = scope.launch {
-            val startMs = SystemClock.elapsedRealtime()
+            val startMs = elapsedRealtimeMs()
             while (isActive && fadeEnabled && !emittedPausedForFadeOut) {
-                val progress = ((SystemClock.elapsedRealtime() - startMs) / durationMs.toFloat()).coerceIn(0f, 1f)
+                val progress = ((elapsedRealtimeMs() - startMs) / durationMs.toFloat()).coerceIn(0f, 1f)
                 setFadeMultiplier(AudioFadeMath.fadeInGain(startGain, progress))
                 if (progress >= 1f) break
                 delay(FRAME_STEP_MS)
@@ -635,6 +712,53 @@ internal class AudioFadeController(
         }
         val filteredFlags = builder.build()
         return if (filteredFlags.size() > 0) Player.Events(filteredFlags) else null
+    }
+
+    private fun clearPendingSkip() {
+        pendingSkipAction = null
+        pendingSkipIsRelative = false
+    }
+
+    private fun cancelPendingSkipAndRestoreVolume() {
+        if (pendingSkipAction == null) return
+        clearPendingSkip()
+        cancelFadeJobOnly()
+        if (fadeEnabled) {
+            if (exoPlayer.isPlaying && !emittedPausedForFadeOut) {
+                pendingFadeIn = false
+                startFadeIn(fromCurrent = true)
+            } else {
+                pendingFadeIn = true
+                setFadeMultiplier(0f)
+            }
+        } else {
+            pendingFadeIn = false
+            setFadeMultiplier(1f)
+        }
+    }
+
+    private fun cancelPendingSkipBeforeQueueChange(): Boolean {
+        if (pendingSkipAction == null) return false
+        clearPendingSkip()
+        cancelFadeJobOnly()
+        pendingFadeIn = fadeEnabled
+        return true
+    }
+
+    private fun recoverFadeAfterQueueChange(hadPendingSkip: Boolean) {
+        if (!hadPendingSkip) return
+        if (fadeEnabled) {
+            if (exoPlayer.isPlaying && !emittedPausedForFadeOut) {
+                pendingFadeIn = false
+                startFadeIn(fromCurrent = true)
+            } else {
+                pendingFadeIn = true
+                setFadeMultiplier(0f)
+            }
+        } else {
+            pendingFadeIn = false
+            setFadeMultiplier(1f)
+        }
     }
 
     private fun cancelFadeJobOnly() {

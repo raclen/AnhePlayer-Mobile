@@ -44,8 +44,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
-import androidx.navigation.compose.currentBackStackEntryAsState
 import com.dd3boh.outertune.LocalDatabase
 import com.dd3boh.outertune.constants.PauseSearchHistoryKey
 import com.dd3boh.outertune.db.entities.SearchHistory
@@ -61,13 +61,13 @@ import com.dd3boh.outertune.utils.get
 
 /** 全局搜索统一页面：输入、历史与结果共用一条导航栈。 */
 @Composable
-fun SearchScreen(navController: NavController) {
-    val entry by navController.currentBackStackEntryAsState()
-    val route = entry?.destination?.route.orEmpty()
+fun SearchScreen(navController: NavController, entry: NavBackStackEntry) {
+    // 固定绑定当前路由对应的 NavBackStackEntry，避免转场动画期间受 currentBackStackEntry 变化影响而误切回历史输入页。
+    val route = entry.destination.route.orEmpty()
     val resultPage = route.startsWith("search/")
-    val routeQuery = entry?.arguments?.getString("query").orEmpty()
-    val routeSource = entry?.arguments?.getString("source")
-    val routeType = entry?.arguments?.getString("type")
+    val routeQuery = entry.arguments?.getString("query").orEmpty()
+    val routeSource = entry.arguments?.getString("source")
+    val routeType = entry.arguments?.getString("type")
     val context = androidx.compose.ui.platform.LocalContext.current
     val database = LocalDatabase.current
     val focusManager = LocalFocusManager.current
@@ -84,20 +84,6 @@ fun SearchScreen(navController: NavController) {
     LaunchedEffect(resultPage, routeQuery) {
         if (resultPage && query.text != routeQuery) query = TextFieldValue(routeQuery, TextRange(routeQuery.length))
         if (!resultPage) focusRequester.requestFocus()
-    }
-    LaunchedEffect(resultPage, routeSource) {
-        if (resultPage) {
-            source = LxSearchSource.entries.firstOrNull { it.sourceId == routeSource } ?: LxSearchSource.KUWO
-        }
-    }
-    LaunchedEffect(resultPage, routeType) {
-        if (resultPage) {
-            searchType = if (routeType == "playlists") {
-                OnlineSearchType.PLAYLISTS
-            } else {
-                OnlineSearchType.SONGS
-            }
-        }
     }
 
     fun submit(value: String = query.text) {
@@ -151,8 +137,6 @@ fun SearchScreen(navController: NavController) {
             Box(Modifier.weight(1f).fillMaxWidth().zIndex(1f)) {
                 OnlineSearchResult(
                     navController,
-                    requestedType = searchType,
-                    requestedSource = source,
                     onTypeChange = { searchType = it },
                     onSourceChange = { source = it },
                 )

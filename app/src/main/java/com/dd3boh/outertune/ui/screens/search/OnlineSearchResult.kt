@@ -22,9 +22,11 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -69,8 +71,6 @@ import kotlin.math.roundToInt
 @Composable
 fun OnlineSearchResult(
     navController: NavController,
-    requestedType: OnlineSearchType? = null,
-    requestedSource: LxSearchSource? = null,
     onTypeChange: ((OnlineSearchType) -> Unit)? = null,
     onSourceChange: ((LxSearchSource) -> Unit)? = null,
     viewModel: OnlineSearchViewModel = hiltViewModel(),
@@ -91,9 +91,12 @@ fun OnlineSearchResult(
     )
     val currentSource by rememberUpdatedState(state.source)
 
-    LaunchedEffect(requestedType, requestedSource) {
-        requestedSource?.let(viewModel::selectSource)
-        requestedType?.let(viewModel::selectType)
+    // 将 ViewModel 当前平台与类型同步给外层 SearchScreen，避免从歌单返回时被初始路由参数覆盖。
+    LaunchedEffect(state.source) {
+        onSourceChange?.invoke(state.source)
+    }
+    LaunchedEffect(state.type) {
+        onTypeChange?.invoke(state.type)
     }
 
     LaunchedEffect(pagerState) {
@@ -131,7 +134,7 @@ fun OnlineSearchResult(
                 selectedSource = state.source,
                 playlistsMode = !searchingSongs,
                 onSelectSource = { source ->
-                    onSourceChange?.invoke(source) ?: viewModel.selectSource(source)
+                    viewModel.selectSource(source)
                     val targetPage = sources.indexOf(source)
                     if (targetPage >= 0 && pagerState.currentPage != targetPage) {
                         scope.launch { pagerState.animateScrollToPage(targetPage) }
@@ -140,7 +143,7 @@ fun OnlineSearchResult(
             )
             SearchTypeStatusBar(
                 state = state,
-                onSelectType = { type -> onTypeChange?.invoke(type) ?: viewModel.selectType(type) },
+                onSelectType = viewModel::selectType,
             )
         }
 
@@ -157,23 +160,73 @@ fun OnlineSearchResult(
                     return@HorizontalPager
                 }
 
-                val listState = rememberLazyListState()
+                val savedScroll = remember(pageSource, state.type) {
+                    viewModel.scrollStateFor(pageSource, state.type)
+                }
+                val listState = key(pageSource, state.type) {
+                    rememberLazyListState(
+                        initialFirstVisibleItemIndex = savedScroll.index,
+                        initialFirstVisibleItemScrollOffset = savedScroll.offset,
+                    )
+                }
                 val playlistSupported = LxPlaylistClient.supports(state.source)
                 val hasLocalResults = if (searchingSongs) state.localSongs.isNotEmpty() else state.localPlaylists.isNotEmpty()
                 val hasOnlineResults = if (searchingSongs) state.items.isNotEmpty() else state.playlists.isNotEmpty()
-                var hasUserScrolled by remember(state.source, state.type) { mutableStateOf(false) }
-
-                LaunchedEffect(listState, state.source, state.type) {
-                    listState.interactionSource.interactions.collect { interaction ->
-                        if (interaction is DragInteraction.Start) {
-                            hasUserScrolled = true
-                        }
-                    }
-                }
+                var hasUserScrolled by remember(pageSource, state.type) { mutableStateOf(savedScroll.userScrolled) }
+                var previousHasLocalResults by remember(pageSource, state.type) { mutableStateOf(hasLocalResults) }
+                val currentHasLocalResults by rememberUpdatedState(hasLocalResults)
 
                 LaunchedEffect(state.source, state.type, hasLocalResults, hasOnlineResults) {
                     if (!hasUserScrolled) {
                         listState.scrollToItem(0)
+                    }
+                    previousHasLocalResults = hasLocalResults
+                }
+
+                LaunchedEffect(listState, pageSource, state.type) {
+                    launch {
+                        listState.interactionSource.interactions.collect { interaction ->
+                            if (interaction is DragInteraction.Start) {
+                                hasUserScrolled = true
+                                viewModel.markUserScrolled(pageSource, state.type)
+                            }
+                        }
+                    }
+                    launch {
+                        snapshotFlow {
+                            Triple(
+                                listState.isScrollInProgress,
+                                listState.firstVisibleItemIndex,
+                                listState.firstVisibleItemScrollOffset,
+                            )
+                        }
+                            .distinctUntilChanged()
+                            .collect { (scrolling, index, offset) ->
+                                // 滚动条拖动等非触摸操作也会移动列表；仅在本地结果首次插到顶部时忽略锚点位移。
+                                val movedByUser = scrolling ||
+                                    offset > 0 ||
+                                    (index > 0 && currentHasLocalResults == previousHasLocalResults)
+                                if (!hasUserScrolled && movedByUser) {
+                                    hasUserScrolled = true
+                                    viewModel.markUserScrolled(pageSource, state.type)
+                                }
+                                if (hasUserScrolled || index > 0 || offset > 0) {
+                                    viewModel.updateScrollPosition(pageSource, state.type, index, offset)
+                                }
+                            }
+                    }
+                }
+
+                DisposableEffect(listState, pageSource, state.type) {
+                    onDispose {
+                        if (hasUserScrolled || listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                            viewModel.updateScrollPosition(
+                                pageSource,
+                                state.type,
+                                listState.firstVisibleItemIndex,
+                                listState.firstVisibleItemScrollOffset,
+                            )
+                        }
                     }
                 }
 

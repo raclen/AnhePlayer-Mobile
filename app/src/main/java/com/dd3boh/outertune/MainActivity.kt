@@ -900,8 +900,8 @@ class MainActivity : ComponentActivity() {
                                     composable("stats") {
                                         StatsScreen(navController)
                                     }
-                                    composable("search") {
-                                        SearchScreen(navController)
+                                    composable("search") { entry ->
+                                        SearchScreen(navController, entry)
                                     }
                                     composable(
                                         route = "search/{query}?source={source}&type={type}",
@@ -918,8 +918,8 @@ class MainActivity : ComponentActivity() {
                                                 defaultValue = "songs"
                                             },
                                         )
-                                    ) {
-                                        SearchScreen(navController)
+                                    ) { entry ->
+                                        SearchScreen(navController, entry)
                                     }
                                     composable(
                                         route = "online_playlist/{source}/{id}?title={title}&kind={kind}&cover={cover}&subtitle={subtitle}&description={description}&accountScope={accountScope}",

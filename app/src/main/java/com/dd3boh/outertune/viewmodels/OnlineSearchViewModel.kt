@@ -30,15 +30,15 @@ import javax.inject.Inject
 @HiltViewModel
 class OnlineSearchViewModel @Inject constructor(
     @ApplicationContext context: Context,
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
     database: MusicDatabase,
 ) : ViewModel() {
     // Navigation 已解码参数，再次 URLDecoder 会破坏名称中的 + 和 %。
     val query = savedStateHandle.get<String>("query").orEmpty()
     private val initialSource = LxSearchSource.entries.firstOrNull {
-        it.sourceId == savedStateHandle.get<String>("source")
+        it.sourceId == (savedStateHandle.get<String>(KEY_SELECTED_SOURCE) ?: savedStateHandle.get<String>("source"))
     } ?: LxSearchSource.KUWO
-    private val initialType = if (savedStateHandle.get<String>("type") == "playlists") {
+    private val initialType = if ((savedStateHandle.get<String>(KEY_SELECTED_TYPE) ?: savedStateHandle.get<String>("type")) == "playlists") {
         OnlineSearchType.PLAYLISTS
     } else {
         OnlineSearchType.SONGS
@@ -46,6 +46,13 @@ class OnlineSearchViewModel @Inject constructor(
     private val remoteViewState = MutableStateFlow(LxSearchViewState(source = initialSource, type = initialType))
     private var searchJob: Job? = null
     private var generation = 0
+    private var scrollState = SearchScrollState(
+        source = initialSource,
+        type = initialType,
+        index = savedStateHandle.get<Int>(KEY_SCROLL_INDEX) ?: 0,
+        offset = savedStateHandle.get<Int>(KEY_SCROLL_OFFSET) ?: 0,
+        userScrolled = savedStateHandle.get<Boolean>(KEY_USER_SCROLLED) ?: false,
+    )
     private val localSongs = combine(
         database.searchSongsAllLocal(query),
         database.searchLocalArtistSongs(query),
@@ -76,8 +83,31 @@ class OnlineSearchViewModel @Inject constructor(
     private fun reset(source: LxSearchSource, type: OnlineSearchType) {
         generation++
         searchJob?.cancel()
+        savedStateHandle[KEY_SELECTED_SOURCE] = source.sourceId
+        savedStateHandle[KEY_SELECTED_TYPE] = if (type == OnlineSearchType.PLAYLISTS) "playlists" else "songs"
+        scrollState = SearchScrollState(source = source, type = type)
+        savedStateHandle[KEY_SCROLL_INDEX] = 0
+        savedStateHandle[KEY_SCROLL_OFFSET] = 0
+        savedStateHandle[KEY_USER_SCROLLED] = false
         remoteViewState.value = LxSearchViewState(source = source, type = type)
         loadMore()
+    }
+
+    fun scrollStateFor(source: LxSearchSource, type: OnlineSearchType): SearchScrollState =
+        if (scrollState.source == source && scrollState.type == type) scrollState else SearchScrollState(source, type)
+
+    fun markUserScrolled(source: LxSearchSource, type: OnlineSearchType) {
+        if (scrollState.source != source || scrollState.type != type || scrollState.userScrolled) return
+        scrollState = scrollState.copy(userScrolled = true)
+        savedStateHandle[KEY_USER_SCROLLED] = true
+    }
+
+    fun updateScrollPosition(source: LxSearchSource, type: OnlineSearchType, index: Int, offset: Int) {
+        if (scrollState.source != source || scrollState.type != type) return
+        if (scrollState.index == index && scrollState.offset == offset) return
+        scrollState = scrollState.copy(index = index, offset = offset)
+        savedStateHandle[KEY_SCROLL_INDEX] = index
+        savedStateHandle[KEY_SCROLL_OFFSET] = offset
     }
 
     fun loadMore() {
@@ -132,7 +162,22 @@ class OnlineSearchViewModel @Inject constructor(
         return LxSearchClient.loadCover(musicInfo)?.let { item.copy(thumbnailUrl = it) } ?: item
     }
 
+    private companion object {
+        const val KEY_SELECTED_SOURCE = "selected_source"
+        const val KEY_SELECTED_TYPE = "selected_type"
+        const val KEY_SCROLL_INDEX = "scroll_index"
+        const val KEY_SCROLL_OFFSET = "scroll_offset"
+        const val KEY_USER_SCROLLED = "user_scrolled"
+    }
 }
+
+data class SearchScrollState(
+    val source: LxSearchSource,
+    val type: OnlineSearchType,
+    val index: Int = 0,
+    val offset: Int = 0,
+    val userScrolled: Boolean = false,
+)
 
 enum class OnlineSearchType(val displayName: String) {
     SONGS("歌曲"), PLAYLISTS("歌单"),
