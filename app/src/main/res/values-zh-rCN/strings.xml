@@ -284,6 +284,8 @@
     <string name="forgotten_favorites">重温最爱</string>
     <string name="similar_to">类似风格</string>
     <string name="persistent_queue_desc">应用启动时还原上次的播放队列</string>
+    <string name="auto_resume_on_startup">启动时自动续播</string>
+    <string name="auto_resume_on_startup_desc">打开应用时自动恢复并播放上次的歌曲队列和进度；不会影响车机或系统媒体续播</string>
     <string name="auto_load_more">自动加载更多歌曲</string>
     <string name="auto_load_more_desc">如果可能，在播放队列快结束时自动添加更多歌曲</string>
     <string name="auto_skip_next_on_error">发生错误时自动跳到下一首歌曲</string>

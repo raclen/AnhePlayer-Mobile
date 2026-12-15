@@ -354,9 +354,17 @@ class MainActivity : ComponentActivity() {
             lastObservedAudioPermission == true
         permissionRequestInFlight = savedInstanceState?.getBoolean("permissionRequestInFlight") == true
         if (permissionScanPending) audioPermissionResults.trySend(true)
+        val isLauncherColdStart = savedInstanceState == null &&
+            intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)
+        var startupResumeRequested = false
         lifecycle.addObserver(controllerViewModel)
         controllerViewModel.addControllerCallback(lifecycle) { controller, _ ->
-            playerConnection = PlayerConnection(controllerViewModel, database)
+            val connection = PlayerConnection(controllerViewModel, database)
+            playerConnection = connection
+            if (isLauncherColdStart && !startupResumeRequested) {
+                startupResumeRequested = true
+                connection.service.resumePlaybackOnAppStartup()
+            }
         }
         WindowCompat.setDecorFitsSystemWindows(window, false)
 

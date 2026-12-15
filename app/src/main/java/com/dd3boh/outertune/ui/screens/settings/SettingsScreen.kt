@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.SdCard
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -51,6 +52,7 @@ import androidx.navigation.NavController
 import com.dd3boh.outertune.BuildConfig
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.AllowAudioMixingKey
+import com.dd3boh.outertune.constants.AutoResumeOnStartupKey
 import com.dd3boh.outertune.constants.AudioFadeDurationMsKey
 import com.dd3boh.outertune.constants.AudioFadeEnabledKey
 import com.dd3boh.outertune.constants.DEFAULT_LX_AUTO_SWITCH_SOURCE
@@ -165,6 +167,16 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             StartupPagePreference()
+            val (autoResumeOnStartup, onAutoResumeOnStartupChange) = rememberPreference(
+                AutoResumeOnStartupKey, defaultValue = false,
+            )
+            SwitchPreference(
+                title = { Text(stringResource(R.string.auto_resume_on_startup)) },
+                description = stringResource(R.string.auto_resume_on_startup_desc),
+                icon = { Icon(Icons.Rounded.PlayArrow, null) },
+                checked = autoResumeOnStartup,
+                onCheckedChange = onAutoResumeOnStartupChange,
+            )
             val (autoSwitchSource, onAutoSwitchSourceChange) = rememberPreference(
                 LxAutoSwitchSourceKey, defaultValue = DEFAULT_LX_AUTO_SWITCH_SOURCE,
             )

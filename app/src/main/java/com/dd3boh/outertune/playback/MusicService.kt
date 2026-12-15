@@ -81,6 +81,7 @@ import com.dd3boh.outertune.constants.AudioFadeDurationMsKey
 import com.dd3boh.outertune.constants.AudioFadeEnabledKey
 import com.dd3boh.outertune.constants.AudioGaplessOffloadKey
 import com.dd3boh.outertune.constants.AudioNormalizationKey
+import com.dd3boh.outertune.constants.AutoResumeOnStartupKey
 import com.dd3boh.outertune.constants.AudioOffloadKey
 import com.dd3boh.outertune.constants.AutoLoadMoreKey
 import com.dd3boh.outertune.constants.ENABLE_FFMETADATAEX
@@ -872,6 +873,44 @@ class MusicService : MediaLibraryService(),
      */
     fun enqueueEnd(items: List<MediaItem>) {
         queueBoard.value.enqueueEnd(items.mapNotNull { it.metadata })
+    }
+
+    /** 仅由桌面启动入口请求；等待持久化队列就绪后恢复上次队列与断点。 */
+    fun resumePlaybackOnAppStartup() {
+        val initialMediaId = player.currentMediaItem?.mediaId
+        val initialMediaItemCount = player.mediaItemCount
+        val initialMediaItemIndex = player.currentMediaItemIndex
+        val initialPlayWhenReady = player.playWhenReady
+
+        scope.launch {
+            if (!qbInit.value) qbInit.first { it }
+
+            val preferences = dataStore.data.first()
+            if (preferences[AutoResumeOnStartupKey] != true ||
+                preferences[PersistentQueueKey] == false ||
+                isShuttingDownForExit || playbackHandoff.isRadioSelected ||
+                player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE
+            ) return@launch
+
+            // 等待队列初始化期间若系统或用户已经改变播放内容/意图，不覆盖新状态。
+            if (player.currentMediaItem?.mediaId != initialMediaId ||
+                player.mediaItemCount != initialMediaItemCount ||
+                player.currentMediaItemIndex != initialMediaItemIndex ||
+                player.playWhenReady != initialPlayWhenReady
+            ) return@launch
+
+            if (player.currentMediaItem == null) {
+                val queue = queueBoard.value.getCurrentQueue()?.takeIf { it.queue.isNotEmpty() }
+                    ?: return@launch
+                if (queueBoard.value.setCurrQueue(true) == null) return@launch
+                player.prepare()
+            }
+
+            if (!isShuttingDownForExit && !playbackHandoff.isRadioSelected) {
+                player.play()
+                Log.i(TAG, "App startup resumed the saved music queue")
+            }
+        }
     }
 
     suspend fun initQueue() {
