@@ -3,6 +3,7 @@ package com.dd3boh.outertune.utils
 import android.app.PendingIntent
 import android.content.ContentUris
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
 import android.net.Uri
@@ -14,6 +15,8 @@ import android.system.Os
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import com.dd3boh.outertune.playback.DownloadedMetadataWriter
+import com.dd3boh.outertune.utils.scanners.LocalTagEncodingRepair
+import com.dd3boh.outertune.utils.scanners.TagLibScanner
 import com.dd3boh.outertune.utils.scanners.documentFileFromUri
 import com.dd3boh.outertune.utils.scanners.fileFromUri
 import com.kyant.taglib.Picture
@@ -22,6 +25,30 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.util.Locale
+
+data class EditableAudioTags(
+    val title: String = "",
+    val artist: String = "",
+    val album: String = "",
+    val year: String = "",
+    val trackNumber: String = "",
+    val discNumber: String = "",
+    val genre: String = "",
+    val albumArtist: String = "",
+    val composer: String = "",
+    val lyrics: String = "",
+    val embeddedCoverBytes: ByteArray? = null,
+    val embeddedCoverMimeType: String? = null,
+    val embeddedCoverWidth: Int? = null,
+    val embeddedCoverHeight: Int? = null,
+)
+
+sealed interface CoverUpdate {
+    data object Keep : CoverUpdate
+    data object Remove : CoverUpdate
+    data class Replace(val bytes: ByteArray, val mimeType: String) : CoverUpdate
+}
 
 sealed interface LocalSaveOutcome {
     data class Success(val locationDescription: String) : LocalSaveOutcome
@@ -39,6 +66,137 @@ sealed interface LocalSaveOutcome {
  * 本地歌曲同目录导出（`.lrc` / `.jpg`）与内嵌标签写入（TagLib 暂存副本安全回写）。
  */
 object LocalMediaFileWriter {
+
+    /** 读取本地音频文件内嵌的完整可编辑标签、歌词及封面尺寸。 */
+    suspend fun readEditableTagsFromAudio(audioPath: String): EditableAudioTags = withContext(Dispatchers.IO) {
+        val file = File(audioPath)
+        if (!file.isFile || !file.canRead()) return@withContext EditableAudioTags()
+        runCatching {
+            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+                val metadata = TagLib.getMetadata(fd = fd.dup().detachFd(), readPictures = true)
+                    ?: return@runCatching EditableAudioTags()
+                val propertyMap = metadata.propertyMap
+                val embedded = TagLibScanner.extractEmbeddedMetadata(propertyMap)
+                fun firstTag(vararg keys: String): String {
+                    val keySet = keys.map { it.uppercase(Locale.ROOT) }.toSet()
+                    return propertyMap.entries
+                        .firstOrNull { (k, values) -> k.uppercase(Locale.ROOT) in keySet && values.any(String::isNotBlank) }
+                        ?.value
+                        ?.firstOrNull(String::isNotBlank)
+                        ?.let(LocalTagEncodingRepair::repair)
+                        ?.trim()
+                        .orEmpty()
+                }
+                val frontCover = metadata.pictures.find { it.pictureType == "Front Cover" }
+                    ?: metadata.pictures.firstOrNull()
+                val coverBytes = frontCover?.data?.takeIf { it.isNotEmpty() }
+                val dims = coverBytes?.let(::decodeImageDimensions)
+                EditableAudioTags(
+                    title = embedded.title.orEmpty(),
+                    artist = embedded.artists.joinToString(" / "),
+                    album = embedded.album.orEmpty(),
+                    year = embedded.year?.toString().orEmpty(),
+                    trackNumber = embedded.trackNumber?.toString().orEmpty(),
+                    discNumber = embedded.discNumber?.toString().orEmpty(),
+                    genre = embedded.genres.joinToString(" / "),
+                    albumArtist = firstTag("ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST"),
+                    composer = firstTag("COMPOSER"),
+                    lyrics = firstTag("LYRICS", "UNSYNCEDLYRICS", "UNSYNCED LYRICS"),
+                    embeddedCoverBytes = coverBytes,
+                    embeddedCoverMimeType = frontCover?.mimeType,
+                    embeddedCoverWidth = dims?.first,
+                    embeddedCoverHeight = dims?.second,
+                )
+            }
+        }.getOrDefault(EditableAudioTags())
+    }
+
+    /** 一次性安全写入全部文本标签、可选歌词及内嵌封面（回读校验封面完整性）。 */
+    suspend fun writeAllTagsIntoAudio(
+        context: Context,
+        audioPath: String,
+        tags: EditableAudioTags,
+        lyricsModified: Boolean,
+        coverUpdate: CoverUpdate,
+    ): LocalSaveOutcome = withContext(Dispatchers.IO) {
+        if (tags.title.isBlank()) return@withContext LocalSaveOutcome.Failure("歌名不能为空")
+        editAudioTagsViaStagedCopy(context, audioPath) { stagedFile ->
+            fun openFd() = ParcelFileDescriptor.open(stagedFile, ParcelFileDescriptor.MODE_READ_WRITE).detachFd()
+            val propertyMap = TagLib.getMetadata(openFd(), readPictures = false)?.propertyMap ?: HashMap()
+
+            fun setOrClear(primaryKey: String, value: String, vararg aliasKeys: String) {
+                val trimmed = value.trim()
+                aliasKeys.forEach { alias ->
+                    propertyMap.keys.filter { it.equals(alias, ignoreCase = true) }.toList().forEach(propertyMap::remove)
+                }
+                propertyMap.keys.filter { it.equals(primaryKey, ignoreCase = true) && it != primaryKey }
+                    .toList().forEach(propertyMap::remove)
+                if (trimmed.isBlank()) {
+                    propertyMap.remove(primaryKey)
+                } else {
+                    propertyMap[primaryKey] = arrayOf(trimmed)
+                }
+            }
+
+            setOrClear("TITLE", tags.title)
+            setOrClear("ARTIST", tags.artist, "ARTISTS")
+            setOrClear("ALBUM", tags.album)
+            setOrClear("DATE", tags.year, "YEAR")
+            setOrClear("TRACKNUMBER", tags.trackNumber, "TRACK")
+            setOrClear("DISCNUMBER", tags.discNumber, "DISC")
+            setOrClear("GENRE", tags.genre)
+            setOrClear("ALBUMARTIST", tags.albumArtist, "ALBUM ARTIST", "ALBUM_ARTIST")
+            setOrClear("COMPOSER", tags.composer)
+            if (lyricsModified || tags.lyrics.isNotBlank()) {
+                setOrClear("LYRICS", tags.lyrics, "UNSYNCEDLYRICS", "UNSYNCED LYRICS")
+            }
+
+            if (!TagLib.savePropertyMap(openFd(), propertyMap)) {
+                return@editAudioTagsViaStagedCopy false
+            }
+
+            when (coverUpdate) {
+                CoverUpdate.Keep -> true
+                CoverUpdate.Remove -> TagLib.savePictures(openFd(), emptyArray())
+                is CoverUpdate.Replace -> {
+                    val resolvedMime = DownloadedMetadataWriter.detectImageMimeType(coverUpdate.bytes)
+                        ?: coverUpdate.mimeType
+                    val picture = Picture(
+                        data = coverUpdate.bytes,
+                        description = "Front Cover",
+                        pictureType = "Front Cover",
+                        mimeType = resolvedMime,
+                    )
+                    if (!TagLib.savePictures(openFd(), arrayOf(picture))) return@editAudioTagsViaStagedCopy false
+                    val savedPictures = TagLib.getPictures(openFd())
+                    savedPictures.any {
+                        it.pictureType == "Front Cover" &&
+                            it.mimeType == resolvedMime &&
+                            it.data.contentEquals(coverUpdate.bytes)
+                    }
+                }
+            }
+        }
+    }
+
+    fun decodeImageDimensions(bytes: ByteArray): Pair<Int, Int>? {
+        if (bytes.isEmpty()) return null
+        return runCatching {
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            if (opts.outWidth > 0 && opts.outHeight > 0) opts.outWidth to opts.outHeight else null
+        }.getOrNull()
+    }
+
+    suspend fun readImageBytesFromUri(context: Context, uri: Uri): Pair<ByteArray, String>? = withContext(Dispatchers.IO) {
+        runCatching {
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?.takeIf { it.isNotEmpty() && it.size <= 16 * 1024 * 1024 }
+                ?: return@runCatching null
+            val mime = DownloadedMetadataWriter.detectImageMimeType(bytes) ?: return@runCatching null
+            bytes to mime
+        }.getOrNull()
+    }
 
     suspend fun writeTagsIntoAudio(
         context: Context,

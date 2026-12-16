@@ -95,19 +95,19 @@ interface SongsDao {
 
     // region Songs Sort
     @Transaction
-    @Query("SELECT * FROM song WHERE inLibrary IS NOT NULL ORDER BY inLibrary")
+    @Query("SELECT * FROM song WHERE inLibrary IS NOT NULL ORDER BY inLibrary, id")
     fun songsByCreateDateAsc(): Flow<List<Song>>
 
     @Transaction
-    @Query("SELECT * FROM song WHERE inLibrary IS NOT NULL ORDER BY date")
+    @Query("SELECT * FROM song WHERE inLibrary IS NOT NULL ORDER BY date, id")
     fun songsByReleaseDateAsc(): Flow<List<Song>>
 
     @Transaction
-    @Query("SELECT * FROM song WHERE inLibrary IS NOT NULL ORDER BY dateModified")
+    @Query("SELECT * FROM song WHERE inLibrary IS NOT NULL ORDER BY dateModified, id")
     fun songsByDateModifiedAsc(): Flow<List<Song>>
 
     @Transaction
-    @Query("SELECT * FROM song WHERE inLibrary IS NOT NULL ORDER BY title COLLATE NOCASE ASC")
+    @Query("SELECT * FROM song WHERE inLibrary IS NOT NULL ORDER BY title COLLATE NOCASE ASC, id")
     fun songsByNameAsc(): Flow<List<Song>>
 
     @Transaction
@@ -119,7 +119,7 @@ interface SongsDao {
             FROM artist
             WHERE id IN (SELECT artistId FROM song_artist_map WHERE songId = song.id)
             ORDER BY name
-        ) COLLATE NOCASE
+        ) COLLATE NOCASE, song.id
     """)
     fun songsByArtistAsc(): Flow<List<Song>>
 
@@ -135,7 +135,7 @@ interface SongsDao {
             WHERE playCount.song = song.id) AS pc 
         FROM song 
         WHERE inLibrary IS NOT NULL 
-        ORDER BY pc ASC
+        ORDER BY pc ASC, song.id
     """)
     fun songsByPlayCountAsc(): Flow<List<Song>>
 
@@ -214,19 +214,19 @@ interface SongsDao {
     fun likedSongsCount(): Flow<Int>
 
     @Transaction
-    @Query("SELECT * FROM song WHERE liked ORDER BY likedDate")
+    @Query("SELECT * FROM song WHERE liked ORDER BY likedDate, id")
     fun likedSongsByCreateDateAsc(): Flow<List<Song>>
 
     @Transaction
-    @Query("SELECT * FROM song WHERE liked ORDER BY date")
+    @Query("SELECT * FROM song WHERE liked ORDER BY date, id")
     fun likedSongsByReleaseDateAsc(): Flow<List<Song>>
 
     @Transaction
-    @Query("SELECT * FROM song WHERE liked ORDER BY dateModified")
+    @Query("SELECT * FROM song WHERE liked ORDER BY dateModified, id")
     fun likedSongsByDateModifiedAsc(): Flow<List<Song>>
 
     @Transaction
-    @Query("SELECT * FROM song WHERE liked ORDER BY title COLLATE NOCASE ASC")
+    @Query("SELECT * FROM song WHERE liked ORDER BY title COLLATE NOCASE ASC, id")
     fun likedSongsByNameAsc(): Flow<List<Song>>
 
     @Transaction
@@ -238,7 +238,7 @@ interface SongsDao {
             FROM artist
             WHERE id IN (SELECT artistId FROM song_artist_map WHERE songId = song.id)
             ORDER BY name
-        ) COLLATE NOCASE
+        ) COLLATE NOCASE, song.id
     """)
     fun likedSongsByArtistAsc(): Flow<List<Song>>
 
@@ -250,7 +250,7 @@ interface SongsDao {
             WHERE playCount.song = song.id) AS pc 
         FROM song 
         WHERE liked IS NOT NULL 
-        ORDER BY pc ASC
+        ORDER BY pc ASC, song.id
     """)
     fun likedSongsByPlayCountAsc(): Flow<List<Song>>
 
@@ -288,23 +288,23 @@ interface SongsDao {
 
     // region Downloaded Songs Sort
     @Transaction
-    @Query("SELECT * FROM song WHERE isLocal = 0 AND dateDownload IS NOT NULL ORDER BY dateDownload")
+    @Query("SELECT * FROM song WHERE isLocal = 0 AND dateDownload IS NOT NULL ORDER BY dateDownload, id")
     fun downloadNoLocalSongs(): Flow<List<Song>>
 
     @Transaction
-    @Query("SELECT * FROM song WHERE isLocal = 0 AND dateDownload IS NOT NULL ORDER BY inLibrary")
+    @Query("SELECT * FROM song WHERE isLocal = 0 AND dateDownload IS NOT NULL ORDER BY inLibrary, id")
     fun downloadSongsByCreateDateAsc(): Flow<List<Song>>
 
     @Transaction
-    @Query("SELECT * FROM song WHERE isLocal = 0 AND dateDownload IS NOT NULL ORDER BY date")
+    @Query("SELECT * FROM song WHERE isLocal = 0 AND dateDownload IS NOT NULL ORDER BY date, id")
     fun downloadSongsByReleaseDateAsc(): Flow<List<Song>>
 
     @Transaction
-    @Query("SELECT * FROM song WHERE isLocal = 0 AND dateDownload IS NOT NULL ORDER BY dateModified")
+    @Query("SELECT * FROM song WHERE isLocal = 0 AND dateDownload IS NOT NULL ORDER BY dateModified, id")
     fun downloadSongsByDateModifiedAsc(): Flow<List<Song>>
 
     @Transaction
-    @Query("SELECT * FROM song WHERE isLocal = 0 AND dateDownload IS NOT NULL ORDER BY title COLLATE NOCASE ASC")
+    @Query("SELECT * FROM song WHERE isLocal = 0 AND dateDownload IS NOT NULL ORDER BY title COLLATE NOCASE ASC, id")
     fun downloadSongsByNameAsc(): Flow<List<Song>>
 
     @Transaction
@@ -316,7 +316,7 @@ interface SongsDao {
             FROM artist
             WHERE id IN (SELECT artistId FROM song_artist_map WHERE songId = song.id)
             ORDER BY name
-        ) COLLATE NOCASE
+        ) COLLATE NOCASE, song.id
     """)
     fun downloadSongsByArtistAsc(): Flow<List<Song>>
 
@@ -328,7 +328,7 @@ interface SongsDao {
             WHERE playCount.song = song.id) AS pc 
         FROM song 
         WHERE isLocal = 0 AND dateDownload IS NOT NULL
-        ORDER BY pc ASC
+        ORDER BY pc ASC, song.id
     """)
     fun downloadSongsByPlayCountAsc(): Flow<List<Song>>
 

@@ -331,13 +331,10 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                 if (SCANNER_DEBUG)
                     Log.v(TAG, "Found in database, updating song: ${song.song.title} rescan = $refreshExisting")
 
-                val oldSong = songMatch.first().song
-                val songToUpdate = song.song.song.copy(
-                    id = oldSong.id,
-                    localPath = song.song.song.localPath,
-                    liked = oldSong.liked,
-                    likedDate = oldSong.likedDate,
-                )
+                val oldSong = (songMatch.firstOrNull {
+                    it.song.localPath != null && it.song.localPath == song.song.song.localPath
+                } ?: songMatch.first()).song
+                val songToUpdate = mergeScannedLocalSong(oldSong, song.song.song)
 
                 // don't run if we will update these values in rescan anyways
                 // always ensure inLibrary and local path values are valid
@@ -1520,6 +1517,18 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                 mimeType = safeMime,
             )
         }
+
+        /** 合并新扫描的本地歌曲与库内既有记录，保留首次入库时间（添加日期）和收藏状态。 */
+        internal fun mergeScannedLocalSong(
+            oldSong: SongEntity,
+            scannedSong: SongEntity,
+        ): SongEntity = scannedSong.copy(
+            id = oldSong.id,
+            inLibrary = oldSong.inLibrary ?: scannedSong.inLibrary,
+            localPath = scannedSong.localPath,
+            liked = oldSong.liked,
+            likedDate = oldSong.likedDate,
+        )
 
         internal fun needsMetadataEncodingRepair(song: Song): Boolean =
             LocalTagEncodingRepair.needsRepair(song.song.title) ||

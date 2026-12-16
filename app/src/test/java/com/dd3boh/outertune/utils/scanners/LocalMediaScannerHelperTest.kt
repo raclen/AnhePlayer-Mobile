@@ -1,12 +1,14 @@
 package com.dd3boh.outertune.utils.scanners
 
 import android.provider.MediaStore
+import com.dd3boh.outertune.db.entities.SongEntity
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDateTime
 
 class LocalMediaScannerHelperTest {
 
@@ -304,5 +306,64 @@ class LocalMediaScannerHelperTest {
                 target = TagLibScanner.EmbeddedLocalMetadata(),
             )
         )
+    }
+
+    @Test
+    fun `mergeScannedLocalSong preserves original inLibrary date added and like state on rescan`() {
+        val originalAddedAt = LocalDateTime.of(2026, 12, 1, 10, 0, 0)
+        val originalLikedAt = LocalDateTime.of(2026, 12, 2, 12, 0, 0)
+        val rescanAt = LocalDateTime.of(2026, 12, 16, 11, 18, 0)
+        val oldSong = SongEntity(
+            id = "LS_OLD",
+            title = "旧标题",
+            inLibrary = originalAddedAt,
+            isLocal = true,
+            localPath = "/music/old.mp3",
+            liked = true,
+            likedDate = originalLikedAt,
+        )
+        val scannedSong = SongEntity(
+            id = "LS_NEW",
+            title = "新标题",
+            inLibrary = rescanAt,
+            isLocal = true,
+            localPath = "/music/new.mp3",
+            liked = false,
+            likedDate = null,
+        )
+
+        val merged = LocalMediaScanner.mergeScannedLocalSong(oldSong, scannedSong)
+
+        assertEquals("LS_OLD", merged.id)
+        assertEquals("新标题", merged.title)
+        assertEquals(originalAddedAt, merged.inLibrary)
+        assertEquals("/music/new.mp3", merged.localPath)
+        assertTrue(merged.liked)
+        assertEquals(originalLikedAt, merged.likedDate)
+    }
+
+    @Test
+    fun `mergeScannedLocalSong assigns new inLibrary when previously disabled song is re-added`() {
+        val rescanAt = LocalDateTime.of(2026, 12, 16, 11, 18, 0)
+        val disabledSong = SongEntity(
+            id = "LS_DISABLED",
+            title = "旧歌",
+            inLibrary = null,
+            isLocal = true,
+            localPath = null,
+        )
+        val scannedSong = SongEntity(
+            id = "LS_NEW",
+            title = "旧歌",
+            inLibrary = rescanAt,
+            isLocal = true,
+            localPath = "/music/restored.mp3",
+        )
+
+        val merged = LocalMediaScanner.mergeScannedLocalSong(disabledSong, scannedSong)
+
+        assertEquals("LS_DISABLED", merged.id)
+        assertEquals(rescanAt, merged.inLibrary)
+        assertEquals("/music/restored.mp3", merged.localPath)
     }
 }

@@ -102,9 +102,7 @@ import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
 import com.dd3boh.outertune.ui.dialog.ArtistDialog
 import com.dd3boh.outertune.ui.dialog.AudioFadeDialog
-import com.dd3boh.outertune.ui.dialog.CoverMenuDialog
 import com.dd3boh.outertune.ui.dialog.DetailsDialog
-import com.dd3boh.outertune.ui.dialog.LocalTagsEditorDialog
 import com.dd3boh.outertune.ui.dialog.PlaybackPathDialog
 import com.dd3boh.outertune.ui.dialog.rememberDownloadQualityLauncher
 import com.dd3boh.outertune.ui.dialog.StandardDialogProperties
@@ -181,12 +179,6 @@ fun PlayerMenu(
         mutableStateOf(false)
     }
     var showSelectArtistDialog by rememberSaveable {
-        mutableStateOf(false)
-    }
-    var showCoverDialog by rememberSaveable {
-        mutableStateOf(false)
-    }
-    var showTagEditorDialog by rememberSaveable {
         mutableStateOf(false)
     }
     var showDeleteLocalDialog by rememberSaveable {
@@ -420,22 +412,8 @@ fun PlayerMenu(
                 modifier = itemModifier,
                 compact = isWideLandscape,
             ) {
-                menuState.show {
-                    MusicTagEditorMenu(
-                        mediaMetadata = mediaMetadata,
-                        localPath = librarySong?.song?.localPath ?: mediaMetadata.localPath,
-                        onCoverMatch = { showCoverDialog = true },
-                        onTagEdit = { showTagEditorDialog = true },
-                        onLyricsMatch = {
-                            val tagPath = librarySong?.song?.localPath ?: mediaMetadata.localPath
-                            menuState.showLyricsMenu(
-                                playerConnection,
-                                mediaMetadata.copy(localPath = tagPath),
-                                openSearch = true,
-                            )
-                        },
-                    )
-                }
+                val tagPath = librarySong?.song?.localPath ?: mediaMetadata.localPath
+                menuState.openTagEditor(mediaMetadata.copy(localPath = tagPath))
             }
         }
         add { itemModifier ->
@@ -633,29 +611,6 @@ fun PlayerMenu(
                 onDismiss()
             }
         )
-    }
-
-    if (showCoverDialog) {
-        CoverMenuDialog(
-            mediaMetadata = mediaMetadata,
-            localPath = librarySong?.song?.localPath ?: mediaMetadata.localPath,
-            onDismiss = { showCoverDialog = false },
-            onCoverUpdated = { newThumb ->
-                playerConnection.updateLocalCover(mediaMetadata.id, newThumb)
-            },
-        )
-    }
-
-    if (showTagEditorDialog) {
-        val tagPath = librarySong?.song?.localPath ?: mediaMetadata.localPath
-        if (!tagPath.isNullOrBlank()) {
-            LocalTagsEditorDialog(
-                mediaMetadata = mediaMetadata,
-                localPath = tagPath,
-                onDismiss = { showTagEditorDialog = false },
-                onTagsSaved = { playerConnection.refreshLocalMetadata(mediaMetadata.id) },
-            )
-        }
     }
 
     if (showDeleteLocalDialog) {

@@ -44,6 +44,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
+import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.ui.dialog.MusicTagEditorHost
 import com.dd3boh.outertune.ui.theme.AppShapes
 import com.dd3boh.outertune.ui.theme.AppStyle
 
@@ -62,6 +64,17 @@ class MenuState @OptIn(ExperimentalMaterial3Api::class) constructor(
         private set
     var presentationId by mutableIntStateOf(0)
         private set
+    var tagEditorTarget by mutableStateOf<MediaMetadata?>(null)
+        private set
+
+    fun openTagEditor(metadata: MediaMetadata) {
+        tagEditorTarget = metadata
+        dismiss()
+    }
+
+    fun closeTagEditor() {
+        tagEditorTarget = null
+    }
 
     @OptIn(ExperimentalMaterial3Api::class)
     fun show(playerMenu: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
@@ -96,6 +109,13 @@ fun BottomSheetMenu(
     background: Color = Color.Transparent,
 ) {
     val focusManager = LocalFocusManager.current
+
+    state.tagEditorTarget?.let { target ->
+        MusicTagEditorHost(
+            mediaMetadata = target,
+            onDismiss = state::closeTagEditor,
+        )
+    }
 
     if (state.isVisible) {
         val density = LocalDensity.current
