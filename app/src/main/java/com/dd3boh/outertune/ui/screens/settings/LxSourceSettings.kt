@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarScrollBehavior
 import com.dd3boh.outertune.ui.component.AdaptiveGlassScreen
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -73,6 +74,7 @@ import com.dd3boh.outertune.ui.component.PreferenceEntry
 import com.dd3boh.outertune.ui.component.PreferenceGroupTitle
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.dialog.LxSourceUpdateDialog
+import com.dd3boh.outertune.ui.dialog.LxSourceUpdatePrompt
 import com.dd3boh.outertune.ui.dialog.TextFieldDialog
 import com.dd3boh.outertune.ui.utils.backToMain
 import com.dd3boh.outertune.utils.dataStore
@@ -105,6 +107,17 @@ fun LxSourceSettings(
     val updateAlerts by LxSourceRuntime.updateAlerts.collectAsState()
     var inspectingUpdateAlert by remember { mutableStateOf<LxUpdateAlert?>(null) }
     var replacingTargetSource by remember { mutableStateOf<LxSourceItem?>(null) }
+
+    val updateCheckSession = remember { Any() }
+    DisposableEffect(updateCheckSession) {
+        LxSourceRuntime.beginUpdateCheckSession(updateCheckSession)
+        onDispose { LxSourceRuntime.endUpdateCheckSession(updateCheckSession) }
+    }
+
+    // 配置保存后才检查新音源；离开页面或配置再次变化时取消旧检查。
+    LaunchedEffect(sourceListJson, activeSourceId, legacyScript) {
+        LxSourceRuntime.checkActiveSourceUpdates(updateCheckSession)
+    }
 
     // 内存反序列化多音源列表，兼容旧的单个音源自动迁移
     val sourceList = remember(sourceListJson, legacyScript, legacyName) {
@@ -179,7 +192,6 @@ fun LxSourceSettings(
         saveSelection("已导入并启用音源：${newItem.name}") { current, _ ->
             LxSourceSelection.upsertOrReplaceByBaseName(current, newItem) to newItem.id
         }
-        LxSourceRuntime.warmActiveSource(force = true)
     }
 
     // 切换当前激活音源
@@ -188,7 +200,6 @@ fun LxSourceSettings(
             check(current.any { it.id == item.id }) { "音源已移除" }
             current to item.id
         }
-        LxSourceRuntime.warmActiveSource(force = true)
     }
 
     // 删除音源
@@ -346,7 +357,10 @@ fun LxSourceSettings(
 
                         updateAlerts[item.id]?.let { alert ->
                             IconButton(
-                                onClick = { inspectingUpdateAlert = alert },
+                                onClick = {
+                                    LxSourceRuntime.dismissUpdatePrompt(alert.sourceId)
+                                    inspectingUpdateAlert = alert
+                                },
                             ) {
                                 Icon(
                                     Icons.Rounded.NewReleases,
@@ -451,6 +465,11 @@ fun LxSourceSettings(
             onDismiss = { showUrlDialog = false },
         )
     }
+
+    // 弹框在页面内稳定挂载，不依赖 Activity 主窗口焦点或前后台切换。
+    LxSourceUpdatePrompt(
+        canShow = inspectingUpdateAlert == null && !showUrlDialog && !isDownloading && replacingTargetSource == null,
+    )
 
     inspectingUpdateAlert?.let { alert ->
         LxSourceUpdateDialog(

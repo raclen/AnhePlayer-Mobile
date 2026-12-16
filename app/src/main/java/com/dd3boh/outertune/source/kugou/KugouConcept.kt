@@ -59,6 +59,8 @@ object KugouConcept {
     private val qrVersions = java.util.concurrent.ConcurrentHashMap<String, Long>()
     // 只缓存当前授权会话的目录摘要，不落盘；上限与账号列表分页上限一致。
     private val accountPlaylists = linkedMapOf<String, KugouAccountPlaylist>()
+    // 每个账号歌单实际有曲目的来源（全局 ID 或 listid 兜底），避免每页重复试探；仅限当前授权会话。
+    private val accountSongsSources = linkedMapOf<String, String>()
 
     @Synchronized fun initialize(context: Context) {
         if (::store.isInitialized) return
@@ -98,7 +100,10 @@ object KugouConcept {
     private suspend fun <T> optional(action: suspend () -> T): T? = try { action() }
         catch (e: CancellationException) { throw e } catch (_: Exception) { null }
     private fun publishSession() {
-        if (mutableState.value.accountScope != session.accountScope || !session.loggedIn) accountPlaylists.clear()
+        if (mutableState.value.accountScope != session.accountScope || !session.loggedIn) {
+            accountPlaylists.clear()
+            accountSongsSources.clear()
+        }
         mutableState.update { it.copy(status = when {
             !session.loggedIn -> KugouAccountStatus.SIGNED_OUT
             session.accountExpired -> KugouAccountStatus.EXPIRED
@@ -258,6 +263,7 @@ object KugouConcept {
     }
     private fun markExpired() {
         accountPlaylists.clear()
+        accountSongsSources.clear()
         // 过期也撤销 scope 并持久化，防止进程重建或 StateFlow 合并瞬时状态后旧详情重新生效。
         session = session.withExpiredScope()
         version.update { it + 1 }
@@ -490,23 +496,85 @@ object KugouConcept {
     }
 
     suspend fun getAccountPlaylistSongs(accountScope: String, listId: String, page: Int = 1): KugouAccountPage<MediaMetadata> {
-        // 先核对本人账号列表确认歌单归属；自建歌单只走 cloudlist listid，收藏的他人歌单在同会话下用绑定的 globalId 读取曲目。
+        // 先核对本人账号列表确认歌单归属，逐页只读取当前会话内已确认的账号歌单。
         val playlist = getAccountPlaylist(accountScope, listId)
         val current = accountSnapshot(accountScope)
-        val response = if (playlist.isCollected && playlist.globalId.isNotBlank()) {
-            accountPlaylistRequest(
-                path = KugouAccountPlaylistProtocol.COLLECTED_SONGS_PATH,
-                current = current,
-                query = KugouAccountPlaylistProtocol.collectedSongsQuery(playlist.globalId, page),
-                router = null,
-            )
-        } else {
-            val body = KugouAccountPlaylistProtocol.songsBody(current, listId, page)
-            accountPlaylistRequest(KugouAccountPlaylistProtocol.SONGS_PATH, current, body, KugouAccountPlaylistProtocol.accountQuery)
-        }
-        val result = KugouAccountPlaylistProtocol.songs(response)
+        val result = accountPlaylistSongsPage(playlist, current, page)
         checkAccountScope(accountScope)
         return result
+    }
+
+    /** 曲目来源：有全局 ID 时走公开曲目接口，否则退回同会话 cloudlist listid 详情。 */
+    private data class AccountSongsSource(val gid: String?) {
+        val key: String get() = gid.orEmpty()
+    }
+
+    // 收藏歌单的曲目属于原作者歌单（list_create_gid），本人列表行只是指向它的副本，副本自身 gid 通常没有曲目。
+    // 自建与默认歌单仍只走同会话 cloudlist 详情，保持既有账号内边界不变。
+    private suspend fun accountPlaylistSongsPage(
+        playlist: KugouAccountPlaylist,
+        current: KugouSession,
+        page: Int,
+    ): KugouAccountPage<MediaMetadata> {
+        val sources = buildList {
+            if (playlist.isCollected) {
+                add(AccountSongsSource(playlist.globalId.takeIf(String::isNotBlank)))
+                add(AccountSongsSource(playlist.ownGlobalId.takeIf(String::isNotBlank)))
+            }
+            add(AccountSongsSource(null))
+        }.distinctBy { it.key }
+        val resolved = accountMutex.withLock { accountSongsSources[playlist.listId] }
+        // 后续分页只认已定位的来源，避免同一歌单的不同页混用两份曲目。
+        val ordered = if (page <= 1) sources
+        else listOf(sources.firstOrNull { it.key == resolved } ?: sources.first())
+        // 整页都是失效条目时页长仍有效，先留作兜底，继续尝试其他来源能否解析出歌曲。
+        var partial: KugouAccountPage<MediaMetadata>? = null
+        var empty: KugouAccountPage<MediaMetadata>? = null
+        var failure: Exception? = null
+        ordered.forEach { source ->
+            val result = try {
+                KugouAccountPlaylistProtocol.songs(
+                    if (source.gid != null) {
+                        accountPlaylistRequest(
+                            path = KugouAccountPlaylistProtocol.COLLECTED_SONGS_PATH,
+                            current = current,
+                            query = KugouAccountPlaylistProtocol.collectedSongsQuery(source.gid, page),
+                            router = null,
+                        )
+                    } else {
+                        accountPlaylistRequest(
+                            path = KugouAccountPlaylistProtocol.SONGS_PATH,
+                            current = current,
+                            body = KugouAccountPlaylistProtocol.songsBody(current, playlist.listId, page),
+                            query = KugouAccountPlaylistProtocol.accountQuery,
+                        )
+                    }
+                )
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                // 登录失效必须立即上报；其余失败（含 listid 详情被限制）只让出当前来源继续试下一个。
+                if (e is KugouApiException && e.authenticationExpired) throw e
+                if (failure == null) failure = e
+                null
+            }
+            if (result == null) return@forEach
+            // 有行数也可能全部是无法解析的失效条目，按真正解析出的歌曲判断来源是否可用。
+            if (result.rawCount > 0 && result.items.isNotEmpty()) {
+                if (source.key != sources.first().key) {
+                    accountMutex.withLock { accountSongsSources[playlist.listId] = source.key }
+                }
+                return result
+            }
+            // 空页可能只是选错了来源，先记下第一个空结果，全部候选为空时按真实空歌单返回。
+            if (result.rawCount > 0) { if (partial == null) partial = result } else if (empty == null) empty = result
+        }
+        // 有页长就先返回它，分页能继续推进，进步的来源尝试留给后续分页。
+        (partial ?: empty)?.let { fallback ->
+            if (fallback.items.isEmpty() && page <= 1 && (playlist.songCount ?: 0L) > 0L) {
+                AppLogManager.w(TAG, "酷狗账号歌单曲目为空但上游声明有曲目，已尝试 ${ordered.size} 个来源")
+            }
+            return fallback
+        }
+        throw failure ?: IOException("酷狗账号歌单曲目读取失败，请稍后重试")
     }
 
     suspend fun getAllAccountPlaylistSongs(accountScope: String, listId: String): List<MediaMetadata> {

@@ -94,13 +94,20 @@ class KugouHomeViewModel @Inject constructor() : ViewModel() {
             try {
                 var pagination = KugouAccountPagination()
                 val playlists = linkedMapOf<String, KugouAccountPlaylist>()
+                var pagesLoaded = 0
                 do {
                     val result = KugouConcept.getAccountPlaylists(scope, pagination.requireNextPage())
                     pagination = pagination.advance(result)
+                    pagesLoaded += 1
                     result.items.forEach { playlists[it.listId] = it }
-                } while (playlists.size < 6 && pagination.hasMore)
+                    val createdCount = playlists.values.count { !it.isCollected }
+                    val collectedCount = playlists.size - createdCount
+                } while ((createdCount < PREVIEW_LIMIT || collectedCount < PREVIEW_LIMIT) && pagination.hasMore && pagesLoaded < MAX_HOME_PLAYLIST_PAGES)
                 if (request == playlistsGeneration && KugouConcept.isAccountScopeActive(scope)) {
-                    mutableMyPlaylists.value = KugouHomePlaylistsUiState(accountScope = scope, playlists = playlists.values.take(6))
+                    mutableMyPlaylists.value = KugouHomePlaylistsUiState(
+                        accountScope = scope,
+                        playlists = playlists.values.toList(),
+                    )
                 }
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 if (request == playlistsGeneration && KugouConcept.isAccountScopeActive(scope)) {
@@ -152,6 +159,8 @@ class KugouHomeViewModel @Inject constructor() : ViewModel() {
     }
 
     private companion object {
+        const val PREVIEW_LIMIT = 6
+        const val MAX_HOME_PLAYLIST_PAGES = 5
         val radioErrorKeys = setOf("radio", "radioSongs")
     }
 }
@@ -172,4 +181,7 @@ data class KugouHomePlaylistsUiState(
     val playlists: List<KugouAccountPlaylist> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null,
-)
+) {
+    val createdPlaylists: List<KugouAccountPlaylist> get() = playlists.filterNot { it.isCollected }
+    val collectedPlaylists: List<KugouAccountPlaylist> get() = playlists.filter { it.isCollected }
+}

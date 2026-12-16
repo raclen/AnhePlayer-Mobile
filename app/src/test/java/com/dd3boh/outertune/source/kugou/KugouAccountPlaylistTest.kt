@@ -73,9 +73,55 @@ class KugouAccountPlaylistTest {
         assertFalse(result.items[0].isCollected)
         assertEquals("https://example.test/480/cover.jpg", result.items[0].coverUrl)
         assertEquals("gid-collected", result.items[1].globalId)
+        assertEquals("gid-collected", result.items[1].ownGlobalId)
         assertTrue(result.items[1].isCollected)
         assertTrue(result.items[2].isDefault)
         assertFalse(result.items[2].isCollected)
+    }
+
+    @Test fun `collected playlist prefers creator gid over the empty local copy`() {
+        // 收藏行的自身 gid 是本人账号内的副本，曲目属于 list_create_gid 指向的原作者歌单。
+        val body = response(buildJsonObject {
+            put("userid", session.userId)
+            put("info", buildJsonArray {
+                add(buildJsonObject {
+                    put("listid", "3"); put("name", "示例收藏歌单"); put("count", 93)
+                    put("type", 1); put("global_collection_id", "collection_3_${session.userId}_3_0")
+                    put("list_create_userid", "20002"); put("list_create_listid", "11")
+                    put("list_create_gid", "collection_3_20002_11_0")
+                })
+            })
+        })
+        val playlist = KugouAccountPlaylistProtocol.playlists(body, session.userId).items.single()
+        assertEquals("collection_3_20002_11_0", playlist.globalId)
+        assertEquals("collection_3_${session.userId}_3_0", playlist.ownGlobalId)
+        assertTrue(playlist.isCollected)
+        assertEquals("collection_3_20002_11_0", KugouAccountPlaylistProtocol.collectedSongsQuery(playlist.globalId, 1)["global_collection_id"])
+
+        // 缺少 type 与外部创建者字段时，两个 gid 不一致同样足以判定为收藏副本。
+        val gidOnly = KugouAccountPlaylistProtocol.playlists(response(buildJsonObject {
+            put("userid", session.userId)
+            put("info", buildJsonArray { add(buildJsonObject {
+                put("listid", "5"); put("name", "未知来源")
+                put("global_collection_id", "collection_3_${session.userId}_5_0")
+                put("list_create_gid", "collection_3_20002_11_0")
+            }) })
+        }), session.userId).items.single()
+        assertTrue(gidOnly.isCollected)
+        assertEquals("collection_3_20002_11_0", gidOnly.globalId)
+
+        // 自建歌单两者一致，不会被改成 creator gid。
+        val created = KugouAccountPlaylistProtocol.playlists(response(buildJsonObject {
+            put("userid", session.userId)
+            put("info", buildJsonArray { add(buildJsonObject {
+                put("listid", "9"); put("name", "自建"); put("type", 0)
+                put("global_collection_id", "collection_3_${session.userId}_9_0")
+                put("list_create_userid", session.userId); put("list_create_listid", "9")
+                put("list_create_gid", "collection_3_${session.userId}_9_0")
+            }) })
+        }), session.userId).items.single()
+        assertFalse(created.isCollected)
+        assertEquals("collection_3_${session.userId}_9_0", created.globalId)
     }
 
     @Test fun `collected playlist tracks query uses globalId with current session and reads list_info count`() {

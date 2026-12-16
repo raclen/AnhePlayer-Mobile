@@ -96,7 +96,10 @@ object LxSourceRuntime {
     val updateAlerts: StateFlow<Map<String, LxUpdateAlert>> = _updateAlerts.asStateFlow()
     private val _pendingUpdateQueue = MutableStateFlow<List<LxUpdateAlert>>(emptyList())
     val pendingUpdateQueue: StateFlow<List<LxUpdateAlert>> = _pendingUpdateQueue.asStateFlow()
-    @Volatile private var lastWarmedHash: String? = null
+    private val updateCheckLock = Any()
+    private var updateCheckSession: Any? = null
+    private var updateCheckEpoch: Long? = null
+    private val notifiedUpdates = mutableMapOf<String, String>()
 
     internal data class SourceSnapshot(
         val sources: List<LxSourceItem>,
@@ -106,7 +109,14 @@ object LxSourceRuntime {
     )
 
     /** 点击时立即作废旧保存；持久化 revision 由设置的原子 edit 更新。 */
-    fun beginManualSourceChange() { selectionEpoch.incrementAndGet() }
+    fun beginManualSourceChange() {
+        synchronized(updateCheckLock) {
+            selectionEpoch.incrementAndGet()
+            updateCheckEpoch = null
+            _updateAlerts.value = emptyMap()
+            _pendingUpdateQueue.value = emptyList()
+        }
+    }
 
     internal suspend fun sourceSnapshot(): SourceSnapshot {
         check(::appContext.isInitialized) { "洛雪音源运行时尚未初始化" }
@@ -218,6 +228,7 @@ object LxSourceRuntime {
     }
 
     private class ScriptRuntime(val hash: String) {
+        @Volatile var updateAlertPayload: JsonObject? = null
         val thread = HandlerThread("LxSourceRuntime").apply { start() }
         val handler = Handler(thread.looper)
         val ready = CompletableDeferred<LxBridgeDispatcher>()
@@ -254,26 +265,54 @@ object LxSourceRuntime {
         appContext = context.applicationContext
     }
 
-    /** 后台预热当前默认音源以触发脚本内的 updateAlert 检查，不阻塞界面。 */
-    fun warmActiveSource(force: Boolean = false) {
-        if (!::appContext.isInitialized) return
-        runtimeScope.launch {
-            runCatching {
-                val active = sourceSnapshot().sources.firstOrNull() ?: return@launch
-                val hash = active.script.sha256()
-                if (!force && lastWarmedHash == hash && runtimes[hash]?.closed == false) return@launch
-                lastWarmedHash = hash
-                withScript(active.script) { _, _ -> }
-            }
+    /** 更新提示由导入音源页面持有，旧页面退出不能清掉新页面的会话。 */
+    fun beginUpdateCheckSession(session: Any) = synchronized(updateCheckLock) {
+        updateCheckSession = session
+        updateCheckEpoch = null
+        notifiedUpdates.clear()
+        _updateAlerts.value = emptyMap()
+        _pendingUpdateQueue.value = emptyList()
+    }
+
+    fun endUpdateCheckSession(session: Any) = synchronized(updateCheckLock) {
+        if (updateCheckSession === session) {
+            updateCheckSession = null
+            updateCheckEpoch = null
+            notifiedUpdates.clear()
+            _updateAlerts.value = emptyMap()
+            _pendingUpdateQueue.value = emptyList()
         }
     }
 
-    fun dismissUpdatePrompt(sourceId: String) {
+    /** 只由页面协程调用，配置保存后检查；取消不影响正在播放或下载的共享实例。 */
+    suspend fun checkActiveSourceUpdates(session: Any) {
+        if (!::appContext.isInitialized) return
+        try {
+            val snapshot = sourceSnapshot()
+            val active = snapshot.sources.firstOrNull() ?: return
+            currentCoroutineContext().ensureActive()
+            synchronized(updateCheckLock) {
+                if (updateCheckSession !== session || selectionEpoch.get() != snapshot.epoch) return
+                updateCheckEpoch = snapshot.epoch
+            }
+            withScript(active.script) { _, instance ->
+                // 播放可能已经初始化脚本，重用其通知，避免为检查更新重复执行脚本。
+                instance.updateAlertPayload?.let { publishUpdateAlert(instance.hash, it, session, snapshot.epoch) }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w(TAG, "洛雪音源更新检查失败：" + error.javaClass.simpleName)
+        }
+    }
+
+    fun dismissUpdatePrompt(sourceId: String) = synchronized(updateCheckLock) {
         _pendingUpdateQueue.value = _pendingUpdateQueue.value.filterNot { it.sourceId == sourceId }
     }
 
-    fun clearSourceUpdateAlert(sourceId: String) {
+    fun clearSourceUpdateAlert(sourceId: String) = synchronized(updateCheckLock) {
         _updateAlerts.value = _updateAlerts.value - sourceId
+        notifiedUpdates.remove(sourceId)
         dismissUpdatePrompt(sourceId)
     }
 
@@ -352,7 +391,6 @@ object LxSourceRuntime {
             if (wasActive) {
                 synchronized(this@LxSourceRuntime) {
                     defaultHash = replacedItem.script.sha256()
-                    lastWarmedHash = defaultHash
                     pruneRuntimes()
                 }
             }
@@ -583,30 +621,51 @@ object LxSourceRuntime {
     }
 
     private fun onScriptUpdateAlert(scriptHash: String, payload: JsonObject) {
+        // 脚本可在播放初始化时自行报告更新；先记在实例内，页面外不排队、不弹框。
+        synchronized(this) { runtimes[scriptHash]?.updateAlertPayload = payload }
+        val (session, epoch) = synchronized(updateCheckLock) {
+            val session = updateCheckSession ?: return
+            val epoch = updateCheckEpoch ?: return
+            session to epoch
+        }
+        runtimeScope.launch {
+            try {
+                publishUpdateAlert(scriptHash, payload, session, epoch)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w(TAG, "洛雪音源更新提示读取失败：" + error.javaClass.simpleName)
+            }
+        }
+    }
+
+    private suspend fun publishUpdateAlert(scriptHash: String, payload: JsonObject, session: Any, epoch: Long) {
         val parsed = LxSourceSelection.parseUpdateAlertPayload(payload) ?: return
         val (log, updateUrl) = parsed
-        runtimeScope.launch {
-            val settings = if (::appContext.isInitialized) appContext.dataStore.data.first() else null
-            val ordered = settings?.let { LxSourceSelection.orderedSources(it) }.orEmpty()
-            val matched = ordered.firstOrNull { it.script.sha256() == scriptHash }
-            val fallbackName = (payload["name"] as? JsonPrimitive)?.contentOrNull?.trim()
-                ?.takeIf { it.isNotEmpty() && it != "AnhePlayer 洛雪音源" }
-                ?: "自定义音源"
-            val sourceId = matched?.id ?: scriptHash
-            val alert = LxUpdateAlert(
-                sourceId = sourceId,
-                sourceHash = scriptHash,
-                sourceName = matched?.name ?: fallbackName,
-                currentVersion = matched?.version,
-                log = log,
-                updateUrl = updateUrl,
-            )
+        if (synchronized(updateCheckLock) {
+            updateCheckSession !== session || updateCheckEpoch != epoch || selectionEpoch.get() != epoch
+        }) return
+        val settings = appContext.dataStore.data.first()
+        val ordered = LxSourceSelection.orderedSources(settings)
+        val matched = ordered.firstOrNull { it.script.sha256() == scriptHash } ?: return
+        val sourceId = matched.id
+        val alert = LxUpdateAlert(
+            sourceId = sourceId,
+            sourceHash = scriptHash,
+            sourceName = matched.name,
+            currentVersion = matched.version,
+            log = log,
+            updateUrl = updateUrl,
+        )
+        val isActive = ordered.firstOrNull()?.id == sourceId
+        val dismissed = readDismissedAlerts(settings)[sourceId] == alert.fingerprint
+        synchronized(updateCheckLock) {
+            // DataStore 读取期间可能已经离开页面，提交状态前再次核对会话身份。
+            if (updateCheckSession !== session || updateCheckEpoch != epoch || selectionEpoch.get() != epoch) return
             _updateAlerts.value = _updateAlerts.value + (sourceId to alert)
-
-            val isActive = ordered.firstOrNull()?.id == matched?.id || scriptHash == defaultHash
-            val dismissed = settings?.let { readDismissedAlerts(it)[sourceId] == alert.fingerprint } ?: false
-            if (isActive && !dismissed && _pendingUpdateQueue.value.none { it.sourceId == sourceId }) {
-                _pendingUpdateQueue.value = _pendingUpdateQueue.value + alert
+            if (isActive && !dismissed && notifiedUpdates[sourceId] != alert.fingerprint) {
+                notifiedUpdates[sourceId] = alert.fingerprint
+                _pendingUpdateQueue.value = _pendingUpdateQueue.value.filterNot { it.sourceId == sourceId } + alert
             }
         }
     }

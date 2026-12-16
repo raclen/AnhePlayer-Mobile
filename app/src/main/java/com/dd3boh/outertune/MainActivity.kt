@@ -160,7 +160,6 @@ import com.dd3boh.outertune.ui.component.MainNavigationDrawer
 import com.dd3boh.outertune.ui.component.MainNavigationTopBar
 import com.dd3boh.outertune.ui.component.AppUpdatePrompt
 import com.dd3boh.outertune.ui.component.PlaybackErrorDialog
-import com.dd3boh.outertune.ui.dialog.LxSourceUpdatePrompt
 import com.dd3boh.outertune.ui.dialog.StandardDialogProperties
 import com.dd3boh.outertune.ui.dialog.standardDialogModifier
 import com.dd3boh.outertune.ui.component.shimmer.ShimmerTheme
@@ -304,7 +303,6 @@ class MainActivity : ComponentActivity() {
             }
         }
         appUpdateViewModel.checkAutomatically()
-        com.dd3boh.outertune.source.lx.LxSourceRuntime.warmActiveSource()
         com.dd3boh.outertune.source.kugou.KugouConcept.onForeground()
         webDavSyncManager.onAppForeground()
     }
@@ -841,8 +839,15 @@ class MainActivity : ComponentActivity() {
                                     )) {
                                         com.dd3boh.outertune.ui.screens.kugou.KugouCollectionScreen(navController, scrollBehavior)
                                     }
-                                    composable("kugou/my-playlists") {
-                                        com.dd3boh.outertune.ui.screens.kugou.KugouAccountPlaylistsScreen(navController, scrollBehavior)
+                                    composable(
+                                        "kugou/my-playlists?section={section}",
+                                        arguments = listOf(navArgument("section") { type = NavType.StringType; defaultValue = "" }),
+                                    ) { entry ->
+                                        com.dd3boh.outertune.ui.screens.kugou.KugouAccountPlaylistsScreen(
+                                            navController,
+                                            scrollBehavior,
+                                            initialSection = entry.arguments?.getString("section").orEmpty(),
+                                        )
                                     }
                                     composable("kugou/account-playlist/{listId}?accountScope={accountScope}", arguments = listOf(
                                         navArgument("listId") { type = NavType.StringType },
@@ -1401,15 +1406,6 @@ class MainActivity : ComponentActivity() {
                                     },
                                 )
                             }
-
-                            LxSourceUpdatePrompt(
-                                canShow = isActivityResumed && hasActivityWindowFocus && startupScanComplete &&
-                                    drawerState.currentValue == DrawerValue.Closed &&
-                                    drawerState.targetValue == DrawerValue.Closed &&
-                                    !showExitConfirmDialog &&
-                                    !menuState.isVisible &&
-                                    playbackErrorDialogInfo == null,
-                            )
 
                             if (BuildConfig.DEBUG) {
                                 val debugColour = Color.Red

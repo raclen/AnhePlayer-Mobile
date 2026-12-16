@@ -445,8 +445,10 @@ fun KugouHomeScreen(
                             }
 
                             KugouHomeTab.PLAYLISTS -> {
+                                val createdPlaylists = if (myPlaylistsCurrent) myPlaylists.createdPlaylists else emptyList()
+                                val collectedPlaylists = if (myPlaylistsCurrent) myPlaylists.collectedPlaylists else emptyList()
                                 item("my_playlists_title") {
-                                    KugouSectionTitle("我的歌单", "查看全部", subtitle = "创建、收藏及默认歌单") {
+                                    KugouSectionTitle("我的歌单", "查看全部", subtitle = "账号创建及默认歌单") {
                                         navController.navigate("kugou/my-playlists")
                                     }
                                     when (account.status) {
@@ -465,18 +467,33 @@ fun KugouHomeScreen(
                                             }
                                             if (myPlaylistsCurrent) {
                                                 myPlaylists.error?.let { KugouMessage(it, viewModel::refreshMyPlaylists, isError = true) }
-                                                if (!myPlaylists.loading && myPlaylists.error == null && myPlaylists.playlists.isEmpty()) {
-                                                    KugouMessage("此账号暂无歌单。")
+                                                if (!myPlaylists.loading && myPlaylists.error == null && createdPlaylists.isEmpty()) {
+                                                    KugouMessage(if (collectedPlaylists.isEmpty()) "此账号暂无歌单。" else "暂无自建或默认歌单。")
                                                 }
                                             }
                                         }
                                     }
                                 }
-                                if (account.status == KugouAccountStatus.SIGNED_IN && myPlaylistsCurrent && myPlaylists.playlists.isNotEmpty()) {
+                                if (account.status == KugouAccountStatus.SIGNED_IN && createdPlaylists.isNotEmpty()) {
                                     groupedListItems(
-                                        items = myPlaylists.playlists,
+                                        items = createdPlaylists.take(6),
                                         columns = songColumns,
                                         keyPrefix = "my_pl",
+                                        itemId = { it.listId },
+                                    ) { playlist ->
+                                        KugouAccountPlaylistRow(playlist, account.accountScope.orEmpty(), navController)
+                                    }
+                                }
+                                if (account.status == KugouAccountStatus.SIGNED_IN && collectedPlaylists.isNotEmpty()) {
+                                    item("collected_playlists_title") {
+                                        KugouSectionTitle("收藏歌单", "查看全部", subtitle = "账号收藏的他人歌单") {
+                                            navController.navigate("kugou/my-playlists?section=collected")
+                                        }
+                                    }
+                                    groupedListItems(
+                                        items = collectedPlaylists.take(6),
+                                        columns = songColumns,
+                                        keyPrefix = "col_pl",
                                         itemId = { it.listId },
                                     ) { playlist ->
                                         KugouAccountPlaylistRow(playlist, account.accountScope.orEmpty(), navController)

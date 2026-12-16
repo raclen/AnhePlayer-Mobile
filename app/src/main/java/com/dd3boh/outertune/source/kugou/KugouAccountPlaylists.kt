@@ -13,7 +13,10 @@ import java.security.MessageDigest
 
 data class KugouAccountPlaylist(
     val listId: String,
+    /** 曲目内容所属的全局歌单 ID：收藏歌单为原作者歌单，自建歌单与 [ownGlobalId] 相同。 */
     val globalId: String,
+    /** 本行回显的全局歌单 ID（本人账号内的副本）；收藏歌单的副本通常没有曲目。 */
+    val ownGlobalId: String = "",
     val creatorId: String,
     val title: String,
     val coverUrl: String?,
@@ -117,11 +120,19 @@ internal object KugouAccountPlaylistProtocol {
             val creatorId = row.text("list_create_userid", "create_userid", "userid")
             val createListId = row.text("list_create_listid", "create_listid", "from_listid")
             val listType = row.number("type", "list_type")
+            // 收藏歌单在本人账号里只是指向原作者歌单的副本，自身 gid 取不到曲目；
+            // 必须优先用 list_create_gid，自建歌单两者相同，缺失时再回退本行 gid。
+            val ownGid = row.text("global_collection_id", "globalCollectionId", "gid")
+            val createGid = row.text("list_create_gid", "create_gid")
             val isCollected = listType == 1L ||
                 (creatorId.isNotBlank() && creatorId != "0" && creatorId != userId) ||
-                (createListId.isNotBlank() && createListId != "0" && createListId != id)
+                (createListId.isNotBlank() && createListId != "0" && createListId != id) ||
+                // 两个 gid 同时存在却不一致，说明本行是他人歌单的副本。
+                (ownGid.isNotBlank() && createGid.isNotBlank() && createGid != ownGid)
             KugouAccountPlaylist(
-                listId = id, globalId = row.text("global_collection_id", "globalCollectionId", "gid", "list_create_gid"),
+                listId = id,
+                globalId = if (isCollected) createGid.ifBlank { ownGid } else ownGid.ifBlank { createGid },
+                ownGlobalId = ownGid,
                 creatorId = creatorId, title = title,
                 coverUrl = row.text("pic", "sizable_cover", "flexible_cover", "cover", "imgurl").replace("{size}", "480")
                     .replace("http://", "https://").takeIf { it.startsWith("https://") },
