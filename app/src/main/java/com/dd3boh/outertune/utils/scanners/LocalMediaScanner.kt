@@ -1009,8 +1009,14 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
         }
 
         // 系统未归类为音乐的 WMA 仍可能在已授权目录中；只给 WMA 补这条扫描路径。
-        if (scanPaths.isNotEmpty()) {
-            indexedWma.addAll(registerWmaDocuments(getScanFiles(scanPaths, excludedScanPaths, context)))
+        val safAudioPaths = if (scanPaths.isNotEmpty()) {
+            val safAudioFiles = getScanFiles(scanPaths, excludedScanPaths, context)
+            indexedWma.addAll(registerWmaDocuments(safAudioFiles))
+            safAudioFiles.mapNotNull { uri ->
+                runCatching { absoluteFilePathFromUri(context, uri) }.getOrNull()
+            }.map(::normalizeScanPath).toSet()
+        } else {
+            emptySet()
         }
         for (file in indexedWma) {
             currentCoroutineContext().ensureActive()
@@ -1077,6 +1083,16 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
         } else {
             Log.i(TAG, "Not syncing, no valid songs found!")
         }
+
+        protectUnindexedExistingSongs(
+            database = database,
+            effectiveScanDirs = effectiveScanDirs,
+            excludedFilter = excludedFilter,
+            safAudioPaths = safAudioPaths,
+            indexedAudioPaths = mediaStoreSongs.mapNotNull { it.song.song.localPath }
+                .map(::normalizeScanPath).toSet(),
+        )
+
         // we handle disabling songs here instead
         scannerState.value = 3
         disableSongsByPath(mediaStoreSongs.mapNotNull { it.song.song.localPath }.toSet(), database)
@@ -1084,6 +1100,40 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
         scannerState.value = 0
         Log.i(TAG, "------------ SYNC: Finished MediaStore FULL Library Sync ------------")
     }
+
+    /** MediaStore 的 DATA 目录筛选漏掉仍存在的歌曲时，禁止把索引缺口当成删除。 */
+    private suspend fun protectUnindexedExistingSongs(
+        database: MusicDatabase,
+        effectiveScanDirs: List<String>,
+        excludedFilter: ExcludedFolderFilter,
+        safAudioPaths: Set<String>,
+        indexedAudioPaths: Set<String>,
+    ) {
+        if (effectiveScanDirs.isEmpty()) return
+
+        val normalizedScanDirs = effectiveScanDirs.map(::normalizeScanPath)
+        database.allLocalSongs().forEach { song ->
+            val path = song.song.localPath ?: return@forEach
+            val normalizedPath = normalizeScanPath(path)
+            if (normalizedPath in indexedAudioPaths) return@forEach
+            if (excludedFilter.isExcluded(path, null)) return@forEach
+            if (normalizedScanDirs.none { dir ->
+                    normalizedPath == dir || normalizedPath.startsWith("$dir/")
+                }
+            ) return@forEach
+
+            val access = File(path).scanAccess()
+            if (normalizedPath in safAudioPaths ||
+                access is LocalAudioScanAccess.Readable ||
+                access == LocalAudioScanAccess.Unreadable
+            ) {
+                scanAccessGuard.recordUnindexed()
+            }
+        }
+    }
+
+    private fun normalizeScanPath(path: String): String =
+        path.replace('\\', '/').trimEnd('/')
 
     private suspend fun syncExistingLocalMetadata(
         database: MusicDatabase,

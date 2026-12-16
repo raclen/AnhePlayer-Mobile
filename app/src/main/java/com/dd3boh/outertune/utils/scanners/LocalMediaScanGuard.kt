@@ -14,6 +14,10 @@ internal class LocalMediaScanGuard {
         unreadableCount++
     }
 
+    fun recordUnindexed() {
+        unreadableCount++
+    }
+
     fun readableSize(file: File, indexedFileReadable: (() -> Boolean)? = null): Long? = when (val access = file.scanAccess()) {
         is LocalAudioScanAccess.Readable -> access.sizeBytes
         LocalAudioScanAccess.Unreadable -> {
@@ -41,7 +45,7 @@ internal class LocalMediaScanGuard {
     fun requireComplete() {
         if (unreadableCount > 0) {
             throw LocalMediaScanAccessException(
-                "有 $unreadableCount 项本地音乐或目录无法读取，已保留现有曲库；请检查存储权限或重新授权扫描目录后重试"
+                "有 $unreadableCount 项本地音乐或目录无法完整核验（包括无法读取或未被系统索引返回），已保留现有曲库；请检查存储权限或重新授权扫描目录后重试"
             )
         }
     }
