@@ -124,6 +124,24 @@ class KugouAccountPlaylistTest {
         assertEquals("collection_3_${session.userId}_9_0", created.globalId)
     }
 
+    @Test fun `collected playlist count prefers songcount over the local copy count`() {
+        // 收藏歌单本人副本的 count 常为 0，songcount 才是原歌单真实曲目数。
+        val rows = response(buildJsonObject {
+            put("userid", session.userId)
+            put("info", buildJsonArray {
+                add(buildJsonObject {
+                    put("listid", "3"); put("name", "收藏"); put("type", 1); put("count", 0); put("songcount", 93)
+                })
+                add(buildJsonObject { put("listid", "4"); put("name", "只有 count"); put("type", 0); put("count", 12) })
+                add(buildJsonObject { put("listid", "5"); put("name", "无数量") })
+            })
+        })
+        val items = KugouAccountPlaylistProtocol.playlists(rows, session.userId).items
+        assertEquals(93L, items[0].songCount)
+        assertEquals(12L, items[1].songCount)
+        assertNull(items[2].songCount)
+    }
+
     @Test fun `collected playlist tracks query uses globalId with current session and reads list_info count`() {
         val query = KugouAccountPlaylistProtocol.collectedSongsQuery("collection_3_999_1_0", 2)
         val request = KugouApi { session }.buildRequest(

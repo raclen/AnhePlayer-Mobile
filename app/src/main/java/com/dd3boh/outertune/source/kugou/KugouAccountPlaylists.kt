@@ -136,7 +136,12 @@ internal object KugouAccountPlaylistProtocol {
                 creatorId = creatorId, title = title,
                 coverUrl = row.text("pic", "sizable_cover", "flexible_cover", "cover", "imgurl").replace("{size}", "480")
                     .replace("http://", "https://").takeIf { it.startsWith("https://") },
-                songCount = row.number("count", "m_count")?.takeIf { it >= 0 },
+                // 收藏歌单的 count 只统计本人副本、常为 0，而 songcount 才是原歌单的真实曲目数；
+                // 各计数字段都表示曲目数，取最大值避免个别字段滞后或缺失把真实数量读成 0，全部缺失时保持未知。
+                songCount = listOfNotNull(
+                    row.number("songcount", "song_count"),
+                    row.number("count", "m_count"),
+                ).maxOrNull()?.takeIf { it >= 0 },
                 isDefault = (row.number("is_def") ?: 0) > 0,
                 isCollected = isCollected,
             )

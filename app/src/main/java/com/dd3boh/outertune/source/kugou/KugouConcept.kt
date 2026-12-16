@@ -500,6 +500,14 @@ object KugouConcept {
         val playlist = getAccountPlaylist(accountScope, listId)
         val current = accountSnapshot(accountScope)
         val result = accountPlaylistSongsPage(playlist, current, page)
+        // 列表行的曲目数可能是本人副本计数，详情返回的上游总数更可信，读到就回填摘要供列表复用。
+        result.total?.takeIf { it > 0 && it != playlist.songCount }?.let { total ->
+            accountMutex.withLock {
+                if (isAccountScopeActive(accountScope)) {
+                    accountPlaylists[listId]?.let { accountPlaylists[listId] = it.copy(songCount = total) }
+                }
+            }
+        }
         checkAccountScope(accountScope)
         return result
     }
