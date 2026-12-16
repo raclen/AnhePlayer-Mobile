@@ -83,8 +83,11 @@ import com.dd3boh.outertune.playback.PlayerConnection
 import com.dd3boh.outertune.ui.component.shimmer.ShimmerHost
 import com.dd3boh.outertune.ui.component.shimmer.TextPlaceholder
 import com.dd3boh.outertune.ui.utils.LYRIC_FONT_SIZE_STEP
+import com.dd3boh.outertune.ui.utils.LYRIC_LINE_SPACING_STEP
 import com.dd3boh.outertune.ui.utils.MAX_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.MAX_LYRIC_LINE_SPACING
 import com.dd3boh.outertune.ui.utils.MIN_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.MIN_LYRIC_LINE_SPACING
 import com.dd3boh.outertune.ui.utils.fadeRightEdge
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -619,7 +622,12 @@ private fun UnsyncedLyricsList(lines: List<String>, style: LyricsStyle) {
                 textAlign = style.textAlign,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = style.startPadding, end = style.endPadding, top = 6.dp, bottom = 6.dp)
+                    .padding(
+                        start = style.startPadding,
+                        end = style.endPadding,
+                        top = style.lineSpacing,
+                        bottom = style.lineSpacing,
+                    )
             )
         }
     }
@@ -795,7 +803,64 @@ fun LyricsFontSizeControlBar(
     containerColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    val clamped = fontSize.coerceIn(MIN_LYRIC_FONT_SIZE, MAX_LYRIC_FONT_SIZE)
+    LyricsStepperControlBar(
+        value = fontSize,
+        minValue = MIN_LYRIC_FONT_SIZE,
+        maxValue = MAX_LYRIC_FONT_SIZE,
+        step = LYRIC_FONT_SIZE_STEP,
+        unit = "sp",
+        decreaseDescription = "减小歌词字号",
+        increaseDescription = "增大歌词字号",
+        onValueChange = onFontSizeChange,
+        accentColor = accentColor,
+        contentColor = contentColor,
+        containerColor = containerColor,
+        modifier = modifier,
+    )
+}
+
+/** 播放页与菜单共用的歌词行间距实时调节条。 */
+@Composable
+fun LyricsLineSpacingControlBar(
+    lineSpacing: Int,
+    onLineSpacingChange: (Int) -> Unit,
+    accentColor: Color,
+    contentColor: Color,
+    containerColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    LyricsStepperControlBar(
+        value = lineSpacing,
+        minValue = MIN_LYRIC_LINE_SPACING,
+        maxValue = MAX_LYRIC_LINE_SPACING,
+        step = LYRIC_LINE_SPACING_STEP,
+        unit = "dp",
+        decreaseDescription = "减小歌词行间距",
+        increaseDescription = "增大歌词行间距",
+        onValueChange = onLineSpacingChange,
+        accentColor = accentColor,
+        contentColor = contentColor,
+        containerColor = containerColor,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun LyricsStepperControlBar(
+    value: Int,
+    minValue: Int,
+    maxValue: Int,
+    step: Int,
+    unit: String,
+    decreaseDescription: String,
+    increaseDescription: String,
+    onValueChange: (Int) -> Unit,
+    accentColor: Color,
+    contentColor: Color,
+    containerColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val clamped = value.coerceIn(minValue, maxValue)
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = containerColor,
@@ -813,21 +878,21 @@ fun LyricsFontSizeControlBar(
                 modifier = Modifier
                     .size(34.dp)
                     .clip(CircleShape)
-                    .clickable(enabled = clamped > MIN_LYRIC_FONT_SIZE) {
-                        onFontSizeChange((clamped - LYRIC_FONT_SIZE_STEP).coerceAtLeast(MIN_LYRIC_FONT_SIZE))
+                    .clickable(enabled = clamped > minValue) {
+                        onValueChange((clamped - step).coerceAtLeast(minValue))
                     }
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Remove,
-                    contentDescription = "减小歌词字号",
-                    tint = if (clamped > MIN_LYRIC_FONT_SIZE) contentColor else contentColor.copy(alpha = 0.35f),
+                    contentDescription = decreaseDescription,
+                    tint = if (clamped > minValue) contentColor else contentColor.copy(alpha = 0.35f),
                     modifier = Modifier.size(18.dp)
                 )
             }
             Slider(
                 value = clamped.toFloat(),
-                onValueChange = { onFontSizeChange(it.roundToInt().coerceIn(MIN_LYRIC_FONT_SIZE, MAX_LYRIC_FONT_SIZE)) },
-                valueRange = MIN_LYRIC_FONT_SIZE.toFloat()..MAX_LYRIC_FONT_SIZE.toFloat(),
+                onValueChange = { onValueChange(it.roundToInt().coerceIn(minValue, maxValue)) },
+                valueRange = minValue.toFloat()..maxValue.toFloat(),
                 colors = SliderDefaults.colors(
                     thumbColor = accentColor,
                     activeTrackColor = accentColor,
@@ -840,19 +905,19 @@ fun LyricsFontSizeControlBar(
                 modifier = Modifier
                     .size(34.dp)
                     .clip(CircleShape)
-                    .clickable(enabled = clamped < MAX_LYRIC_FONT_SIZE) {
-                        onFontSizeChange((clamped + LYRIC_FONT_SIZE_STEP).coerceAtMost(MAX_LYRIC_FONT_SIZE))
+                    .clickable(enabled = clamped < maxValue) {
+                        onValueChange((clamped + step).coerceAtMost(maxValue))
                     }
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Add,
-                    contentDescription = "增大歌词字号",
-                    tint = if (clamped < MAX_LYRIC_FONT_SIZE) contentColor else contentColor.copy(alpha = 0.35f),
+                    contentDescription = increaseDescription,
+                    tint = if (clamped < maxValue) contentColor else contentColor.copy(alpha = 0.35f),
                     modifier = Modifier.size(18.dp)
                 )
             }
             Text(
-                text = "${clamped}sp",
+                text = "${clamped}$unit",
                 color = contentColor,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,

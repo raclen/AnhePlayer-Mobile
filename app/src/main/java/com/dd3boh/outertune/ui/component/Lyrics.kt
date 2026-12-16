@@ -41,6 +41,7 @@ import com.dd3boh.outertune.LocalMenuState
 import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.constants.LyricClickable
 import com.dd3boh.outertune.constants.LyricFontSizeKey
+import com.dd3boh.outertune.constants.LyricLineSpacingKey
 import com.dd3boh.outertune.constants.LyricsPosition
 import com.dd3boh.outertune.constants.LyricsTextPositionKey
 import com.dd3boh.outertune.constants.ShowLyricsKey
@@ -52,8 +53,11 @@ import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.menu.LyricsMenu
 import com.dd3boh.outertune.ui.menu.MenuState
 import com.dd3boh.outertune.ui.utils.DEFAULT_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.DEFAULT_LYRIC_LINE_SPACING
 import com.dd3boh.outertune.ui.utils.MAX_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.MAX_LYRIC_LINE_SPACING
 import com.dd3boh.outertune.ui.utils.MIN_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.MIN_LYRIC_LINE_SPACING
 import com.dd3boh.outertune.ui.utils.fadingEdge
 import com.dd3boh.outertune.utils.OfflineMediaAssetStore
 import com.dd3boh.outertune.utils.rememberEnumPreference
@@ -80,6 +84,8 @@ fun Lyrics(
     val lyricsTextPosition by rememberEnumPreference(LyricsTextPositionKey, LyricsPosition.CENTER)
     val lyricsFontSize by rememberPreference(LyricFontSizeKey, DEFAULT_LYRIC_FONT_SIZE)
     val clampedFontSize = lyricsFontSize.coerceIn(MIN_LYRIC_FONT_SIZE, MAX_LYRIC_FONT_SIZE)
+    val lyricsLineSpacing by rememberPreference(LyricLineSpacingKey, DEFAULT_LYRIC_LINE_SPACING)
+    val clampedLineSpacing = lyricsLineSpacing.coerceIn(MIN_LYRIC_LINE_SPACING, MAX_LYRIC_LINE_SPACING)
     val lyricsClickable by rememberPreference(LyricClickable, true)
 
     val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
@@ -90,7 +96,7 @@ fun Lyrics(
     val latestSliderPosition by rememberUpdatedState(sliderPositionProvider)
 
     val textColor = MaterialTheme.colorScheme.secondary
-    val style = remember(textColor, clampedFontSize, lyricsTextPosition) {
+    val style = remember(textColor, clampedFontSize, clampedLineSpacing, lyricsTextPosition) {
         LyricsStyle(
             activeColor = textColor,
             inactiveColor = textColor.copy(alpha = 0.5f),
@@ -105,7 +111,7 @@ fun Lyrics(
             },
             startPadding = 24.dp,
             endPadding = 24.dp,
-            lineSpacing = 6.dp,
+            lineSpacing = clampedLineSpacing.dp,
         )
     }
 

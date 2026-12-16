@@ -29,6 +29,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -67,14 +68,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FastRewind
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MyLocation
@@ -84,7 +82,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -116,6 +113,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -163,6 +161,7 @@ import com.dd3boh.outertune.constants.ListItemHeight
 import com.dd3boh.outertune.constants.LockQueueKey
 import com.dd3boh.outertune.constants.LyricClickable
 import com.dd3boh.outertune.constants.LyricFontSizeKey
+import com.dd3boh.outertune.constants.LyricLineSpacingKey
 import com.dd3boh.outertune.constants.LyricsPosition
 import com.dd3boh.outertune.constants.LyricsTextPositionKey
 import com.dd3boh.outertune.constants.PlayerBackgroundStyle
@@ -202,7 +201,6 @@ import com.dd3boh.outertune.ui.component.showLyricsMenu
 import com.dd3boh.outertune.ui.component.toLyricsDisplay
 import com.dd3boh.outertune.ui.dialog.QueueHistoryDialog
 import com.dd3boh.outertune.ui.menu.PlayerMenu
-import com.dd3boh.outertune.ui.menu.SleepTimerDialog
 import androidx.compose.ui.graphics.luminance
 import com.dd3boh.outertune.ui.theme.AppShapes
 import com.dd3boh.outertune.ui.theme.AppStyle
@@ -210,8 +208,11 @@ import com.dd3boh.outertune.ui.theme.LocalLiquidGlassEnabled
 import com.dd3boh.outertune.ui.theme.extractGradientColors
 import com.dd3boh.outertune.ui.theme.rememberCoverVisualPalette
 import com.dd3boh.outertune.ui.utils.DEFAULT_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.DEFAULT_LYRIC_LINE_SPACING
 import com.dd3boh.outertune.ui.utils.MAX_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.MAX_LYRIC_LINE_SPACING
 import com.dd3boh.outertune.ui.utils.MIN_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.MIN_LYRIC_LINE_SPACING
 import com.dd3boh.outertune.ui.utils.SnapLayoutInfoProvider
 import com.dd3boh.outertune.ui.utils.albumBrowseRoute
 import com.dd3boh.outertune.ui.utils.artistBrowseRoute
@@ -223,7 +224,6 @@ import com.dd3boh.outertune.utils.coilCoroutine
 import com.dd3boh.outertune.utils.makeTimeString
 import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.utils.rememberPreference
-import android.widget.Toast
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.filterNotNull
@@ -333,7 +333,6 @@ fun LandscapePlayer(
     queueBoard: QueueBoard,
     enableQueueSheet: Boolean = true,
 ) {
-    val context = LocalContext.current
     val currentView = LocalView.current
     val haptic = LocalHapticFeedback.current
     val menuState = LocalMenuState.current
@@ -364,6 +363,7 @@ fun LandscapePlayer(
         defaultValue = DEFAULT_PLAYER_BACKGROUND
     )
     val useImmersiveBackground = playerBackground != PlayerBackgroundStyle.FOLLOW_THEME
+    val onDarkSurface = useDarkTheme || useImmersiveBackground
     val onBackgroundColor = if (useImmersiveBackground) {
         Color.White
     } else {
@@ -403,11 +403,6 @@ fun LandscapePlayer(
         }
     }
 
-    var showSleepTimerDialog by remember { mutableStateOf(false) }
-    if (showSleepTimerDialog) {
-        SleepTimerDialog(onDismiss = { showSleepTimerDialog = false })
-    }
-
     val dismissedBound = WindowInsets.systemBars.asPaddingValues().calculateBottomPadding()
     val queueSheetState = rememberBottomSheetState(
         dismissedBound = dismissedBound,
@@ -438,32 +433,36 @@ fun LandscapePlayer(
             onClose = { fullscreenLyrics = false },
         )
     } else Row(
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
+        horizontalArrangement = Arrangement.spacedBy(24.dp),
         modifier = Modifier
             .windowInsetsPadding(
                 WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal).add(verticalInsets)
             )
-            .padding(horizontal = 16.dp, vertical = 6.dp)
+            .padding(horizontal = 24.dp, vertical = 14.dp)
             .fillMaxSize()
     ) {
-        // 左栏：自适应封面 + 歌曲信息 + 进度条 + 播控 + 快捷工具栏
+        // 左栏：居中大封面 + 歌曲信息 + 加粗进度条 + 车机高对比播控
         BoxWithConstraints(
             modifier = Modifier
-                .weight(0.45f)
+                .weight(0.43f)
                 .fillMaxHeight()
                 .nestedScroll(playerSheetState.preUpPostDownNestedScrollConnection)
         ) {
             val paneMaxWidth = maxWidth
             val paneMaxHeight = maxHeight
-            val isCompactHeight = paneMaxHeight < 460.dp
-            // 宽屏左栏限宽并居中对齐，避免封面居中而标题、进度条贴左造成错位。
-            val contentWidth = minOf(paneMaxWidth, 440.dp)
+            val isCompactHeight = paneMaxHeight < 440.dp
+            val contentWidth = minOf(paneMaxWidth, 420.dp)
             val playPauseRoundness by animateDpAsState(
-                targetValue = if (isPlaying) 20.dp else 32.dp,
-                animationSpec = tween(durationMillis = 100, easing = LinearEasing),
+                targetValue = if (isPlaying) 22.dp else 34.dp,
+                animationSpec = tween(durationMillis = 120, easing = LinearEasing),
                 label = "landscapePlayPauseRoundness"
             )
-            val sleepTimer = playerConnection.service.sleepTimer
+            val coverShape = RoundedCornerShape(20.dp)
+            val coverBorderColor = if (onDarkSurface) {
+                Color.White.copy(alpha = 0.14f)
+            } else {
+                AppStyle.surfaces.hairlineColor
+            }
 
             val coverCard: @Composable (Modifier) -> Unit = { coverModifier ->
                 val previousMediaMetadata = if (swipeToSkip && playerConnection.player.hasPreviousMediaItem()) {
@@ -482,8 +481,15 @@ fun LandscapePlayer(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = coverModifier
-                        .clip(RoundedCornerShape(ThumbnailCornerRadius * 2))
+                        .shadow(
+                            elevation = 16.dp,
+                            shape = coverShape,
+                            ambientColor = Color.Black.copy(alpha = 0.35f),
+                            spotColor = Color.Black.copy(alpha = 0.45f),
+                        )
+                        .clip(coverShape)
                         .background(onBackgroundColor.copy(alpha = 0.08f))
+                        .border(1.dp, coverBorderColor, coverShape)
                 ) {
                     val playbackError = error
                     if (playbackError != null) {
@@ -631,17 +637,28 @@ fun LandscapePlayer(
                 }
             )
 
+            val openPlayerMenu: () -> Unit = {
+                menuState.show(playerMenu = true) {
+                    PlayerMenu(
+                        mediaMetadata = mediaMetadata,
+                        navController = navController,
+                        playerBottomSheetState = playerSheetState,
+                        onDismiss = menuState::dismiss
+                    )
+                }
+            }
+
             Column(
-                horizontalAlignment = if (isCompactHeight) Alignment.CenterHorizontally else Alignment.Start,
-                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = if (isCompactHeight) Arrangement.SpaceEvenly else Arrangement.Center,
                 modifier = Modifier
                     .fillMaxHeight()
                     .width(contentWidth)
                     .align(Alignment.Center)
-                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .padding(horizontal = 4.dp)
             ) {
                 if (isCompactHeight) {
-                    val coverSize = (paneMaxHeight * 0.34f).coerceIn(72.dp, 124.dp)
+                    val coverSize = (paneMaxHeight * 0.36f).coerceIn(72.dp, 120.dp)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -649,51 +666,37 @@ fun LandscapePlayer(
                     ) {
                         coverCard(Modifier.size(coverSize))
                         titleArtistColumn(Modifier.weight(1f))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = playerConnection::toggleLike) {
-                                Icon(
-                                    painter = painterResource(
-                                        if (currentSong?.song?.liked == true) R.drawable.favorite else R.drawable.favorite_border
-                                    ),
-                                    contentDescription = stringResource(R.string.action_like),
-                                    tint = if (currentSong?.song?.liked == true) MaterialTheme.colorScheme.error else onBackgroundColor,
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    menuState.show(playerMenu = true) {
-                                        PlayerMenu(
-                                            mediaMetadata = mediaMetadata,
-                                            navController = navController,
-                                            playerBottomSheetState = playerSheetState,
-                                            onDismiss = menuState::dismiss
-                                        )
-                                    }
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = stringResource(R.string.more_options),
-                                    tint = onBackgroundColor,
-                                )
-                            }
-                        }
+                        LandscapeActionButtons(
+                            liked = currentSong?.song?.liked == true,
+                            onToggleLike = playerConnection::toggleLike,
+                            onMoreClick = openPlayerMenu,
+                            onBackgroundColor = onBackgroundColor,
+                            onDarkSurface = onDarkSurface,
+                        )
                     }
+                    Spacer(Modifier.height(8.dp))
                 } else {
-                    val coverSize = minOf(contentWidth * 0.72f, paneMaxHeight * 0.42f).coerceIn(136.dp, 280.dp)
-                    Spacer(Modifier.weight(0.4f))
+                    val coverSize = minOf(contentWidth * 0.72f, paneMaxHeight * 0.48f).coerceIn(148.dp, 300.dp)
                     coverCard(Modifier.size(coverSize))
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(22.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         titleArtistColumn(Modifier.weight(1f))
-                        ActionButtons(playerSheetState, navController)
+                        Spacer(Modifier.width(12.dp))
+                        LandscapeActionButtons(
+                            liked = currentSong?.song?.liked == true,
+                            onToggleLike = playerConnection::toggleLike,
+                            onMoreClick = openPlayerMenu,
+                            onBackgroundColor = onBackgroundColor,
+                            onDarkSurface = onDarkSurface,
+                        )
                     }
+                    Spacer(Modifier.height(14.dp))
                 }
 
-                // 进度条与时间
+                // 车机加粗进度条与等宽时间
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Slider(
                         value = (sliderPosition ?: playerPosition.longValue).toFloat(),
@@ -713,11 +716,11 @@ fun LandscapePlayer(
                                 sliderState = sliderState,
                                 colors = SliderDefaults.colors(
                                     activeTrackColor = onBackgroundColor,
-                                    inactiveTrackColor = onBackgroundColor.copy(alpha = 0.22f),
+                                    inactiveTrackColor = onBackgroundColor.copy(alpha = 0.20f),
                                 ),
-                                trackHeight = 2.5.dp,
+                                trackHeight = 4.5.dp,
                                 showThumb = true,
-                                thumbRadius = if (sliderPosition != null) 5.5.dp else 4.dp,
+                                thumbRadius = if (sliderPosition != null) 7.5.dp else 5.5.dp,
                             )
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -732,29 +735,31 @@ fun LandscapePlayer(
                         Text(
                             text = makeTimeString(sliderPosition ?: playerPosition.longValue),
                             style = timeStyle,
-                            color = onBackgroundColor.copy(alpha = 0.72f),
+                            color = onBackgroundColor.copy(alpha = 0.75f),
                         )
                         Text(
                             text = if (duration != C.TIME_UNSET && duration > 0L) makeTimeString(duration) else "",
                             style = timeStyle,
-                            color = onBackgroundColor.copy(alpha = 0.72f),
+                            color = onBackgroundColor.copy(alpha = 0.75f),
                         )
                     }
                 }
 
-                // 主播控按钮行
+                Spacer(Modifier.height(if (isCompactHeight) 8.dp else 14.dp))
+
+                // 主播控按钮行（高对比主播放键 + 大热区）
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     ResizableIconButton(
                         icon = if (shuffleModeEnabled) R.drawable.shuffle_on else R.drawable.shuffle_off,
                         modifier = Modifier
-                            .size(30.dp)
-                            .padding(3.dp)
+                            .size(40.dp)
+                            .padding(7.dp)
                             .semantics { contentDescription = shuffleDescription },
-                        color = onBackgroundColor,
+                        color = onBackgroundColor.copy(alpha = if (shuffleModeEnabled) 1f else 0.78f),
                         enabled = playerConnection.player.currentMediaItem != null,
                         onClick = {
                             playerConnection.triggerShuffle()
@@ -765,7 +770,8 @@ fun LandscapePlayer(
                         icon = Icons.Rounded.SkipPrevious,
                         enabled = canSkipPrevious,
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(44.dp)
+                            .padding(6.dp)
                             .semantics { contentDescription = previousDescription },
                         color = onBackgroundColor,
                         onClick = {
@@ -779,7 +785,9 @@ fun LandscapePlayer(
                     if (seekIncrement != SeekIncrement.OFF) {
                         ResizableIconButton(
                             icon = Icons.Rounded.FastRewind,
-                            modifier = Modifier.size(30.dp),
+                            modifier = Modifier
+                                .size(38.dp)
+                                .padding(4.dp),
                             color = onBackgroundColor,
                             enabled = playerConnection.player.currentMediaItem != null,
                             onClick = {
@@ -789,11 +797,27 @@ fun LandscapePlayer(
                             }
                         )
                     }
+                    val playContainerColor = if (onDarkSurface) {
+                        Color.White.copy(alpha = 0.94f)
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    }
+                    val playContentColor = if (onDarkSurface) {
+                        Color(0xFF14161A)
+                    } else {
+                        MaterialTheme.colorScheme.onPrimary
+                    }
                     Box(
                         modifier = Modifier
-                            .size(if (isCompactHeight) 52.dp else 64.dp)
+                            .size(if (isCompactHeight) 54.dp else 66.dp)
+                            .shadow(
+                                elevation = 10.dp,
+                                shape = RoundedCornerShape(playPauseRoundness),
+                                ambientColor = Color.Black.copy(alpha = 0.30f),
+                                spotColor = Color.Black.copy(alpha = 0.35f),
+                            )
                             .clip(RoundedCornerShape(playPauseRoundness))
-                            .background(MaterialTheme.colorScheme.primary)
+                            .background(playContainerColor)
                             .clickable(onClickLabel = playPauseDescription) {
                                 if (playerConnection.player.currentMediaItem == null) {
                                     queueBoard.setCurrQueue()
@@ -814,7 +838,7 @@ fun LandscapePlayer(
                                 else -> Icons.Rounded.PlayArrow
                             },
                             contentDescription = playPauseDescription,
-                            colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onPrimary),
+                            colorFilter = ColorFilter.tint(playContentColor),
                             modifier = Modifier
                                 .align(Alignment.Center)
                                 .size(if (isCompactHeight) 28.dp else 34.dp)
@@ -823,7 +847,9 @@ fun LandscapePlayer(
                     if (seekIncrement != SeekIncrement.OFF) {
                         ResizableIconButton(
                             icon = Icons.Rounded.FastForward,
-                            modifier = Modifier.size(30.dp),
+                            modifier = Modifier
+                                .size(38.dp)
+                                .padding(4.dp),
                             color = onBackgroundColor,
                             enabled = playerConnection.player.currentMediaItem != null,
                             onClick = {
@@ -835,7 +861,8 @@ fun LandscapePlayer(
                         icon = Icons.Rounded.SkipNext,
                         enabled = canSkipNext,
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(44.dp)
+                            .padding(6.dp)
                             .semantics { contentDescription = nextDescription },
                         color = onBackgroundColor,
                         onClick = {
@@ -851,10 +878,10 @@ fun LandscapePlayer(
                             else -> R.drawable.repeat_off
                         },
                         modifier = Modifier
-                            .size(30.dp)
-                            .padding(3.dp)
+                            .size(40.dp)
+                            .padding(7.dp)
                             .semantics { contentDescription = repeatDescription },
-                        color = onBackgroundColor,
+                        color = onBackgroundColor.copy(alpha = if (repeatMode == REPEAT_MODE_OFF) 0.78f else 1f),
                         enabled = playerConnection.player.currentMediaItem != null,
                         onClick = {
                             playerConnection.player.toggleRepeatMode()
@@ -862,62 +889,10 @@ fun LandscapePlayer(
                         }
                     )
                 }
-
-                // 底部快捷工具栏（定时关闭、均衡器、完整多队列管理）
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    IconButton(
-                        onClick = {
-                            if (sleepTimer.isActive) {
-                                sleepTimer.clear()
-                                Toast.makeText(context, R.string.sleep_timer_cancelled, Toast.LENGTH_SHORT).show()
-                            } else {
-                                showSleepTimerDialog = true
-                            }
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Timer,
-                            contentDescription = stringResource(R.string.sleep_timer),
-                            tint = if (sleepTimer.isActive) MaterialTheme.colorScheme.primary else onBackgroundColor.copy(alpha = 0.78f),
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            navController.navigate("settings/equalizer")
-                            playerSheetState.collapseSoft()
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.GraphicEq,
-                            contentDescription = stringResource(R.string.sound_effects),
-                            tint = onBackgroundColor.copy(alpha = 0.78f),
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            queueSheetState.openPlaybackQueue(QueueOpenEntry.LANDSCAPE, playerConnection)
-                            haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
-                            contentDescription = stringResource(R.string.queue),
-                            tint = onBackgroundColor.copy(alpha = 0.78f),
-                        )
-                    }
-                }
-
-                if (!isCompactHeight) {
-                    Spacer(Modifier.weight(0.2f))
-                }
             }
         }
 
-        // 右栏：常驻歌词 / 播放队列双分页卡片（业界标配横屏布局）
+        // 右栏：毛玻璃歌词 / 播放队列卡片（顶部独立切换栏，正文零遮挡）
         LandscapeRightPane(
             playerConnection = playerConnection,
             queueBoard = queueBoard,
@@ -939,10 +914,10 @@ fun LandscapePlayer(
                 playerPosition.longValue = target
             },
             onBackgroundColor = onBackgroundColor,
-            useDarkTheme = useDarkTheme || useImmersiveBackground,
+            useDarkTheme = onDarkSurface,
             onEnterFullscreen = { fullscreenLyrics = true },
             modifier = Modifier
-                .weight(0.55f)
+                .weight(0.57f)
                 .fillMaxHeight()
         )
     }
@@ -987,27 +962,24 @@ private fun LandscapeRightPane(
     val shuffleModeEnabled by playerConnection.shuffleModeEnabled.collectAsState()
     val repeatMode by playerConnection.repeatMode.collectAsState()
 
-    val lyricsTextPosition by rememberEnumPreference(LyricsTextPositionKey, LyricsPosition.CENTER)
     val lyricsFontSize by rememberPreference(LyricFontSizeKey, DEFAULT_LYRIC_FONT_SIZE)
     val clampedFontSize = lyricsFontSize.coerceIn(MIN_LYRIC_FONT_SIZE, MAX_LYRIC_FONT_SIZE)
+    val lyricsLineSpacing by rememberPreference(LyricLineSpacingKey, DEFAULT_LYRIC_LINE_SPACING)
+    val clampedLineSpacing = lyricsLineSpacing.coerceIn(MIN_LYRIC_LINE_SPACING, MAX_LYRIC_LINE_SPACING)
     val lyricsClickable by rememberPreference(LyricClickable, true)
 
-    val lyricsStyle = remember(onBackgroundColor, clampedFontSize, lyricsTextPosition) {
+    val lyricsStyle = remember(onBackgroundColor, clampedFontSize, clampedLineSpacing) {
         LyricsStyle(
             activeColor = onBackgroundColor,
-            inactiveColor = onBackgroundColor.copy(alpha = 0.62f),
+            inactiveColor = onBackgroundColor.copy(alpha = 0.44f),
             fontSize = clampedFontSize.sp,
-            lineHeight = (clampedFontSize * 1.25f).sp,
+            lineHeight = (clampedFontSize * 1.32f).sp,
             fontWeight = FontWeight.Bold,
-            translationScale = 0.75f,
-            textAlign = when (lyricsTextPosition) {
-                LyricsPosition.LEFT -> TextAlign.Left
-                LyricsPosition.CENTER -> TextAlign.Center
-                LyricsPosition.RIGHT -> TextAlign.Right
-            },
-            startPadding = 16.dp,
-            endPadding = 16.dp,
-            lineSpacing = 6.dp,
+            translationScale = 0.74f,
+            textAlign = TextAlign.Left,
+            startPadding = 28.dp,
+            endPadding = 28.dp,
+            lineSpacing = clampedLineSpacing.dp,
         )
     }
 
@@ -1033,69 +1005,174 @@ private fun LandscapeRightPane(
     // 浅色主题开启沉浸背景时前景色为纯白，面板底色需随前景亮度自适应，避免白字落浅底。
     val onDarkSurface = useDarkTheme || onBackgroundColor.luminance() > 0.5f
     val dockContainerColor = if (onDarkSurface) {
-        Color.Black.copy(alpha = 0.42f)
+        Color.Black.copy(alpha = 0.34f)
     } else {
         AppStyle.surfaces.cardBackground.copy(alpha = 0.92f)
     }
     val dockBorder = BorderStroke(
         Dp.Hairline,
-        if (onDarkSurface) onBackgroundColor.copy(alpha = 0.18f) else AppStyle.surfaces.hairlineColor,
+        if (onDarkSurface) onBackgroundColor.copy(alpha = 0.16f) else AppStyle.surfaces.hairlineColor,
     )
 
     Surface(
-        shape = AppShapes.Medium,
+        shape = RoundedCornerShape(24.dp),
         color = if (onDarkSurface) {
-            Color.Black.copy(alpha = 0.22f)
+            Color.Black.copy(alpha = 0.28f)
         } else {
-            AppStyle.surfaces.cardBackground.copy(alpha = 0.72f)
+            AppStyle.surfaces.cardBackground.copy(alpha = 0.78f)
         },
         border = BorderStroke(
             Dp.Hairline,
-            if (onDarkSurface) onBackgroundColor.copy(alpha = 0.14f) else AppStyle.surfaces.hairlineColor,
+            if (onDarkSurface) onBackgroundColor.copy(alpha = 0.16f) else AppStyle.surfaces.hairlineColor,
         ),
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
         modifier = modifier
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            val showInlineSourceBadge = maxWidth >= 420.dp
+            val showInlineSourceBadge = maxWidth >= 400.dp
+            val topFade = (maxHeight * 0.08f).coerceIn(20.dp, 36.dp)
+            val bottomFade = (maxHeight * 0.10f).coerceIn(24.dp, 44.dp)
 
-            // 主内容区占满卡片高度，避免顶部控制栏把歌词整体向下顶
-            if (rightTab == LANDSCAPE_TAB_LYRICS) {
-                val topFade = (maxHeight * 0.06f).coerceIn(12.dp, 22.dp)
-                val bottomFade = (maxHeight * 0.14f).coerceIn(48.dp, 68.dp)
-                LyricsView(
-                    display = lyricsDisplay,
-                    positionProvider = positionProvider,
-                    onSeek = {
-                        onSeek(it)
-                        haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
-                    },
-                    style = lyricsStyle,
-                    clickable = lyricsClickable,
+            // 顶部独立控制栏 + 下方无遮挡内容区，确保歌词永不被按钮遮挡
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .fadingEdge(top = topFade, bottom = bottomFade)
-                )
-                val metadata = mediaMetadata
-                if (!showInlineSourceBadge && metadata != null && lyricsDisplay != LyricsDisplay.Loading) {
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 14.dp, top = 14.dp, bottom = 6.dp)
+                ) {
                     Surface(
                         shape = CircleShape,
                         color = dockContainerColor,
                         border = dockBorder,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(start = 10.dp, top = 8.dp)
                     ) {
-                        LyricsSourceBadge(
-                            source = lyricsSource,
-                            color = onBackgroundColor.copy(alpha = 0.78f),
-                            onClick = { menuState.showLyricsMenu(playerConnection, metadata) },
-                            modifier = Modifier.padding(horizontal = 4.dp)
-                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(3.dp)
+                        ) {
+                            LandscapePaneChip(
+                                selected = rightTab == LANDSCAPE_TAB_LYRICS,
+                                label = stringResource(R.string.lyrics_settings_title),
+                                onBackgroundColor = onBackgroundColor,
+                                onClick = { onSelectTab(LANDSCAPE_TAB_LYRICS) },
+                            )
+                            val queueLabel = if (queueCount > 0 && activeIndex >= 0) {
+                                "${stringResource(R.string.queue)} ${activeIndex + 1}/$queueCount"
+                            } else {
+                                stringResource(R.string.queue)
+                            }
+                            LandscapePaneChip(
+                                selected = rightTab == LANDSCAPE_TAB_QUEUE,
+                                label = queueLabel,
+                                onBackgroundColor = onBackgroundColor,
+                                onClick = { onSelectTab(LANDSCAPE_TAB_QUEUE) },
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (rightTab == LANDSCAPE_TAB_LYRICS) {
+                            val metadata = mediaMetadata
+                            if (showInlineSourceBadge && metadata != null && lyricsDisplay != LyricsDisplay.Loading) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = dockContainerColor,
+                                    border = dockBorder,
+                                ) {
+                                    LyricsSourceBadge(
+                                        source = lyricsSource,
+                                        color = onBackgroundColor.copy(alpha = 0.80f),
+                                        onClick = { menuState.showLyricsMenu(playerConnection, metadata) },
+                                        modifier = Modifier.padding(horizontal = 8.dp)
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = onEnterFullscreen,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Fullscreen,
+                                    contentDescription = stringResource(R.string.lyrics_fullscreen_enter),
+                                    tint = onBackgroundColor.copy(alpha = 0.88f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            mediaMetadata?.let { currentMeta ->
+                                IconButton(
+                                    onClick = { menuState.showLyricsMenu(playerConnection, currentMeta) },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = stringResource(R.string.more_options),
+                                        tint = onBackgroundColor.copy(alpha = 0.88f),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            if (activeIndex in 0 until queueCount) {
+                                IconButton(
+                                    onClick = {
+                                        coroutineScope.launch {
+                                            queueListState.animateScrollToItem(activeIndex)
+                                        }
+                                    },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MyLocation,
+                                        contentDescription = stringResource(R.string.player_locate_current_track),
+                                        tint = onBackgroundColor.copy(alpha = 0.88f),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    queueSheetState.openPlaybackQueue(QueueOpenEntry.LANDSCAPE, playerConnection)
+                                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.OpenInFull,
+                                    contentDescription = stringResource(R.string.player_expand_queue),
+                                    tint = onBackgroundColor.copy(alpha = 0.88f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
                     }
                 }
-            } else {
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    if (rightTab == LANDSCAPE_TAB_LYRICS) {
+                        LyricsView(
+                            display = lyricsDisplay,
+                            positionProvider = positionProvider,
+                            onSeek = {
+                                onSeek(it)
+                                haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                            },
+                            style = lyricsStyle,
+                            clickable = lyricsClickable,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .fadingEdge(top = topFade, bottom = bottomFade)
+                        )
+                    } else {
                 var showClearConfirm by remember { mutableStateOf(false) }
                 var showQueueHistory by remember { mutableStateOf(false) }
                 var lockQueue by rememberPreference(LockQueueKey, defaultValue = false)
@@ -1231,10 +1308,10 @@ private fun LandscapeRightPane(
                         ) {
                             LazyColumn(
                                 state = queueListState,
-                                contentPadding = PaddingValues(top = 4.dp, bottom = 68.dp),
+                                contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .fadingEdge(top = 8.dp, bottom = 28.dp)
+                                    .fadingEdge(top = 8.dp, bottom = 18.dp)
                             ) {
                                 itemsIndexed(
                                     items = queueItems,
@@ -1291,143 +1368,11 @@ private fun LandscapeRightPane(
                         }
                     }
                 }
-            }
-
-            // 底部悬浮玻璃控制栏：与左侧底部工具栏齐平，不占用顶部歌词空间
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = if (showInlineSourceBadge) Arrangement.spacedBy(8.dp) else Arrangement.SpaceBetween,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-            ) {
-                    if (showInlineSourceBadge) {
-                        val metadata = mediaMetadata
-                        if (rightTab == LANDSCAPE_TAB_LYRICS && metadata != null && lyricsDisplay != LyricsDisplay.Loading) {
-                            Surface(
-                                shape = CircleShape,
-                                color = dockContainerColor,
-                                border = dockBorder,
-                            ) {
-                                LyricsSourceBadge(
-                                    source = lyricsSource,
-                                    color = onBackgroundColor.copy(alpha = 0.78f),
-                                    onClick = { menuState.showLyricsMenu(playerConnection, metadata) },
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        Spacer(Modifier.weight(1f))
-                    }
-
-                    // 歌词 / 播放列表胶囊切换器
-                    Surface(
-                        shape = CircleShape,
-                        color = dockContainerColor,
-                        border = dockBorder,
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(3.dp)
-                        ) {
-                            LandscapePaneChip(
-                                selected = rightTab == LANDSCAPE_TAB_LYRICS,
-                                icon = Icons.Rounded.Lyrics,
-                                label = stringResource(R.string.lyrics_settings_title),
-                                onBackgroundColor = onBackgroundColor,
-                                onClick = { onSelectTab(LANDSCAPE_TAB_LYRICS) },
-                            )
-                            val queueLabel = if (queueCount > 0 && activeIndex >= 0) {
-                                "${stringResource(R.string.queue)} ${activeIndex + 1}/$queueCount"
-                            } else {
-                                stringResource(R.string.queue)
-                            }
-                            LandscapePaneChip(
-                                selected = rightTab == LANDSCAPE_TAB_QUEUE,
-                                icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
-                                label = queueLabel,
-                                onBackgroundColor = onBackgroundColor,
-                                onClick = { onSelectTab(LANDSCAPE_TAB_QUEUE) },
-                            )
-                        }
-                    }
-
-                    // 快捷操作胶囊（歌词：字号/菜单；队列：定位/展开）
-                    Surface(
-                        shape = CircleShape,
-                        color = dockContainerColor,
-                        border = dockBorder,
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 3.dp)
-                        ) {
-                            if (rightTab == LANDSCAPE_TAB_LYRICS) {
-                                IconButton(
-                                    onClick = onEnterFullscreen,
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Fullscreen,
-                                        contentDescription = stringResource(R.string.lyrics_fullscreen_enter),
-                                        tint = onBackgroundColor.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                mediaMetadata?.let { metadata ->
-                                    IconButton(
-                                        onClick = { menuState.showLyricsMenu(playerConnection, metadata) },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.MoreHoriz,
-                                            contentDescription = null,
-                                            tint = onBackgroundColor.copy(alpha = 0.85f),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                            } else {
-                                if (activeIndex in 0 until queueCount) {
-                                    IconButton(
-                                        onClick = {
-                                            coroutineScope.launch {
-                                                queueListState.animateScrollToItem(activeIndex)
-                                            }
-                                        },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.MyLocation,
-                                            contentDescription = stringResource(R.string.player_locate_current_track),
-                                            tint = onBackgroundColor.copy(alpha = 0.85f),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                }
-                                IconButton(
-                                    onClick = {
-                                        queueSheetState.openPlaybackQueue(QueueOpenEntry.LANDSCAPE, playerConnection)
-                                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                                    },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.OpenInFull,
-                                        contentDescription = stringResource(R.string.player_expand_queue),
-                                        tint = onBackgroundColor.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
+            }
         }
     }
+}
 }
 
 /**
@@ -1457,6 +1402,8 @@ private fun FullscreenLyricsPlayer(
     val lyricsTextPosition by rememberEnumPreference(LyricsTextPositionKey, LyricsPosition.CENTER)
     var lyricsFontSize by rememberPreference(LyricFontSizeKey, DEFAULT_LYRIC_FONT_SIZE)
     val clampedFontSize = lyricsFontSize.coerceIn(MIN_LYRIC_FONT_SIZE, MAX_LYRIC_FONT_SIZE)
+    val lyricsLineSpacing by rememberPreference(LyricLineSpacingKey, DEFAULT_LYRIC_LINE_SPACING)
+    val clampedLineSpacing = lyricsLineSpacing.coerceIn(MIN_LYRIC_LINE_SPACING, MAX_LYRIC_LINE_SPACING)
     val lyricsClickable by rememberPreference(LyricClickable, true)
 
     var sliderPosition by remember { mutableStateOf<Long?>(null) }
@@ -1487,7 +1434,7 @@ private fun FullscreenLyricsPlayer(
         }
     )
 
-    val lyricsStyle = remember(onBackgroundColor, clampedFontSize, lyricsTextPosition) {
+    val lyricsStyle = remember(onBackgroundColor, clampedFontSize, clampedLineSpacing, lyricsTextPosition) {
         LyricsStyle(
             activeColor = onBackgroundColor,
             inactiveColor = onBackgroundColor.copy(alpha = 0.5f),
@@ -1502,7 +1449,7 @@ private fun FullscreenLyricsPlayer(
             },
             startPadding = 56.dp,
             endPadding = 56.dp,
-            lineSpacing = 8.dp,
+            lineSpacing = clampedLineSpacing.dp,
         )
     }
 
@@ -1731,7 +1678,6 @@ private fun FullscreenLyricsPlayer(
 @Composable
 private fun LandscapePaneChip(
     selected: Boolean,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     onBackgroundColor: Color,
     onClick: () -> Unit,
@@ -1739,17 +1685,17 @@ private fun LandscapePaneChip(
     val onDarkSurface = onBackgroundColor.luminance() > 0.5f
     val containerColor = when {
         !selected -> Color.Transparent
-        onDarkSurface -> onBackgroundColor.copy(alpha = 0.18f)
+        onDarkSurface -> Color.White.copy(alpha = 0.92f)
         else -> AppStyle.surfaces.activeRowBackground
     }
     val contentColor = when {
-        !selected -> onBackgroundColor.copy(alpha = 0.76f)
-        onDarkSurface -> onBackgroundColor
+        !selected -> onBackgroundColor.copy(alpha = 0.74f)
+        onDarkSurface -> Color(0xFF14161A)
         else -> MaterialTheme.colorScheme.primary
     }
     val border = when {
         !selected -> null
-        onDarkSurface -> BorderStroke(Dp.Hairline, onBackgroundColor.copy(alpha = 0.24f))
+        onDarkSurface -> null
         else -> BorderStroke(Dp.Hairline, AppStyle.surfaces.activeRowBorder)
     }
     Surface(
@@ -1759,20 +1705,70 @@ private fun LandscapePaneChip(
         contentColor = contentColor,
         border = border,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
+        )
+    }
+}
+
+@Composable
+private fun LandscapeActionButtons(
+    liked: Boolean,
+    onToggleLike: () -> Unit,
+    onMoreClick: () -> Unit,
+    onBackgroundColor: Color,
+    onDarkSurface: Boolean,
+) {
+    val containerColor = if (onDarkSurface) {
+        Color.White.copy(alpha = 0.12f)
+    } else {
+        AppStyle.surfaces.cardBackground.copy(alpha = 0.88f)
+    }
+    val border = BorderStroke(
+        Dp.Hairline,
+        if (onDarkSurface) Color.White.copy(alpha = 0.18f) else AppStyle.surfaces.hairlineColor,
+    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Surface(
+            onClick = onToggleLike,
+            shape = CircleShape,
+            color = containerColor,
+            border = border,
+            modifier = Modifier.size(40.dp)
         ) {
-            Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(15.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                Icon(
+                    painter = painterResource(if (liked) R.drawable.favorite else R.drawable.favorite_border),
+                    contentDescription = stringResource(R.string.action_like),
+                    tint = if (liked) Color(0xFFFF5A6E) else onBackgroundColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+        Surface(
+            onClick = onMoreClick,
+            shape = CircleShape,
+            color = containerColor,
+            border = border,
+            modifier = Modifier.size(40.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreHoriz,
+                    contentDescription = stringResource(R.string.more_options),
+                    tint = onBackgroundColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
     }
 }

@@ -55,6 +55,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.dd3boh.outertune.LocalDatabase
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.LyricFontSizeKey
+import com.dd3boh.outertune.constants.LyricLineSpacingKey
 import com.dd3boh.outertune.constants.LyricTrimKey
 import com.dd3boh.outertune.constants.MultilineLrcKey
 import com.dd3boh.outertune.db.entities.LyricsEntity
@@ -62,15 +63,19 @@ import com.dd3boh.outertune.extensions.isInternetConnected
 import com.dd3boh.outertune.lyrics.LocalLyricsProvider
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.ui.component.LyricsFontSizeControlBar
+import com.dd3boh.outertune.ui.component.LyricsLineSpacingControlBar
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.dialog.DefaultDialog
 import com.dd3boh.outertune.ui.dialog.ListDialog
 import com.dd3boh.outertune.ui.dialog.TextFieldDialog
 import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import com.dd3boh.outertune.ui.utils.DEFAULT_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.DEFAULT_LYRIC_LINE_SPACING
 import com.dd3boh.outertune.ui.utils.LocalMediaSaveRequest
 import com.dd3boh.outertune.ui.utils.MAX_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.MAX_LYRIC_LINE_SPACING
 import com.dd3boh.outertune.ui.utils.MIN_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.MIN_LYRIC_LINE_SPACING
 import com.dd3boh.outertune.ui.utils.rememberLocalMediaSaver
 import com.dd3boh.outertune.utils.LocalMediaFileWriter
 import com.dd3boh.outertune.utils.LocalSaveOutcome
@@ -468,6 +473,8 @@ fun LyricsMenu(
 
     var lyricsFontSize by rememberPreference(LyricFontSizeKey, DEFAULT_LYRIC_FONT_SIZE)
     val clampedFontSize = lyricsFontSize.coerceIn(MIN_LYRIC_FONT_SIZE, MAX_LYRIC_FONT_SIZE)
+    var lyricsLineSpacing by rememberPreference(LyricLineSpacingKey, DEFAULT_LYRIC_LINE_SPACING)
+    val clampedLineSpacing = lyricsLineSpacing.coerceIn(MIN_LYRIC_LINE_SPACING, MAX_LYRIC_LINE_SPACING)
 
     val actions = SongMenuActions().apply {
         action(
@@ -532,6 +539,20 @@ fun LyricsMenu(
                         LyricsFontSizeControlBar(
                             fontSize = clampedFontSize,
                             onFontSizeChange = { lyricsFontSize = it },
+                            accentColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.lyrics_line_spacing),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
+                        )
+                        LyricsLineSpacingControlBar(
+                            lineSpacing = clampedLineSpacing,
+                            onLineSpacingChange = { lyricsLineSpacing = it },
                             accentColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onSurface,
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,

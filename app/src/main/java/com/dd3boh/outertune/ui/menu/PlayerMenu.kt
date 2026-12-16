@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.FormatLineSpacing
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
@@ -89,6 +90,7 @@ import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.AudioFadeDurationMsKey
 import com.dd3boh.outertune.constants.AudioFadeEnabledKey
 import com.dd3boh.outertune.constants.LyricFontSizeKey
+import com.dd3boh.outertune.constants.LyricLineSpacingKey
 import com.dd3boh.outertune.constants.ShowLyricsKey
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.playback.AudioFadeMath
@@ -97,6 +99,7 @@ import com.dd3boh.outertune.source.kugou.KugouLxDownloadAdapter
 import com.dd3boh.outertune.ui.component.BigSeekBar
 import com.dd3boh.outertune.ui.component.BottomSheetState
 import com.dd3boh.outertune.ui.component.LyricsFontSizeControlBar
+import com.dd3boh.outertune.ui.component.LyricsLineSpacingControlBar
 import com.dd3boh.outertune.ui.component.showLyricsMenu
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
@@ -112,9 +115,12 @@ import com.dd3boh.outertune.ui.theme.AppShapes
 import com.dd3boh.outertune.ui.theme.AppStyle
 import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import com.dd3boh.outertune.ui.utils.DEFAULT_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.DEFAULT_LYRIC_LINE_SPACING
 import com.dd3boh.outertune.ui.utils.DeleteLocalSongsConfirmDialog
 import com.dd3boh.outertune.ui.utils.MAX_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.MAX_LYRIC_LINE_SPACING
 import com.dd3boh.outertune.ui.utils.MIN_LYRIC_FONT_SIZE
+import com.dd3boh.outertune.ui.utils.MIN_LYRIC_LINE_SPACING
 import com.dd3boh.outertune.ui.utils.albumBrowseRoute
 import com.dd3boh.outertune.ui.utils.artistBrowseRoute
 import com.dd3boh.outertune.ui.utils.rememberLocalMediaDeleter
@@ -159,6 +165,8 @@ fun PlayerMenu(
     val audioFadeDurationMs by rememberPreference(AudioFadeDurationMsKey, defaultValue = AudioFadeMath.DEFAULT_DURATION_MS)
     var lyricsFontSize by rememberPreference(LyricFontSizeKey, DEFAULT_LYRIC_FONT_SIZE)
     val clampedFontSize = lyricsFontSize.coerceIn(MIN_LYRIC_FONT_SIZE, MAX_LYRIC_FONT_SIZE)
+    var lyricsLineSpacing by rememberPreference(LyricLineSpacingKey, DEFAULT_LYRIC_LINE_SPACING)
+    val clampedLineSpacing = lyricsLineSpacing.coerceIn(MIN_LYRIC_LINE_SPACING, MAX_LYRIC_LINE_SPACING)
 
     val playerConnection = LocalPlayerConnection.current ?: return
     val playbackPath by playerConnection.playbackPath.collectAsState()
@@ -214,12 +222,39 @@ fun PlayerMenu(
     }
 
     if (showLyricFontSizeDialog) {
-        LyricFontSizeDialog(
-            fontSize = clampedFontSize,
-            onFontSizeChange = { lyricsFontSize = it },
+        LyricParameterDialog(
+            title = stringResource(R.string.lyrics_font_size),
             onReset = { lyricsFontSize = DEFAULT_LYRIC_FONT_SIZE },
             onDismiss = { showLyricFontSizeDialog = false },
-        )
+        ) {
+            LyricsFontSizeControlBar(
+                fontSize = clampedFontSize,
+                onFontSizeChange = { lyricsFontSize = it },
+                accentColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            )
+        }
+    }
+
+    var showLyricLineSpacingDialog by rememberSaveable {
+        mutableStateOf(false)
+    }
+
+    if (showLyricLineSpacingDialog) {
+        LyricParameterDialog(
+            title = stringResource(R.string.lyrics_line_spacing),
+            onReset = { lyricsLineSpacing = DEFAULT_LYRIC_LINE_SPACING },
+            onDismiss = { showLyricLineSpacingDialog = false },
+        ) {
+            LyricsLineSpacingControlBar(
+                lineSpacing = clampedLineSpacing,
+                onLineSpacingChange = { lyricsLineSpacing = it },
+                accentColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            )
+        }
     }
 
     var showAudioFadeDialog by rememberSaveable {
@@ -425,6 +460,17 @@ fun PlayerMenu(
                 compact = isWideLandscape,
             ) {
                 showLyricFontSizeDialog = true
+            }
+        }
+        add { itemModifier ->
+            PlayerMenuAction(
+                icon = Icons.Rounded.FormatLineSpacing,
+                title = R.string.lyrics_line_spacing,
+                subtitle = "${clampedLineSpacing}dp",
+                modifier = itemModifier,
+                compact = isWideLandscape,
+            ) {
+                showLyricLineSpacingDialog = true
             }
         }
         add { itemModifier ->
@@ -636,11 +682,11 @@ fun PlayerMenu(
 }
 
 @Composable
-private fun LyricFontSizeDialog(
-    fontSize: Int,
-    onFontSizeChange: (Int) -> Unit,
+private fun LyricParameterDialog(
+    title: String,
     onReset: () -> Unit,
     onDismiss: () -> Unit,
+    content: @Composable () -> Unit,
 ) {
     AlertDialog(
         modifier = Modifier.standardDialogModifier(),
@@ -649,7 +695,7 @@ private fun LyricFontSizeDialog(
         containerColor = AppStyle.surfaces.sheetBackground,
         tonalElevation = 0.dp,
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.lyrics_font_size)) },
+        title = { Text(title) },
         dismissButton = {
             TextButton(onClick = onReset) {
                 Text(stringResource(R.string.reset))
@@ -660,15 +706,7 @@ private fun LyricFontSizeDialog(
                 Text(stringResource(android.R.string.ok))
             }
         },
-        text = {
-            LyricsFontSizeControlBar(
-                fontSize = fontSize,
-                onFontSizeChange = onFontSizeChange,
-                accentColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            )
-        }
+        text = content,
     )
 }
 

@@ -7,6 +7,11 @@ const val MIN_LYRIC_FONT_SIZE = 14
 const val MAX_LYRIC_FONT_SIZE = 44
 const val LYRIC_FONT_SIZE_STEP = 2
 
+const val DEFAULT_LYRIC_LINE_SPACING = 8
+const val MIN_LYRIC_LINE_SPACING = 2
+const val MAX_LYRIC_LINE_SPACING = 24
+const val LYRIC_LINE_SPACING_STEP = 2
+
 /**
  * 计算基于当前屏幕逻辑尺寸与用户缩放偏好的 UI 等比缩放倍率。
  *
