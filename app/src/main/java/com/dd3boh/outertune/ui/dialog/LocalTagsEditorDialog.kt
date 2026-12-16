@@ -53,6 +53,7 @@ internal fun LocalTagsEditorDialog(
     mediaMetadata: MediaMetadata,
     localPath: String,
     onDismiss: () -> Unit,
+    onTagsSaved: () -> Unit,
 ) {
     val context = LocalContext.current
     val saver = rememberLocalMediaSaver()
@@ -94,6 +95,7 @@ internal fun LocalTagsEditorDialog(
                             keepInApp = { false },
                             onSaved = {
                                 Toast.makeText(context, "音乐标签已写入音频文件", Toast.LENGTH_SHORT).show()
+                                onTagsSaved()
                                 onDismiss()
                             },
                         ),

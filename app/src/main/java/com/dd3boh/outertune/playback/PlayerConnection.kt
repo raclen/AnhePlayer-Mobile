@@ -28,6 +28,7 @@ import com.dd3boh.outertune.extensions.getQueueWindows
 import com.dd3boh.outertune.extensions.metadata
 import com.dd3boh.outertune.lyrics.PlayerLyrics
 import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.Queue
 import com.dd3boh.outertune.source.lx.LxTrackMatcher
 import com.dd3boh.outertune.utils.LocalArtworkHelper
@@ -438,6 +439,44 @@ class PlayerConnection(
         synchronized(missedCoverCache) { missedCoverCache.remove(mediaId) }
         mediaMetadata.update { current ->
             if (current?.id == mediaId) current.copy(thumbnailUrl = thumbnailUrl) else current
+        }
+    }
+
+    /** 标签文件写入成功后刷新本地曲库与当前播放器信息。 */
+    fun refreshLocalMetadata(mediaId: String) {
+        val current = mediaMetadata.value ?: return
+        if (current.id != mediaId || !current.isLocal) return
+        val localPath = current.localPath?.takeIf(String::isNotBlank) ?: return
+
+        scope.launch {
+            try {
+                val embedded = withContext(Dispatchers.IO) {
+                    TagLibScanner.readEmbeddedMetadataFromFile(File(localPath))
+                }
+                if (!embedded.hasAnyValue) return@launch
+
+                val updatedSong = withContext(Dispatchers.IO) {
+                    LocalMediaScanner.applyEmbeddedLocalMetadata(
+                        database = database,
+                        songId = mediaId,
+                        localPath = localPath,
+                        target = embedded,
+                    )
+                    database.song(mediaId).first()
+                } ?: return@launch
+
+                mediaMetadata.update { latest ->
+                    if (latest?.id == mediaId && latest.localPath == localPath && latest.isLocal) {
+                        updatedSong.toMediaMetadata()
+                    } else {
+                        latest
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.w(TAG, "无法刷新本地音乐标签", error)
+            }
         }
     }
 

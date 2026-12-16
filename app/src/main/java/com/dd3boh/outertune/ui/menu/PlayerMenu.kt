@@ -653,6 +653,7 @@ fun PlayerMenu(
                 mediaMetadata = mediaMetadata,
                 localPath = tagPath,
                 onDismiss = { showTagEditorDialog = false },
+                onTagsSaved = { playerConnection.refreshLocalMetadata(mediaMetadata.id) },
             )
         }
     }
