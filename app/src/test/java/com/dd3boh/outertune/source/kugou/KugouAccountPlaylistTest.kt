@@ -155,13 +155,13 @@ class KugouAccountPlaylistTest {
             KugouAccountPlaylistProtocol.songs(kugouJson.parseToJsonElement("""{"status":1,"data":{"count":1,"songs":[{}]}}""") as JsonObject)
         }
         expectIOException {
-            KugouAccountPlaylistProtocol.songs(kugouJson.parseToJsonElement("""{"status":1,"data":{"count":0}}""") as JsonObject)
+            KugouAccountPlaylistProtocol.songs(kugouJson.parseToJsonElement("""{"status":1,"data":{"count":1}}""") as JsonObject)
         }
     }
 
     @Test fun `tracks support documented info count and other array aliases without soft empty fallback`() {
         // 依据 kugou_sdk 0.2.9 src/playlist/types.rs 的数组键契约构造测试，不是真实账号响应样本。
-        listOf("info", "list", "lists", "data").forEach { key ->
+        listOf("info", "list", "lists", "data", "song_list", "songlist").forEach { key ->
             val body = response(buildJsonObject {
                 put("count", 2)
                 put(key, buildJsonArray { add(song("1", songHash)); add(song("2", songHash)) })
@@ -174,10 +174,36 @@ class KugouAccountPlaylistTest {
             assertTrue(KugouAccountPlaylistProtocol.songs(empty).items.isEmpty())
         }
         listOf(
-            """{"status":1,"data":{"count":0,"info":null}}""",
+            """{"status":1,"data":{"count":1,"info":null}}""",
             """{"status":1,"data":{"count":0,"info":{}}}""",
             """{"status":1,"data":{"count":1,"info":[null]}}""",
         ).forEach { raw -> expectIOException { KugouAccountPlaylistProtocol.songs(kugouJson.parseToJsonElement(raw) as JsonObject) } }
+    }
+
+    @Test fun `empty track responses and unresolvable tracks do not break valid playlist items`() {
+        listOf(
+            """{"status":1,"data":{"count":0}}""",
+            """{"status":1,"data":{"count":0,"info":null}}""",
+            """{"status":1,"data":{"count":0,"songs":null}}""",
+            """{"status":1,"data":{}}""",
+            """{"status":1,"data":null}""",
+        ).forEach { raw ->
+            val result = KugouAccountPlaylistProtocol.songs(kugouJson.parseToJsonElement(raw) as JsonObject)
+            assertTrue(result.items.isEmpty())
+            assertEquals(0, result.rawCount)
+        }
+
+        val mixed = response(buildJsonObject {
+            put("count", 3)
+            put("info", buildJsonArray {
+                add(buildJsonObject { put("fileid", "1"); put("name", "本地未匹配占位歌曲") })
+                add(buildJsonObject { put("fileid", "2"); put("HQFileHash", "fedcba9876543210fedcba9876543210"); put("name", "歌手 - 仅高音质哈希") })
+                add(song("3", songHash))
+            })
+        })
+        val page = KugouAccountPlaylistProtocol.songs(mixed)
+        assertEquals(3, page.rawCount)
+        assertEquals(listOf("kgc_fedcba9876543210fedcba9876543210", "kgc_$songHash"), page.items.map { it.id })
     }
 
     @Test fun `tracks accept absent totals direct arrays and valid aliases after null or non array fields`() {
@@ -234,12 +260,13 @@ class KugouAccountPlaylistTest {
         assertFalse(second.hasMore)
     }
 
-    @Test fun `pagination rejects stalled short and unbounded pages instead of claiming complete`() {
+    @Test fun `pagination finishes cleanly on short pages or lagging totals while rejecting stalled full pages`() {
         val page = KugouAccountPage<String>(emptyList(), 30, 6001, "repeated")
         val first = KugouAccountPagination().advance(page)
         expectIllegalState { first.advance(page) }
-        expectIllegalState { first.advance(KugouAccountPage<String>(emptyList(), 0, 40, "empty")) }
-        expectIllegalState { KugouAccountPagination().advance(KugouAccountPage<String>(emptyList(), 1, 31, "short")) }
+        assertFalse(first.advance(KugouAccountPage<String>(emptyList(), 0, 40, "empty")).hasMore)
+        assertFalse(KugouAccountPagination().advance(KugouAccountPage<String>(emptyList(), 1, 31, "short")).hasMore)
+        assertFalse(KugouAccountPagination().advance(KugouAccountPage<String>(emptyList(), 2, 0, "lagging")).hasMore)
         var pagination = KugouAccountPagination()
         repeat(200) { index -> pagination = pagination.advance(KugouAccountPage<String>(emptyList(), 30, 6001, "page-$index")) }
         assertTrue(pagination.hasMore)

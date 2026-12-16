@@ -1,3 +1,16 @@
+# AnhePlayer v2.1.15
+
+## 酷狗账号歌单曲目与分页容错
+
+- 修复酷狗专区「我的歌单」点进空歌单（如 `count=0` 且数组缺失或为 `null`、`data: {}` / `null`）时被误判为歌单结构异常的问题，同时兼容 `song_list`、`songlist`、`total`、`total_count` 及嵌套 `data` 结构。
+- 抽取 `KugouParser.songHash`，补充 `HQFileHash`/`hash_320`、`SQFileHash`/`sqhash`/`hash_flac`、`ResFileHash`、`audio_info` 音质哈希与 `trans_param.ogg_320_hash`/`ogg_128_hash` 等字段兜底；歌单内存在无有效音频哈希的本地/下架占位条目时安全跳过，不再导致整页报错无法显示。
+- 优化 `KugouAccountPagination` 分页判定，上游 `count` 滞后或短页返回时自然结束分页而不丢弃已加载曲目；保留对显式损坏响应与重复全页的拒绝。
+
+## 验证与范围
+
+- 补充账号歌单空响应、混合无哈希条目、高音质哈希兜底、滞后总数与短页结束分页的非 UI 单元测试，并执行本地全量 `:app:compileCoreDebugKotlin` 与 `:app:testCoreDebugUnitTest` 校验。
+- 正式版仅由 GitHub Actions 构建 `arm64-v8a` 与 `armeabi-v7a` core APK；真实酷狗账号下的空歌单、自建与收藏歌单加载仍需安装后验收。
+
 # AnhePlayer v2.1.14
 
 ## 酷狗账号歌单响应兼容

@@ -44,12 +44,11 @@ data class KugouAccountPagination(
     fun advance(result: KugouAccountPage<*>): KugouAccountPagination {
         requireNextPage()
         check(result.rawCount in 0..KugouAccountPlaylistProtocol.PAGE_SIZE) { "酷狗歌单分页数量异常，请刷新后重试" }
-        check(result.total == null || result.total >= result.rawCount) { "酷狗歌单总数异常，请刷新后重试" }
         check(result.rawCount == 0 || result.fingerprint !in fingerprints) { "酷狗分页未前进，请刷新后重试" }
         val consumed = rawCount + result.rawCount
-        // 新版接口有时省略总数；满页继续请求，短页或空页结束。
-        val more = result.total?.let { consumed < it } ?: (result.rawCount == KugouAccountPlaylistProtocol.PAGE_SIZE)
-        check(!more || result.rawCount == KugouAccountPlaylistProtocol.PAGE_SIZE) { "酷狗歌单分页不完整，请重试" }
+        // 上游总数可能滞后或包含已失效曲目；短页与空页直接结束分页，满页时结合总数判断是否继续。
+        val more = result.rawCount == KugouAccountPlaylistProtocol.PAGE_SIZE &&
+            (result.total == null || result.total == 0L || consumed < result.total)
         return copy(page = page + 1, rawCount = consumed, hasMore = more,
             fingerprints = fingerprints + result.fingerprint)
     }
@@ -63,6 +62,8 @@ internal object KugouAccountPlaylistProtocol {
     const val LIST_PATH = "/v8/get_all_list"
     const val SONGS_PATH = "/v4/get_list_all_file"
     val accountQuery = mapOf("plat" to "1")
+    private val listRowKeys = arrayOf("info", "lists", "list", "data", "Lists")
+    private val songRowKeys = arrayOf("songs", "info", "list", "lists", "data", "song_list", "songlist")
 
     fun listBody(session: KugouSession, page: Int): JsonObject {
         require(page in 1..KugouAccountPagination.MAX_PAGES && session.loggedIn)
@@ -83,13 +84,13 @@ internal object KugouAccountPlaylistProtocol {
     }
 
     fun playlists(body: JsonObject, userId: String): KugouAccountPage<KugouAccountPlaylist> {
-        val data = data(body, "info", "lists", "list", "data", "Lists")
+        val data = data(body, *listRowKeys)
         // 部分账号响应不回显 userid；请求已使用当前会话凭据，只有明确回显其他账号时才拒绝。
         listOfNotNull(body["data"] as? JsonObject, data as? JsonObject).forEach { container ->
             container.text("userid", "user_id", "uid")
                 .takeIf(String::isNotBlank)?.let { if (it != userId) invalid() }
         }
-        val rows = rows(data, "info", "lists", "list", "data", "Lists")
+        val rows = rows(data, *listRowKeys)
         val items = rows.mapNotNull { row ->
             // 明确的收藏专辑不作为歌单；缺少 GID 本身不能证明是专辑（默认歌单也可能没有 GID）。
             val authors = row["authors"]
@@ -110,14 +111,14 @@ internal object KugouAccountPlaylistProtocol {
     }
 
     fun songs(body: JsonObject): KugouAccountPage<MediaMetadata> {
-        val data = data(body, "songs", "info", "list", "lists", "data")
-        // kugou_sdk 0.2.9 PlaylistTracks::from_value 的明确数组别名。
-        // 只兼容字段名；不照搬其缺字段返回空数组的 soft 行为。
-        val rows = rows(data, "songs", "info", "list", "lists", "data")
-        // 逐条转换，不按歌曲 ID 去重；损坏的非空页不能伪装成空歌单或悄悄漏掉条目。
-        val songs = rows.map { KugouParser.song(it) ?: invalid() }
-        return page(songs, rows, total(data, "count"),
-            rows.mapIndexed { index, row -> "${row.text("fileid")}:${songs[index].id}" })
+        val data = data(body, *songRowKeys)
+        val total = total(data, "count", "total", "total_count")
+        val rows = songRows(data, total)
+        // 空对象视为损坏响应；有业务字段但缺少有效音频 hash 的失效/本地占位条目安全跳过，避免炸掉整页。
+        if (rows.any { it.isEmpty() }) invalid()
+        val songs = rows.mapNotNull(KugouParser::song)
+        return page(songs, rows, total,
+            rows.mapIndexed { index, row -> "${row.text("fileid")}:${KugouParser.songHash(row) ?: "row-$index"}" })
     }
 
     private fun data(body: JsonObject, vararg rowKeys: String): JsonElement {
@@ -127,7 +128,8 @@ internal object KugouAccountPlaylistProtocol {
             (value as? JsonObject)?.any { (key, child) -> key in rowKeys && child is JsonArray } == true
         if (hasRows(root)) return root
         val nested = (root as? JsonObject)?.get("data")
-        return nested?.takeIf(::hasRows) ?: root
+        if (nested != null && (hasRows(nested) || (nested is JsonObject && nested.containsKey("count")))) return nested
+        return root
     }
     private fun rows(data: JsonElement, vararg keys: String): List<JsonObject> {
         val values = when (data) {
@@ -137,6 +139,21 @@ internal object KugouAccountPlaylistProtocol {
         }
         return values.map { it as? JsonObject ?: invalid() }
     }
+    private fun songRows(data: JsonElement, total: Long?): List<JsonObject> {
+        if (data == JsonNull) return emptyList()
+        if (data is JsonArray) return data.map { it as? JsonObject ?: invalid() }
+        if (data !is JsonObject) invalid()
+        songRowKeys.firstNotNullOfOrNull { data[it] as? JsonArray }?.let { array ->
+            return array.map { it as? JsonObject ?: invalid() }
+        }
+        // 非 null、非数组的同名字段说明数据结构异常；空歌单常见返回 count=0 且数组缺失或为 null。
+        val hasMalformedField = songRowKeys.any { key ->
+            val value = data[key]
+            value != null && value != JsonNull
+        }
+        if (hasMalformedField || (total != null && total > 0L)) invalid()
+        return emptyList()
+    }
     private fun total(data: JsonElement, vararg keys: String): Long? {
         val container = data as? JsonObject ?: return null
         val value = keys.firstNotNullOfOrNull { container[it]?.takeUnless { it == JsonNull } } ?: return null
@@ -144,7 +161,7 @@ internal object KugouAccountPlaylistProtocol {
         return (value as? JsonPrimitive)?.content?.toLongOrNull()?.takeIf { it >= 0 } ?: invalid()
     }
     private fun <T> page(items: List<T>, rows: List<JsonObject>, total: Long?, ids: List<String>): KugouAccountPage<T> {
-        if (rows.size > PAGE_SIZE || (total != null && total < rows.size)) invalid()
+        if (rows.size > PAGE_SIZE) invalid()
         return KugouAccountPage(items, rows.size, total, fingerprint(ids))
     }
     private fun fingerprint(ids: List<String>): String = MessageDigest.getInstance("SHA-256")

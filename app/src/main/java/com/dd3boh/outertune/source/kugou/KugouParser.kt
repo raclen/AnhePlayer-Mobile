@@ -10,28 +10,55 @@ import kotlinx.serialization.json.put
 internal object KugouParser {
     private fun clean(value: String): String = value.replace(Regex("<[^>]+>"), "").replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'").trim()
     private fun cover(value: String): String? = value.replace("{size}", "480").replace("http://", "https://").takeIf { it.startsWith("https://") }
+    private val hashRegex = Regex("[a-f0-9]{32}")
+
+    fun songHash(item: JsonObject): String? {
+        val audio = item.obj("audio_info")
+        val deprecated = item.obj("deprecated")
+        val trans = item.obj("trans_param")
+        val relatedGoods = item.rows("relate_goods")
+        return sequenceOf(
+            item.text("hash", "FileHash", "filehash"),
+            item.text("hash_128"),
+            audio.text("hash", "hash_128"),
+            deprecated.text("hash"),
+        )
+            .plus(relatedGoods.asSequence().map { it.text("hash", "hash_128") })
+            .plus(sequenceOf(
+                item.text("HQFileHash", "320hash", "hash_320"),
+                item.text("SQFileHash", "sqhash", "hash_flac"),
+                item.text("ResFileHash", "res_hash"),
+                audio.text("hash_320", "hash_flac"),
+                trans.text("ogg_320_hash", "ogg_128_hash"),
+            ))
+            .map { it.lowercase() }
+            .firstOrNull { it.matches(hashRegex) }
+    }
+
     fun song(item: JsonObject): MediaMetadata? {
         val audio = item.obj("audio_info")
         val deprecated = item.obj("deprecated")
         val relatedGoods = item.rows("relate_goods")
-        val hash = sequenceOf(item.text("hash", "FileHash", "filehash"), item.text("hash_128"), audio.text("hash"), deprecated.text("hash"))
-            .plus(relatedGoods.asSequence().map { it.text("hash", "hash_128") })
-            .map { it.lowercase() }.firstOrNull { it.matches(Regex("[a-f0-9]{32}")) } ?: return null
+        val hash = songHash(item) ?: return null
         // 电台把专辑、音频 ID 放在 relate_goods 中，必须与选中的 hash 配对，不能套用另一首版本的权限参数。
         val related = relatedGoods.firstOrNull { it.text("hash", "hash_128").equals(hash, ignoreCase = true) } ?: JsonObject(emptyMap())
         val relatedInfo = related.obj("info")
         val combinedName = clean(item.text("name", "filename", "FileName"))
         val singer = clean(item.text("singername", "SingerName", "author_name", "singer").ifBlank {
-            item.rows("authors").joinToString("、") { it.text("author_name", "name") }
-        }.ifBlank { item.rows("singerinfo").joinToString("、") { it.text("name", "author_name") } }
-            .ifBlank { combinedName.substringBefore(" - ", "") })
+            item.rows("authors").mapNotNull { it.text("author_name", "name").takeIf(String::isNotBlank) }.joinToString("、")
+        }.ifBlank {
+            item.rows("singerinfo").mapNotNull { it.text("name", "author_name").takeIf(String::isNotBlank) }.joinToString("、")
+        }.ifBlank { combinedName.substringBefore(" - ", "") })
         val title = clean(item.text("ori_audio_name", "OriSongName", "SongName", "songname", "songname_original", "audio_name").ifBlank {
-            related.text("songname", "ori_audio_name").ifBlank { combinedName.substringAfter(" - ", combinedName) }
+            related.text("songname", "ori_audio_name").ifBlank {
+                combinedName.substringAfter(" - ", combinedName).ifBlank { combinedName }
+            }
         })
         if (title.isBlank()) return null
         val album = item.obj("album_info")
-        val albumId = item.text("album_id", "AlbumID").ifBlank { album.text("album_id") }.ifBlank { related.text("album_id") }
-        val albumName = clean(item.text("album_name", "AlbumName", "albumname").ifBlank { item.obj("albuminfo").text("name") }
+        val albumInfo = item.obj("albuminfo")
+        val albumId = item.text("album_id", "AlbumID").ifBlank { album.text("album_id") }.ifBlank { albumInfo.text("id") }.ifBlank { related.text("album_id") }
+        val albumName = clean(item.text("album_name", "AlbumName", "albumname").ifBlank { albumInfo.text("name") }
             .ifBlank { album.text("album_name") }.ifBlank { related.text("albumname", "album_name") })
         val trans = item.obj("trans_param")
         val image = cover(item.text("Image", "image", "cover", "sizable_cover", "imgurl").ifBlank {
@@ -42,7 +69,7 @@ internal object KugouParser {
         val duration = seconds?.takeIf { it > 0 } ?: milliseconds?.takeIf { it > 0 }?.div(1000)?.toInt() ?: -1
         val audioId = item.text("album_audio_id", "MixSongID", "mixsongid")
             .ifBlank { item.obj("base").text("album_audio_id") }.ifBlank { related.text("album_audio_id") }
-            .ifBlank { item.text("audio_id", "songid") }
+            .ifBlank { item.text("audio_id", "Audioid", "songid", "ID") }
         val raw = buildJsonObject {
             put("version", 1)
             put("hash", hash)
