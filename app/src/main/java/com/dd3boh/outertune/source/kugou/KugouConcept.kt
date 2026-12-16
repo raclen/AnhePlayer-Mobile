@@ -440,9 +440,15 @@ object KugouConcept {
         }
     }
 
-    private suspend fun accountPlaylistRequest(path: String, current: KugouSession, body: JsonObject, query: Map<String, String> = emptyMap()): JsonObject {
+    private suspend fun accountPlaylistRequest(
+        path: String,
+        current: KugouSession,
+        body: JsonObject? = null,
+        query: Map<String, String> = emptyMap(),
+        router: String? = KugouAccountPlaylistProtocol.ROUTER,
+    ): JsonObject {
         try {
-            val response = api.request(path, query = query, body = body, router = KugouAccountPlaylistProtocol.ROUTER, sessionOverride = current)
+            val response = api.request(path, query = query, body = body, router = router, sessionOverride = current)
             checkAccountScope(current.accountScope)
             return response
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
@@ -484,11 +490,21 @@ object KugouConcept {
     }
 
     suspend fun getAccountPlaylistSongs(accountScope: String, listId: String, page: Int = 1): KugouAccountPage<MediaMetadata> {
-        // 只允许读取已经由本人列表确认的账号内 listid，不把全局 GID 当 listid 使用。
-        getAccountPlaylist(accountScope, listId)
+        // 先核对本人账号列表确认歌单归属；自建歌单只走 cloudlist listid，收藏的他人歌单在同会话下用绑定的 globalId 读取曲目。
+        val playlist = getAccountPlaylist(accountScope, listId)
         val current = accountSnapshot(accountScope)
-        val body = KugouAccountPlaylistProtocol.songsBody(current, listId, page)
-        val result = KugouAccountPlaylistProtocol.songs(accountPlaylistRequest(KugouAccountPlaylistProtocol.SONGS_PATH, current, body, KugouAccountPlaylistProtocol.accountQuery))
+        val response = if (playlist.isCollected && playlist.globalId.isNotBlank()) {
+            accountPlaylistRequest(
+                path = KugouAccountPlaylistProtocol.COLLECTED_SONGS_PATH,
+                current = current,
+                query = KugouAccountPlaylistProtocol.collectedSongsQuery(playlist.globalId, page),
+                router = null,
+            )
+        } else {
+            val body = KugouAccountPlaylistProtocol.songsBody(current, listId, page)
+            accountPlaylistRequest(KugouAccountPlaylistProtocol.SONGS_PATH, current, body, KugouAccountPlaylistProtocol.accountQuery)
+        }
+        val result = KugouAccountPlaylistProtocol.songs(response)
         checkAccountScope(accountScope)
         return result
     }

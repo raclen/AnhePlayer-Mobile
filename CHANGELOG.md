@@ -1,3 +1,15 @@
+# AnhePlayer v2.1.16
+
+## 酷狗收藏歌单曲目加载修复
+
+- 识别「我的歌单」列表中用户收藏的他人歌单（`type=1`、非当前用户创建或原歌单 `listid` 不同），在核对本人账号列表归属与同会话权限后，使用该歌单绑定的 `globalId` 通过 `/pubsongs/v2/get_other_list_file_nofilt` 读取曲目，解决收藏歌单点进后始终显示 0 首歌曲的问题。
+- 歌单曲目总数解析补充读取 `data.list_info.count`，保持自建与默认歌单仍只走同会话 `cloudlist` 详情、不回退公共目录的隔离边界。
+
+## 验证与范围
+
+- 新增收藏歌单识别、同会话 `globalId` 曲目查询签名及 `list_info.count` 总数解析的非 UI 单元测试，并执行本地全量 `:app:compileCoreDebugKotlin` 与 `:app:testCoreDebugUnitTest` 校验。
+- 正式版仅由 GitHub Actions 构建 `arm64-v8a` 与 `armeabi-v7a` core APK；真实账号下的收藏歌单歌曲展示与分页加载仍需安装后验收。
+
 # AnhePlayer v2.1.15
 
 ## 酷狗账号歌单曲目与分页容错

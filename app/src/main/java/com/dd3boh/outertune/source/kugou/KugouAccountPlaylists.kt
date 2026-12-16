@@ -19,6 +19,7 @@ data class KugouAccountPlaylist(
     val coverUrl: String?,
     val songCount: Long?,
     val isDefault: Boolean,
+    val isCollected: Boolean = false,
 )
 
 data class KugouAccountPage<T>(
@@ -61,6 +62,7 @@ internal object KugouAccountPlaylistProtocol {
     const val ROUTER = "cloudlist.service.kugou.com"
     const val LIST_PATH = "/v8/get_all_list"
     const val SONGS_PATH = "/v4/get_list_all_file"
+    const val COLLECTED_SONGS_PATH = "/pubsongs/v2/get_other_list_file_nofilt"
     val accountQuery = mapOf("plat" to "1")
     private val listRowKeys = arrayOf("info", "lists", "list", "data", "Lists")
     private val songRowKeys = arrayOf("songs", "info", "list", "lists", "data", "song_list", "songlist")
@@ -83,6 +85,21 @@ internal object KugouAccountPlaylistProtocol {
         }
     }
 
+    fun collectedSongsQuery(globalId: String, page: Int): Map<String, String> {
+        require(page in 1..KugouAccountPagination.MAX_PAGES && globalId.isNotBlank())
+        return mapOf(
+            "area_code" to "1",
+            "begin_idx" to ((page - 1) * PAGE_SIZE).toString(),
+            "plat" to "1",
+            "type" to "1",
+            "mode" to "1",
+            "personal_switch" to "1",
+            "extend_fields" to "abtags,hot_cmt,popularization",
+            "pagesize" to PAGE_SIZE.toString(),
+            "global_collection_id" to globalId,
+        )
+    }
+
     fun playlists(body: JsonObject, userId: String): KugouAccountPage<KugouAccountPlaylist> {
         val data = data(body, *listRowKeys)
         // 部分账号响应不回显 userid；请求已使用当前会话凭据，只有明确回显其他账号时才拒绝。
@@ -97,13 +114,20 @@ internal object KugouAccountPlaylistProtocol {
             if ((authors != null && authors != JsonNull) || (row.number("musiclib_id") ?: 0) > 0) return@mapNotNull null
             val id = row.text("listid", "list_id", "id").takeIf(String::isNotBlank) ?: invalid()
             val title = row.text("name", "list_name", "specialname").takeIf(String::isNotBlank) ?: invalid()
+            val creatorId = row.text("list_create_userid", "create_userid", "userid")
+            val createListId = row.text("list_create_listid", "create_listid", "from_listid")
+            val listType = row.number("type", "list_type")
+            val isCollected = listType == 1L ||
+                (creatorId.isNotBlank() && creatorId != "0" && creatorId != userId) ||
+                (createListId.isNotBlank() && createListId != "0" && createListId != id)
             KugouAccountPlaylist(
                 listId = id, globalId = row.text("global_collection_id", "globalCollectionId", "gid", "list_create_gid"),
-                creatorId = row.text("list_create_userid", "create_userid", "userid"), title = title,
+                creatorId = creatorId, title = title,
                 coverUrl = row.text("pic", "sizable_cover", "flexible_cover", "cover", "imgurl").replace("{size}", "480")
                     .replace("http://", "https://").takeIf { it.startsWith("https://") },
                 songCount = row.number("count", "m_count")?.takeIf { it >= 0 },
                 isDefault = (row.number("is_def") ?: 0) > 0,
+                isCollected = isCollected,
             )
         }.distinctBy { it.listId }
         return page(items, rows, total(data, "list_count", "listCount", "count"),
@@ -113,6 +137,7 @@ internal object KugouAccountPlaylistProtocol {
     fun songs(body: JsonObject): KugouAccountPage<MediaMetadata> {
         val data = data(body, *songRowKeys)
         val total = total(data, "count", "total", "total_count")
+            ?: (data as? JsonObject)?.get("list_info")?.let { total(it, "count", "total", "total_count") }
         val rows = songRows(data, total)
         // 空对象视为损坏响应；有业务字段但缺少有效音频 hash 的失效/本地占位条目安全跳过，避免炸掉整页。
         if (rows.any { it.isEmpty() }) invalid()

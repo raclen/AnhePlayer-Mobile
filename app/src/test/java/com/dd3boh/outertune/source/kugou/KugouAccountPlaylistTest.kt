@@ -70,9 +70,38 @@ class KugouAccountPlaylistTest {
         assertEquals(4L, result.total)
         assertEquals(listOf("9007199254740993002", "2", "3"), result.items.map { it.listId })
         assertEquals("gid-created", result.items[0].globalId)
+        assertFalse(result.items[0].isCollected)
         assertEquals("https://example.test/480/cover.jpg", result.items[0].coverUrl)
         assertEquals("gid-collected", result.items[1].globalId)
+        assertTrue(result.items[1].isCollected)
         assertTrue(result.items[2].isDefault)
+        assertFalse(result.items[2].isCollected)
+    }
+
+    @Test fun `collected playlist tracks query uses globalId with current session and reads list_info count`() {
+        val query = KugouAccountPlaylistProtocol.collectedSongsQuery("collection_3_999_1_0", 2)
+        val request = KugouApi { session }.buildRequest(
+            path = KugouAccountPlaylistProtocol.COLLECTED_SONGS_PATH,
+            query = query,
+            body = "",
+            post = false,
+            sessionOverride = session,
+        )
+        assertEquals("/pubsongs/v2/get_other_list_file_nofilt", request.url.encodedPath)
+        assertNull(request.header("x-router"))
+        assertEquals("collection_3_999_1_0", request.url.queryParameter("global_collection_id"))
+        assertEquals("30", request.url.queryParameter("begin_idx"))
+        assertEquals("30", request.url.queryParameter("pagesize"))
+        assertEquals(session.userId, request.url.queryParameter("userid"))
+        assertEquals(session.token, request.url.queryParameter("token"))
+
+        val body = response(buildJsonObject {
+            put("list_info", buildJsonObject { put("name", "经典儿歌"); put("count", 41) })
+            put("songs", buildJsonArray { add(song("1", songHash)) })
+        })
+        val page = KugouAccountPlaylistProtocol.songs(body)
+        assertEquals(41L, page.total)
+        assertEquals(listOf("kgc_$songHash"), page.items.map { it.id })
     }
 
     @Test fun `valid empty list differs from malformed list and wrong account`() {
