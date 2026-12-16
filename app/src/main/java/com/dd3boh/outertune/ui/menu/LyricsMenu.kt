@@ -98,9 +98,34 @@ fun LyricsMenu(
     val context = LocalContext.current
     val database = LocalDatabase.current
     val coroutineScope = rememberCoroutineScope()
+    val saver = rememberLocalMediaSaver()
 
     val multilineLrc by rememberPreference(MultilineLrcKey, defaultValue = true)
     val lyricTrim by rememberPreference(LyricTrimKey, defaultValue = false)
+
+    fun persistLyrics(meta: MediaMetadata, lyrics: String, closeMenuAfterSave: Boolean = false) {
+        OfflineMediaAssetStore.saveLyrics(context, meta.id, meta.localPath, lyrics)
+        database.query {
+            upsert(LyricsEntity(id = meta.id, lyrics = lyrics))
+        }
+        onRefreshRequest(parseLrc(lyrics, lyricTrim, multilineLrc))
+
+        val localPath = meta.localPath
+        if (localPath.isNullOrBlank()) {
+            if (closeMenuAfterSave) onDismiss()
+            return
+        }
+        saver.save(
+            LocalMediaSaveRequest(
+                write = { LocalMediaFileWriter.embedLyricsIntoAudio(context, localPath, lyrics) },
+                keepInApp = { true },
+                onSaved = {
+                    Toast.makeText(context, "歌词已嵌入音频文件", Toast.LENGTH_SHORT).show()
+                    if (closeMenuAfterSave) onDismiss()
+                },
+            ),
+        )
+    }
 
     var showEditDialog by rememberSaveable {
         mutableStateOf(false)
@@ -115,16 +140,7 @@ fun LyricsMenu(
             singleLine = false,
             onDone = {
                 val meta = mediaMetadataProvider()
-                OfflineMediaAssetStore.saveLyrics(context, meta.id, meta.localPath, it)
-                database.query {
-                    upsert(
-                        LyricsEntity(
-                            id = meta.id,
-                            lyrics = it
-                        )
-                    )
-                }
-                onRefreshRequest(parseLrc(it, lyricTrim, multilineLrc))
+                persistLyrics(meta, it)
             }
         )
     }
@@ -236,24 +252,9 @@ fun LyricsMenu(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
-                            onDismiss()
                             viewModel.cancelSearch()
-                            OfflineMediaAssetStore.saveLyrics(
-                                context,
-                                searchMediaMetadata.id,
-                                searchMediaMetadata.localPath,
-                                result.lyrics,
-                            )
-                            database.query {
-                                upsert(
-                                    LyricsEntity(
-                                        id = searchMediaMetadata.id,
-                                        lyrics = result.lyrics
-                                    )
-                                )
-                            }
-
-                            onRefreshRequest(parseLrc(result.lyrics, lyricTrim, multilineLrc))
+                            showSearchResultDialog = false
+                            persistLyrics(searchMediaMetadata, result.lyrics, closeMenuAfterSave = true)
                         }
                         .padding(12.dp)
                         .animateContentSize()
@@ -376,7 +377,6 @@ fun LyricsMenu(
     }
 
     var showSaveLocalDialog by rememberSaveable { mutableStateOf(false) }
-    val saver = rememberLocalMediaSaver()
 
     fun triggerSaveLyrics(embed: Boolean) {
         val meta = mediaMetadataProvider()

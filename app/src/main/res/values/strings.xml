@@ -269,6 +269,17 @@
     <string name="enable_lrclib">使用 LrcLib 提供歌词</string>
     <string name="save_to_local">保存到本地</string>
     <string name="cover_manage">封面管理</string>
+    <string name="music_tag_editor">音乐标签编辑</string>
+    <string name="music_tag_match_cover">匹配封面</string>
+    <string name="music_tag_edit_tags">编辑音乐标签</string>
+    <string name="music_tag_match_lyrics">匹配歌词</string>
+    <string name="music_tag_search_matches">搜索匹配标签</string>
+    <string name="music_tag_search_results">匹配到的标签信息</string>
+    <string name="music_tag_no_matches">没有找到匹配的歌曲信息</string>
+    <string name="music_tag_local_only_hint">标签写入仅支持本地音频文件；在线歌曲也可匹配封面和歌词。</string>
+    <string name="music_tag_album">专辑</string>
+    <string name="music_tag_year">年份</string>
+    <string name="music_tag_saving">正在写入标签…</string>
     <string name="options">选项</string>
     <string name="preview">预览</string>
     <string name="login_failed">登录失败</string>

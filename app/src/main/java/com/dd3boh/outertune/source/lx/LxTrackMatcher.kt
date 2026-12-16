@@ -10,6 +10,13 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeoutOrNull
 
+data class TrackMetadataMatch(
+    val sourceName: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+)
+
 /**
  * 跨平台曲目、封面与歌词统一匹配器（对齐 PC 端与 any-listen 精细匹配策略）。
  *
@@ -44,6 +51,13 @@ object LxTrackMatcher {
         durationSeconds: Int,
         callback: suspend (CoverResult) -> Unit,
     ) = client.searchAllCovers(title, artist, durationSeconds, callback)
+
+    /** 搜索可用于本地音频标签的歌名、歌手和专辑候选。 */
+    suspend fun searchAllMetadata(
+        title: String,
+        artist: String,
+        durationSeconds: Int,
+    ): List<TrackMetadataMatch> = client.searchAllMetadata(title, artist, durationSeconds)
 
     /** 为缺失原平台歌词的歌曲跨平台自动匹配歌词。 */
     suspend fun matchLyric(song: MediaMetadata): String? = client.matchLyric(song)
@@ -200,6 +214,43 @@ internal class LxTrackMatcherClient(
                     }
                 }
             }.awaitAll()
+        }
+    }
+
+    suspend fun searchAllMetadata(
+        title: String,
+        artist: String,
+        durationSeconds: Int,
+    ): List<TrackMetadataMatch> {
+        val cleanTitle = title.trim()
+        val cleanArtist = sanitizeArtist(artist)
+        val query = MatchQuery(cleanTitle, cleanArtist).searchKeyword
+        if (query.isBlank()) return emptyList()
+
+        return coroutineScope {
+            sources.map { source ->
+                async {
+                    val items = withTimeoutOrNull(MANUAL_SEARCH_TIMEOUT_MS) {
+                        runCatching { searchSongs(query, source) }
+                            .onFailure { if (it is CancellationException) throw it }
+                            .getOrDefault(emptyList())
+                    }.orEmpty()
+                    rankCandidates(
+                        items = items,
+                        targetTitle = cleanTitle,
+                        targetArtist = cleanArtist,
+                        targetDurationSec = durationSeconds,
+                        strict = false,
+                    ).take(MANUAL_MAX_PER_SOURCE).map { candidate ->
+                        TrackMetadataMatch(
+                            sourceName = source.displayName,
+                            title = candidate.name,
+                            artist = candidate.singer,
+                            album = candidate.meta.albumName,
+                        )
+                    }
+                }
+            }.awaitAll().flatten()
         }
     }
 

@@ -18,7 +18,9 @@ class LocalMediaScannerHelperTest {
         assertFalse(selection.contains("Music"))
         assertFalse(selection.contains("Download"))
         assertEquals("(${LocalMediaScanner.BUILTIN_MEDIA_STORE_SELECTION})", selection)
-        assertArrayEquals(arrayOf("%.wma"), args)
+        assertEquals("audio/%", args.first())
+        assertTrue(arrayOf("%.mp3", "%.flac", "%.wav", "%.opus", "%.wma").all { it in args })
+        assertEquals(selection.count { it == '?' }, args.size)
     }
 
     @Test
@@ -32,9 +34,57 @@ class LocalMediaScannerHelperTest {
             selection
         )
         assertArrayEquals(
-            arrayOf("%.wma", "/storage/usbotg/Mus/%", "/storage/emulated/0/Music/%"),
+            arrayOf(*LocalMediaScanner.BUILTIN_MEDIA_STORE_SELECTION_ARGS, "/storage/usbotg/Mus/%", "/storage/emulated/0/Music/%"),
             args
         )
+    }
+
+    @Test
+    fun `non music classified audio is included by mime or supported extension`() {
+        val (selection, _) = LocalMediaScanner.buildMediaStoreScanSelection(emptyList())
+        assertTrue(selection.contains("${MediaStore.Audio.Media.MIME_TYPE} LIKE ?"))
+        assertTrue(selection.contains("LOWER(${MediaStore.Audio.Media.DATA}) LIKE ?"))
+    }
+
+    @Test
+    fun `audio directory discovery accepts missing or generic MIME and uppercase extensions`() {
+        for (name in listOf("song.MP3", "song.FLAC", "song.WMA", "book.M4B", "song.AIFF")) {
+            assertTrue(LocalMediaScanner.isSupportedAudioDocument(name, null))
+            assertTrue(LocalMediaScanner.isSupportedAudioDocument(name, "application/octet-stream"))
+        }
+        assertTrue(LocalMediaScanner.isSupportedAudioDocument(null, "audio/mpeg"))
+        assertFalse(LocalMediaScanner.isSupportedAudioDocument("list.m3u", "audio/x-mpegurl"))
+        assertFalse(LocalMediaScanner.isSupportedAudioDocument("list.m3u8", "audio/mpegurl"))
+        assertFalse(LocalMediaScanner.isSupportedAudioDocument("text.txt", null))
+    }
+
+    @Test
+    fun `Android 7 through 10 only query basic media columns`() {
+        for (sdk in listOf(24, 25, 26, 28, 29)) {
+            val columns = LocalMediaScanner.mediaStoreScanProjection(sdk, true)
+            assertFalse(columns.contains(MediaStore.Audio.Media.BITRATE))
+            assertFalse(columns.contains(MediaStore.Audio.Media.BITS_PER_SAMPLE))
+            assertFalse(columns.contains(MediaStore.Audio.Media.SAMPLERATE))
+            assertTrue(columns.contains(MediaStore.Audio.Media.DATA))
+        }
+    }
+
+    @Test
+    fun `Android 11 and 12 do not request Android 13 extension columns`() {
+        for (sdk in listOf(30, 31, 32)) {
+            val columns = LocalMediaScanner.mediaStoreScanProjection(sdk, true)
+            assertTrue(columns.contains(MediaStore.Audio.Media.BITRATE))
+            assertFalse(columns.contains(MediaStore.Audio.Media.BITS_PER_SAMPLE))
+            assertFalse(columns.contains(MediaStore.Audio.Media.SAMPLERATE))
+        }
+    }
+
+    @Test
+    fun `Android 13 extended audio columns require available extension`() {
+        assertFalse(LocalMediaScanner.mediaStoreScanProjection(33, false).contains(MediaStore.Audio.Media.SAMPLERATE))
+        val columns = LocalMediaScanner.mediaStoreScanProjection(33, true)
+        assertTrue(columns.contains(MediaStore.Audio.Media.BITS_PER_SAMPLE))
+        assertTrue(columns.contains(MediaStore.Audio.Media.SAMPLERATE))
     }
 
     @Test

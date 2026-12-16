@@ -77,6 +77,7 @@ fun CoverMenuDialog(
     mediaMetadata: MediaMetadata,
     onDismiss: () -> Unit,
     onCoverUpdated: (String) -> Unit,
+    localPath: String? = mediaMetadata.localPath,
     viewModel: CoverMenuViewModel = hiltViewModel(),
 ) {
     val context = LocalContext.current
@@ -90,7 +91,6 @@ fun CoverMenuDialog(
 
     val saver = rememberLocalMediaSaver()
 
-    val localPath = mediaMetadata.localPath
     val coverPath = currentThumbnail
     val coverStatusText by produceState("正在检查封面…", localPath, coverPath) {
         value = withContext(Dispatchers.IO) {
@@ -207,7 +207,9 @@ fun CoverMenuDialog(
                 viewModel.cancelSearch()
                 showSearchResults = false
             },
-            title = { Text("选择封面（自动离线保存）") },
+            title = {
+                Text(if (localPath.isNullOrBlank()) "选择封面（保存到应用离线资源）" else "选择封面（匹配后嵌入音频）")
+            },
             buttons = {
                 TextButton(
                     onClick = {
@@ -243,11 +245,36 @@ fun CoverMenuDialog(
                                     isWorking = false
                                     val targetThumb = savedFile?.absolutePath ?: item.coverUrl
                                     applyLocalSavedCover(targetThumb)
-                                    Toast.makeText(
-                                        context,
-                                        if (savedFile != null) "已应用并离线保存封面" else "已应用在线封面（离线缓存失败）",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    if (!localPath.isNullOrBlank()) {
+                                        saver.save(
+                                            LocalMediaSaveRequest(
+                                                write = write@{
+                                                    val (bytes, mimeType) = LocalMediaFileWriter.resolveCoverBytes(
+                                                        context,
+                                                        mediaMetadata.id,
+                                                        localPath,
+                                                        targetThumb,
+                                                    ) ?: return@write LocalSaveOutcome.Failure("无法读取匹配到的封面图片")
+                                                    LocalMediaFileWriter.embedCoverIntoAudio(context, localPath, bytes, mimeType)
+                                                },
+                                                keepInApp = {
+                                                    withContext(Dispatchers.IO) {
+                                                        OfflineMediaAssetStore.findCoverFile(context, mediaMetadata.id, localPath) != null ||
+                                                            savedFile?.isFile == true
+                                                    }
+                                                },
+                                                onSaved = {
+                                                    Toast.makeText(context, "封面已嵌入音频文件", Toast.LENGTH_SHORT).show()
+                                                },
+                                            ),
+                                        )
+                                    } else {
+                                        Toast.makeText(
+                                            context,
+                                            if (savedFile != null) "已应用并离线保存封面" else "已应用在线封面（离线缓存失败）",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
                                 }
                             }
                             .padding(vertical = 8.dp, horizontal = 4.dp)
@@ -371,7 +398,7 @@ fun CoverMenuDialog(
                 ) {
                     Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("搜索并应用新封面（自动离线保存）")
+                    Text(if (localPath.isNullOrBlank()) "搜索并应用新封面" else "搜索并匹配封面（自动嵌入音频）")
                 }
 
                 if (!localPath.isNullOrBlank()) {

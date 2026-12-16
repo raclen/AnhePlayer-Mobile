@@ -40,6 +40,29 @@ sealed interface LocalSaveOutcome {
  */
 object LocalMediaFileWriter {
 
+    suspend fun writeTagsIntoAudio(
+        context: Context,
+        audioPath: String,
+        title: String,
+        artist: String,
+        album: String,
+        year: String,
+    ): LocalSaveOutcome = withContext(Dispatchers.IO) {
+        if (title.isBlank()) return@withContext LocalSaveOutcome.Failure("歌名不能为空")
+        editAudioTagsViaStagedCopy(context, audioPath) { stagedFile ->
+            fun openFd() = ParcelFileDescriptor.open(stagedFile, ParcelFileDescriptor.MODE_READ_WRITE).detachFd()
+            val propertyMap = TagLib.getMetadata(openFd(), readPictures = false)?.propertyMap ?: HashMap()
+            fun setTag(key: String, value: String) {
+                if (value.isBlank()) propertyMap.remove(key) else propertyMap[key] = arrayOf(value)
+            }
+            setTag("TITLE", title.trim())
+            setTag("ARTIST", artist.trim())
+            setTag("ALBUM", album.trim())
+            setTag("DATE", year.trim())
+            TagLib.savePropertyMap(openFd(), propertyMap)
+        }
+    }
+
     suspend fun saveLyricsSidecar(
         context: Context,
         audioPath: String,

@@ -268,6 +268,8 @@ class MainActivity : ComponentActivity() {
     private var audioPermissionDenied = false
     private var permissionScanGeneration = 0L
     private var isExitingApp = false
+    private var autoResumeEligible = false
+    private var autoResumePending = false
     private val audioPermissionResults = Channel<Boolean>(Channel.CONFLATED)
 
     internal val hasAudioPermission: Boolean
@@ -290,8 +292,17 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        val wasResumed = isActivityResumed
         isActivityResumed = true
         observeAudioPermission(checkSelfPermission(MEDIA_PERMISSION_LEVEL) == PackageManager.PERMISSION_GRANTED)
+        if (!wasResumed && autoResumeEligible) {
+            autoResumeEligible = false
+            autoResumePending = true
+            playerConnection?.service?.let { service ->
+                autoResumePending = false
+                service.resumePlaybackOnAppStartup()
+            }
+        }
         appUpdateViewModel.checkAutomatically()
         com.dd3boh.outertune.source.lx.LxSourceRuntime.warmActiveSource()
         com.dd3boh.outertune.source.kugou.KugouConcept.onForeground()
@@ -354,15 +365,14 @@ class MainActivity : ComponentActivity() {
             lastObservedAudioPermission == true
         permissionRequestInFlight = savedInstanceState?.getBoolean("permissionRequestInFlight") == true
         if (permissionScanPending) audioPermissionResults.trySend(true)
-        val isLauncherColdStart = savedInstanceState == null &&
+        autoResumeEligible = savedInstanceState == null &&
             intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER)
-        var startupResumeRequested = false
         lifecycle.addObserver(controllerViewModel)
         controllerViewModel.addControllerCallback(lifecycle) { controller, _ ->
             val connection = PlayerConnection(controllerViewModel, database)
             playerConnection = connection
-            if (isLauncherColdStart && !startupResumeRequested) {
-                startupResumeRequested = true
+            if (autoResumePending) {
+                autoResumePending = false
                 connection.service.resumePlaybackOnAppStartup()
             }
         }

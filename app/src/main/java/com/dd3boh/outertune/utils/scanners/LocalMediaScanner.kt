@@ -11,6 +11,7 @@ package com.dd3boh.outertune.utils.scanners
 import android.content.ContentResolver
 import android.content.Context
 import android.content.pm.PackageManager
+import android.database.SQLException
 import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -60,6 +61,7 @@ import com.dd3boh.outertune.utils.reportException
 import com.dd3boh.wma.WmaException
 import com.kyant.taglib.TagLib
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -85,6 +87,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
     private val wmaTags = TagLibScanner()
     // 只在当前扫描中保存已授权文档；持久化仍沿用原始 localPath。
     private var wmaDocuments: Map<String, Uri> = emptyMap()
+    private var scanAccessGuard = LocalMediaScanGuard()
     private var advancedScannerImpl: MetadataScanner = when (scannerImpl) {
         ScannerImpl.TAGLIB -> TagLibScanner()
         ScannerImpl.FFMPEG_EXT -> if (ENABLE_FFMETADATAEX) FFmpegScanner() else TagLibScanner()
@@ -188,23 +191,30 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
         val scanPaths = uriListFromString(scanPaths)
         val excludedScanPaths = uriListFromString(excludedScanPaths)
         wmaDocuments = emptyMap()
+        scanAccessGuard = LocalMediaScanGuard()
 
         // 用户没配置扫描路径时，使用内置全盘音乐索引（MediaStore 直读，包含外置存储如 U 盘）
         val files = if (scanPaths.isEmpty()) {
             Log.i(TAG, "未配置扫描路径，使用内置全盘音乐索引")
             val excluded = ExcludedFolderFilter.fromUris(context, excludedScanPaths)
-            getBuiltinMediaFiles(context).filterNot { file ->
-                excluded.isExcluded(file.path, null)
-            }
+            getBuiltinMediaFiles(context, scanAccessGuard, excluded)
         } else {
             val documents = getScanFiles(scanPaths, excludedScanPaths, context)
             val wmaFiles = registerWmaDocuments(documents)
-            documents.mapNotNull { fileFromUri(context, it) } + wmaFiles
+            documents.mapNotNull { document ->
+                fileFromUri(context, document).also {
+                    if (it == null) scanAccessGuard.recordUnreadable()
+                }
+            } + wmaFiles
         }
 
         scannerState.value = 0
         Log.i(TAG, "------------ SCAN: Finished Full Scanner ------------")
-        return files.filter { it.scanSizeBytes() != null || it.absolutePath in wmaDocuments }.distinct()
+        val readableFiles = files.distinct().filter {
+            it.absolutePath in wmaDocuments || scanAccessGuard.readableSize(it) != null
+        }
+        if (readableFiles.isEmpty()) scanAccessGuard.requireComplete()
+        return readableFiles
     }
 
     private fun registerWmaDocuments(documents: List<Uri>): List<File> {
@@ -777,34 +787,15 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
         )
         // 隐藏文件夹判定（MediaStore 只拿得到真实路径）
         val excludedFilter = ExcludedFolderFilter.fromUris(context, excludedScanPaths)
+        scanAccessGuard = LocalMediaScanGuard()
         scannerState.value = 2
         scannerProgressCurrent.value = 0
         scannerProgressProbe.value = 0
 
-        val projection = arrayListOf(
-            MediaStore.Audio.Media._ID,
-            MediaStore.Audio.Media.DISPLAY_NAME,
-            MediaStore.Audio.Media.TITLE,
-            MediaStore.Audio.Media.DURATION,
-            MediaStore.Audio.Media.ARTIST,
-            MediaStore.Audio.Media.ALBUM,
-            MediaStore.Audio.Media.DATE_MODIFIED,
-            MediaStore.Audio.Media.YEAR,
-            MediaStore.Audio.Media.DATA,
-            MediaStore.Audio.Media.MIME_TYPE,
-        ).apply {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                add(MediaStore.Audio.Media.BITRATE)
-                if (SdkExtensions.getExtensionVersion(Build.VERSION_CODES.TIRAMISU) >= 15) {
-                    add(MediaStore.Audio.Media.BITS_PER_SAMPLE)
-                    add(MediaStore.Audio.Media.SAMPLERATE)
-                }
-                add(MediaStore.Audio.Media.GENRE)
-                add(MediaStore.Audio.Media.CD_TRACK_NUMBER)
-//                add(MediaStore.Audio.Media.WRITER)
-                add(MediaStore.Audio.Media.DISC_NUMBER)
-            }
-        }
+        // Android 11/12 不认识 Android 13 的扩展版本，不能仅用 SDK >= R 保护查询。
+        val hasExtendedAudio = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            SdkExtensions.getExtensionVersion(Build.VERSION_CODES.TIRAMISU) >= 15
+        val projection = mediaStoreScanProjection(Build.VERSION.SDK_INT, hasExtendedAudio)
 
         val mediaStoreSongs = ArrayList<SongTempData>()
         val embeddedMetadataByPath = HashMap<String, TagLibScanner.EmbeddedLocalMetadata>()
@@ -821,15 +812,22 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
         wmaDocuments = emptyMap()
 
         // Query for audio files
-        val cursor = contentResolver.query(
-            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-            projection.toTypedArray(),
-            selection,
-            selectionArgs,
-            null
-        ) ?: throw IOException("无法读取系统音乐索引")
+        fun query(columns: Array<String>) = contentResolver.query(
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, columns, selection, selectionArgs, null
+        )
+        val cursor = try {
+            query(projection)
+        } catch (e: RuntimeException) {
+            // 部分旧系统/车机的媒体提供方缺少可选列，回退基础列而不是整库扫描失败。
+            if (e is CancellationException ||
+                (e !is IllegalArgumentException && e !is SQLException && e !is IllegalStateException)
+            ) throw e
+            if (projection.contentEquals(mediaStoreScanProjection(0, false))) throw e
+            query(mediaStoreScanProjection(0, false))
+        } ?: throw IOException("无法读取系统音乐索引")
         cursor.use { cursor ->
             // Columns indices
+            val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
             val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
             val titleColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
             val durationColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
@@ -840,30 +838,26 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
             val pathColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
             val mimeColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.MIME_TYPE)
 
-            var bitrateColumn: Int? = null
-            var bitsPerSampleColumn: Int? = null
-            var sampleRateColumn: Int? = null
-            var genreColumn: Int? = null
-            var trackNumberColumn: Int? = null
-            var discNumberColumn: Int? = null
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                bitrateColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.BITRATE)
-                if (SdkExtensions.getExtensionVersion(Build.VERSION_CODES.TIRAMISU) >= 15) {
-                    bitsPerSampleColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.BITS_PER_SAMPLE)
-                    sampleRateColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.SAMPLERATE)
-                }
-                genreColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.GENRE)
-                trackNumberColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.CD_TRACK_NUMBER)
-                discNumberColumn = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DISC_NUMBER)
-            }
+            fun optionalColumn(name: String) = cursor.getColumnIndex(name).takeIf { it >= 0 }
+            val bitrateColumn = optionalColumn(MediaStore.Audio.Media.BITRATE)
+            val bitsPerSampleColumn = optionalColumn(MediaStore.Audio.Media.BITS_PER_SAMPLE)
+            val sampleRateColumn = optionalColumn(MediaStore.Audio.Media.SAMPLERATE)
+            val genreColumn = optionalColumn(MediaStore.Audio.Media.GENRE)
+            val trackNumberColumn = optionalColumn(MediaStore.Audio.Media.CD_TRACK_NUMBER)
+            val discNumberColumn = optionalColumn(MediaStore.Audio.Media.DISC_NUMBER)
 
             while (cursor.moveToNext()) {
                 currentCoroutineContext().ensureActive()
-                val path = cursor.getString(pathColumn) ?: continue
+                val path = cursor.getString(pathColumn)
+                if (path.isNullOrBlank()) {
+                    scanAccessGuard.recordUnreadable()
+                    continue
+                }
                 if (excludedFilter.isExcluded(path, null)) continue
                 val file = File(path)
-                val sizeBytes = file.scanSizeBytes() ?: continue
+                val sizeBytes = scanAccessGuard.readableSize(file) {
+                    contentResolver.isIndexedAudioReadable(cursor.getLong(idColumn))
+                } ?: continue
                 if (isWmaName(file.name)) {
                     indexedWma.add(file)
                     continue
@@ -903,22 +897,14 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                 )
 
                 // extra stream info
-                var bitrate: Int? = null
-                var bitsPerSample: Int? = null
-                var sampleRate: Int? = null
-                var genre: String? = null
-                var trackNumber: Int? = null
-                var discNumber: Int? = null
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    bitrate = cursor.getInt(bitrateColumn!!)
-                    if (SdkExtensions.getExtensionVersion(Build.VERSION_CODES.TIRAMISU) >= 15) {
-                        bitsPerSample = cursor.getInt(bitsPerSampleColumn!!)
-                        sampleRate = cursor.getInt(sampleRateColumn!!)
-                    }
-                    genre = cursor.getString(genreColumn!!)
-                    trackNumber = cursor.getInt(trackNumberColumn!!).takeIf { it > 0 }
-                    discNumber = cursor.getInt(discNumberColumn!!).takeIf { it > 0 }
-                }
+                fun positiveInt(column: Int?) = column?.takeUnless { cursor.isNull(it) }
+                    ?.let { cursor.getInt(it).takeIf { value -> value > 0 } }
+                val bitrate = positiveInt(bitrateColumn)
+                val bitsPerSample = positiveInt(bitsPerSampleColumn)
+                val sampleRate = positiveInt(sampleRateColumn)
+                val genre = genreColumn?.let { cursor.getString(it) }
+                var trackNumber = positiveInt(trackNumberColumn)
+                var discNumber = positiveInt(discNumberColumn)
 
                 val mediaStoreGenres = genre?.split(ARTIST_SEPARATORS)
                     ?.mapNotNull { it.trim().takeIf { v -> !TagLibScanner.isUnknownTagValue(v) } }
@@ -1173,6 +1159,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
 
     private suspend fun disableSongsByPath(validPaths: Set<String>, database: MusicDatabase) {
         currentCoroutineContext().ensureActive()
+        scanAccessGuard.requireComplete()
         check(context.checkSelfPermission(MEDIA_PERMISSION_LEVEL) == PackageManager.PERMISSION_GRANTED) {
             "缺少读取本地音乐的权限"
         }
@@ -1375,10 +1362,48 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
          */
 
 
-        internal const val BUILTIN_MEDIA_STORE_SELECTION =
-            "${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.DATA} LIKE ?"
-        internal val BUILTIN_MEDIA_STORE_SELECTION_ARGS = arrayOf("%.wma")
+        internal val BUILTIN_AUDIO_EXTENSIONS = listOf(
+            "mp3", "flac", "wav", "m4a", "m4b", "aac", "ogg", "opus",
+            "wma", "ape", "wv", "tta", "aiff", "aif", "amr",
+            "dsf", "dff", "xm", "mod",
+        )
+        // IS_MUSIC 是系统分类，不是音频是否可播放；旧系统和导入文件经常未设置该标记。
+        internal val BUILTIN_MEDIA_STORE_SELECTION =
+            "${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.MIME_TYPE} LIKE ?" +
+                BUILTIN_AUDIO_EXTENSIONS.joinToString("") {
+                    " OR LOWER(${MediaStore.Audio.Media.DATA}) LIKE ?"
+                }
+        internal val BUILTIN_MEDIA_STORE_SELECTION_ARGS =
+            arrayOf("audio/%", *BUILTIN_AUDIO_EXTENSIONS.map { "%.$it" }.toTypedArray())
         private const val UNKNOWN_MEDIASTORE_TAG = "<unknown>"
+
+        internal fun isSupportedAudioDocument(name: String?, mimeType: String?): Boolean {
+            val extension = name?.substringAfterLast('.', "")?.lowercase(Locale.ROOT)
+            val mime = mimeType?.lowercase(Locale.ROOT)
+            if (extension in listOf("m3u", "m3u8") || mime?.contains("mpegurl") == true) return false
+            return mime?.startsWith("audio/") == true || (extension != null && extension in BUILTIN_AUDIO_EXTENSIONS)
+        }
+
+        internal fun mediaStoreScanProjection(sdkInt: Int, hasExtendedAudio: Boolean): Array<String> =
+            arrayListOf(
+                MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DISPLAY_NAME,
+                MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.DURATION,
+                MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.ALBUM,
+                MediaStore.Audio.Media.DATE_MODIFIED, MediaStore.Audio.Media.YEAR,
+                MediaStore.Audio.Media.DATA, MediaStore.Audio.Media.MIME_TYPE,
+            ).apply {
+                if (sdkInt >= Build.VERSION_CODES.R) {
+                    add(MediaStore.Audio.Media.BITRATE)
+                    add(MediaStore.Audio.Media.GENRE)
+                    add(MediaStore.Audio.Media.CD_TRACK_NUMBER)
+//                    add(MediaStore.Audio.Media.WRITER)
+                    add(MediaStore.Audio.Media.DISC_NUMBER)
+                }
+                if (sdkInt >= Build.VERSION_CODES.TIRAMISU && hasExtendedAudio) {
+                    add(MediaStore.Audio.Media.BITS_PER_SAMPLE)
+                    add(MediaStore.Audio.Media.SAMPLERATE)
+                }
+            }.toTypedArray()
 
         internal data class MediaStoreAudioMeta(
             val displayName: String,
@@ -1747,10 +1772,14 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
         /**
          * 内置默认扫描：从 MediaStore 列出全盘音乐音频（含内部存储与 U 盘等外置卷）
          */
-        private fun getBuiltinMediaFiles(context: Context): List<File> {
+        private fun getBuiltinMediaFiles(
+            context: Context,
+            guard: LocalMediaScanGuard,
+            excluded: ExcludedFolderFilter,
+        ): List<File> {
             val cursor = context.contentResolver.query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                arrayOf(MediaStore.Audio.Media.DATA),
+                arrayOf(MediaStore.Audio.Media.DATA, MediaStore.Audio.Media._ID),
                 BUILTIN_MEDIA_STORE_SELECTION,
                 BUILTIN_MEDIA_STORE_SELECTION_ARGS,
                 null,
@@ -1758,7 +1787,17 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
             return cursor.use {
                 buildList {
                     while (cursor.moveToNext()) {
-                        cursor.getString(0)?.let { add(File(it)) }
+                        val path = cursor.getString(0)
+                        if (path.isNullOrBlank()) {
+                            guard.recordUnreadable()
+                            continue
+                        }
+                        if (excluded.isExcluded(path, null)) continue
+                        val file = File(path)
+                        if (guard.readableSize(file) {
+                                context.contentResolver.isIndexedAudioReadable(cursor.getLong(1))
+                            } != null
+                        ) add(file)
                     }
                 }
             }
@@ -1786,7 +1825,11 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
             resultingPaths.forEach { path ->
                 try {
                     val file = documentFileFromUri(context, path)
-                    if (file != null) {
+                    if (file == null || !file.isDirectory || !file.canRead()) {
+                        // 已删除的目录仍可按空结果对账，失去授权的目录必须保留旧曲库。
+                        if (fileFromUri(context, path)?.scanAccess() == LocalAudioScanAccess.Missing) return@forEach
+                        throw LocalMediaScanAccessException("无法访问扫描目录，已保留现有曲库；请重新授权目录后重试")
+                    } else {
                         val songsHere = ArrayList<DocumentFile>()
                         scanDfRecursive(
                             dir = file,
@@ -1802,8 +1845,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                         )
                     }
                 } catch (e: FileNotFoundException) {
-                    e.printStackTrace()
-                    throw Exception("oh well idk man this should never happen")
+                    throw LocalMediaScanAccessException("无法读取扫描目录，已保留现有曲库；请重新授权目录后重试")
                 }
             }
 
@@ -1817,6 +1859,9 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
             validator: ((DocumentFile) -> Boolean)? = null,
             excluded: ExcludedFolderFilter? = null,
         ): DocumentFile? {
+            if (!dir.canRead()) {
+                throw LocalMediaScanAccessException("无法读取扫描目录，已保留现有曲库；请重新授权目录后重试")
+            }
             val files = dir.listFiles()
             for (file in files) {
                 if (!scanHidden && file.name?.startsWith(".") == true) continue

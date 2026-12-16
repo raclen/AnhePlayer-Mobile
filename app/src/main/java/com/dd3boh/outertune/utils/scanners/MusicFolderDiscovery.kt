@@ -15,8 +15,6 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.Log
 import androidx.documentfile.provider.DocumentFile
-import com.dd3boh.outertune.constants.scannerWhitelistExts
-import com.dd3boh.outertune.playback.wma.isWmaName
 import com.dd3boh.outertune.utils.reportException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -72,6 +70,7 @@ object MusicFolderDiscovery {
 
     /** 上次扫描是否失败 */
     val scanFailed = MutableStateFlow(false)
+    val scanErrorMessage = MutableStateFlow<String?>(null)
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val scanMutex = Mutex()
@@ -106,6 +105,7 @@ object MusicFolderDiscovery {
         Log.i(TAG, "------------ DISCOVERY: 开始扫描含音乐的文件夹 ------------")
         isScanning.value = true
         scanFailed.value = false
+        scanErrorMessage.value = null
         scannedDirCount.value = 0
         scannedSongCount.value = 0
 
@@ -114,13 +114,15 @@ object MusicFolderDiscovery {
         val visited = HashSet<String>()
         var visitedDirs = 0
         var foundSongs = 0
+        val accessGuard = LocalMediaScanGuard()
 
         try {
             if (scanPaths.isEmpty()) {
-                // 没有配置 SAF 扫描路径时，直接用内置默认目录（Music / Download）
+                // 没有配置 SAF 扫描路径时，直接查询全盘系统音频索引。
                 scanBuiltinMediaDirs(
                     context = context,
                     sink = found,
+                    accessGuard = accessGuard,
                     onDirVisited = {
                         visitedDirs++
                         if (visitedDirs % 10 == 0) scannedDirCount.value = visitedDirs
@@ -135,7 +137,8 @@ object MusicFolderDiscovery {
                 currentCoroutineContext().ensureActive()
 
                 val root = documentFileFromUri(context, scanPath)
-                if (root == null || !root.isDirectory) {
+                if (root == null || !root.isDirectory || !root.canRead()) {
+                    accessGuard.recordUnreadable()
                     Log.w(TAG, "跳过无法访问的扫描路径: $scanPath")
                     continue
                 }
@@ -146,6 +149,7 @@ object MusicFolderDiscovery {
                     sink = found,
                     visited = visited,
                     depth = 0,
+                    accessGuard = accessGuard,
                     onDirVisited = {
                         visitedDirs++
                         if (visitedDirs % 10 == 0) scannedDirCount.value = visitedDirs
@@ -160,11 +164,12 @@ object MusicFolderDiscovery {
             scannedDirCount.value = visitedDirs
             scannedSongCount.value = foundSongs
             currentCoroutineContext().ensureActive()
-            // 重新扫描的完成状态同时代表目录统计和曲库对账均已结束。
-            syncLibrary(context)
+            // 目录发现与入库分别处理；入库失败时仍保留本次已发现的可读目录。
             folders.value = found
                 .distinctBy { it.uri.toString() }
                 .sortedBy { it.path.lowercase() }
+            accessGuard.requireComplete()
+            syncLibrary(context)
             hasScanned.value = true
             Log.i(TAG, "------------ DISCOVERY: 完成，共 ${folders.value.size} 个含音乐文件夹 ------------")
         } catch (e: CancellationException) {
@@ -176,6 +181,11 @@ object MusicFolderDiscovery {
             // SAF 实现千奇百怪，任何异常都不能让应用崩在用户脸上
             hasScanned.value = false
             scanFailed.value = true
+            scanErrorMessage.value = if (e is LocalMediaScanAccessException) {
+                e.message
+            } else {
+                "目录扫描或曲库同步失败，请检查存储权限后重试"
+            }
             reportException(e)
             throw e
         } finally {
@@ -194,6 +204,7 @@ object MusicFolderDiscovery {
     fun cancel() {
         scanJob?.cancel()
         scanFailed.value = false
+        scanErrorMessage.value = null
         scannedDirCount.value = 0
         scannedSongCount.value = 0
     }
@@ -209,6 +220,7 @@ object MusicFolderDiscovery {
         sink: MutableList<MusicFolderInfo>,
         visited: MutableSet<String>,
         depth: Int,
+        accessGuard: LocalMediaScanGuard,
         onDirVisited: () -> Unit,
         onSongFound: () -> Unit,
     ): Int {
@@ -219,7 +231,12 @@ object MusicFolderDiscovery {
         if (!visited.add(key)) return 0
         // 深度上限，避免异常目录结构把栈打爆
         if (depth > MAX_DEPTH) {
+            accessGuard.recordUnreadable()
             Log.w(TAG, "目录层数过深，跳过：$key")
+            return 0
+        }
+        if (!dir.canRead()) {
+            accessGuard.recordUnreadable()
             return 0
         }
         onDirVisited()
@@ -227,6 +244,8 @@ object MusicFolderDiscovery {
         val children = try {
             dir.listFiles()
         } catch (e: Throwable) {
+            if (e is CancellationException) throw e
+            accessGuard.recordUnreadable()
             Log.w(TAG, "无法读取文件夹: $key: ${e.message}")
             return 0
         }
@@ -241,8 +260,12 @@ object MusicFolderDiscovery {
             if (name.startsWith(".")) continue
 
             if (isDirectoryFast(child)) {
-                total += walk(context, child, sink, visited, depth + 1, onDirVisited, onSongFound)
+                total += walk(context, child, sink, visited, depth + 1, accessGuard, onDirVisited, onSongFound)
             } else if (isAudioDocumentFile(child)) {
+                if (!child.canRead()) {
+                    accessGuard.recordUnreadable()
+                    continue
+                }
                 direct++
                 total++
                 onSongFound()
@@ -286,6 +309,7 @@ object MusicFolderDiscovery {
     private suspend fun scanBuiltinMediaDirs(
         context: Context,
         sink: MutableList<MusicFolderInfo>,
+        accessGuard: LocalMediaScanGuard,
         onDirVisited: () -> Unit,
         onSongFound: () -> Unit,
     ) {
@@ -299,7 +323,7 @@ object MusicFolderDiscovery {
         val directCounts = HashMap<String, Int>()
         val cursor = context.contentResolver.query(
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-            arrayOf(MediaStore.Audio.Media.DATA),
+            arrayOf(MediaStore.Audio.Media.DATA, MediaStore.Audio.Media._ID),
             LocalMediaScanner.BUILTIN_MEDIA_STORE_SELECTION,
             LocalMediaScanner.BUILTIN_MEDIA_STORE_SELECTION_ARGS,
             null,
@@ -307,8 +331,16 @@ object MusicFolderDiscovery {
         cursor.use {
             while (cursor.moveToNext()) {
                 currentCoroutineContext().ensureActive()
-                val file = cursor.getString(0)?.let(::File) ?: continue
-                if (file.scanSizeBytes() == null) continue
+                val path = cursor.getString(0)
+                if (path.isNullOrBlank()) {
+                    accessGuard.recordUnreadable()
+                    continue
+                }
+                val file = File(path)
+                if (accessGuard.readableSize(file) {
+                        context.contentResolver.isIndexedAudioReadable(cursor.getLong(1))
+                    } == null
+                ) continue
                 val parent = file.parent ?: continue
                 directCounts[parent] = (directCounts[parent] ?: 0) + 1
                 onSongFound()
@@ -358,13 +390,7 @@ object MusicFolderDiscovery {
  * 是否为扫描器认可的音频文件（与 LocalMediaScanner.getScanFiles 的判定规则一致）
  */
 fun isAudioDocumentFile(file: DocumentFile): Boolean {
-    // 部分系统把授权目录里的 WMA 标成通用 MIME，或不返回 MIME。
-    if (file.name?.let(::isWmaName) == true) return true
-    val mime = file.type ?: return false
-    if (!mime.startsWith("audio") && file.name?.substringAfterLast('.') !in scannerWhitelistExts) {
-        return false
-    }
-    // m3u 播放列表不是歌曲
-    if (mime == "audio/x-mpegurl") return false
-    return true
+    // 部分系统把授权目录里的 WMA 等音频标成通用 MIME，或不返回 MIME。
+    // m3u 播放列表不是歌曲；目录发现和文件扫描使用同一份扩展名规则。
+    return LocalMediaScanner.isSupportedAudioDocument(file.name, file.type)
 }

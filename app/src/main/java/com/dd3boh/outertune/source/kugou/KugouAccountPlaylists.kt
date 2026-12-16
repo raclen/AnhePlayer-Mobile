@@ -81,7 +81,8 @@ internal object KugouAccountPlaylistProtocol {
 
     fun playlists(body: JsonObject, userId: String): KugouAccountPage<KugouAccountPlaylist> {
         val data = data(body)
-        if (data.text("userid") != userId) invalid()
+        // 部分账号响应不回显 userid；请求已使用当前会话凭据，只有明确回显其他账号时才拒绝。
+        data.text("userid").takeIf(String::isNotBlank)?.let { if (it != userId) invalid() }
         val rows = rows(data, "info")
         val items = rows.mapNotNull { row ->
             // 明确的收藏专辑不作为歌单；缺少 GID 本身不能证明是专辑（默认歌单也可能没有 GID）。

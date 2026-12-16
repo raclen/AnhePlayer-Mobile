@@ -111,6 +111,7 @@ fun LocalFoldersSettings(
     val scannedDirs by MusicFolderDiscovery.scannedDirCount.collectAsState()
     val scannedSongs by MusicFolderDiscovery.scannedSongCount.collectAsState()
     val scanFailed by MusicFolderDiscovery.scanFailed.collectAsState()
+    val scanErrorMessage by MusicFolderDiscovery.scanErrorMessage.collectAsState()
     val scope = rememberCoroutineScope()
     val hiddenSongsState by remember(context) { context.hiddenSongsFlow() }.collectAsState(initial = HiddenSongsState())
     var hiddenSongs by remember { mutableStateOf<List<Song>>(emptyList()) }
@@ -213,7 +214,7 @@ fun LocalFoldersSettings(
                 } else {
                     Text(
                         text = if (scanFailed) {
-                            stringResource(R.string.hidden_folders_scan_failed)
+                            scanErrorMessage ?: stringResource(R.string.hidden_folders_scan_failed)
                         } else {
                             stringResource(R.string.hidden_folders_summary, folders.size, hiddenCount)
                         },
@@ -238,7 +239,7 @@ fun LocalFoldersSettings(
             }
         }
 
-        if (!isScanning && folders.isEmpty()) {
+        if (!isScanning && !scanFailed && folders.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()

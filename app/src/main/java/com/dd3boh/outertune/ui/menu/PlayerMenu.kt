@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material.icons.rounded.LibraryAddCheck
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreTime
 import androidx.compose.material.icons.rounded.Radio
@@ -103,6 +104,7 @@ import com.dd3boh.outertune.ui.dialog.ArtistDialog
 import com.dd3boh.outertune.ui.dialog.AudioFadeDialog
 import com.dd3boh.outertune.ui.dialog.CoverMenuDialog
 import com.dd3boh.outertune.ui.dialog.DetailsDialog
+import com.dd3boh.outertune.ui.dialog.LocalTagsEditorDialog
 import com.dd3boh.outertune.ui.dialog.PlaybackPathDialog
 import com.dd3boh.outertune.ui.dialog.rememberDownloadQualityLauncher
 import com.dd3boh.outertune.ui.dialog.StandardDialogProperties
@@ -182,6 +184,9 @@ fun PlayerMenu(
         mutableStateOf(false)
     }
     var showCoverDialog by rememberSaveable {
+        mutableStateOf(false)
+    }
+    var showTagEditorDialog by rememberSaveable {
         mutableStateOf(false)
     }
     var showDeleteLocalDialog by rememberSaveable {
@@ -410,13 +415,27 @@ fun PlayerMenu(
         }
         add { itemModifier ->
             PlayerMenuAction(
-                icon = Icons.Rounded.Search,
-                title = R.string.search_lyrics,
+                icon = Icons.Rounded.LibraryMusic,
+                title = R.string.music_tag_editor,
                 modifier = itemModifier,
                 compact = isWideLandscape,
             ) {
-                // 直接复用歌词菜单的搜索与匹配链，封面页也能手动关联歌词。
-                menuState.showLyricsMenu(playerConnection, mediaMetadata, openSearch = true)
+                menuState.show {
+                    MusicTagEditorMenu(
+                        mediaMetadata = mediaMetadata,
+                        localPath = librarySong?.song?.localPath ?: mediaMetadata.localPath,
+                        onCoverMatch = { showCoverDialog = true },
+                        onTagEdit = { showTagEditorDialog = true },
+                        onLyricsMatch = {
+                            val tagPath = librarySong?.song?.localPath ?: mediaMetadata.localPath
+                            menuState.showLyricsMenu(
+                                playerConnection,
+                                mediaMetadata.copy(localPath = tagPath),
+                                openSearch = true,
+                            )
+                        },
+                    )
+                }
             }
         }
         add { itemModifier ->
@@ -448,18 +467,6 @@ fun PlayerMenu(
                 compact = isWideLandscape,
             ) {
                 showPlaybackPathDialog = true
-            }
-        }
-        if (mediaMetadata.localPath != null) {
-            add { itemModifier ->
-                PlayerMenuAction(
-                    icon = Icons.Rounded.Image,
-                    title = R.string.cover_manage,
-                    modifier = itemModifier,
-                    compact = isWideLandscape,
-                ) {
-                    showCoverDialog = true
-                }
             }
         }
         add { itemModifier ->
@@ -631,11 +638,23 @@ fun PlayerMenu(
     if (showCoverDialog) {
         CoverMenuDialog(
             mediaMetadata = mediaMetadata,
+            localPath = librarySong?.song?.localPath ?: mediaMetadata.localPath,
             onDismiss = { showCoverDialog = false },
             onCoverUpdated = { newThumb ->
                 playerConnection.updateLocalCover(mediaMetadata.id, newThumb)
             },
         )
+    }
+
+    if (showTagEditorDialog) {
+        val tagPath = librarySong?.song?.localPath ?: mediaMetadata.localPath
+        if (!tagPath.isNullOrBlank()) {
+            LocalTagsEditorDialog(
+                mediaMetadata = mediaMetadata,
+                localPath = tagPath,
+                onDismiss = { showTagEditorDialog = false },
+            )
+        }
     }
 
     if (showDeleteLocalDialog) {
