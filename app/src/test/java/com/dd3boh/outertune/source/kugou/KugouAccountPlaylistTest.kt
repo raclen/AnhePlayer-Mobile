@@ -1,5 +1,7 @@
 package com.dd3boh.outertune.source.kugou
 
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -45,6 +47,8 @@ class KugouAccountPlaylistTest {
         assertEquals("9007199254740993002", KugouAccountPlaylistProtocol.songsBody(session, "9007199254740993002", 2).text("listid"))
         assertEquals("0", KugouAccountPlaylistProtocol.listBody(session, 1).text("total_ver"))
         assertEquals("2", KugouAccountPlaylistProtocol.listBody(session, 1).text("type"))
+        assertEquals("/v8/get_all_list", KugouAccountPlaylistProtocol.LIST_PATH)
+        assertEquals("/v4/get_list_all_file", KugouAccountPlaylistProtocol.SONGS_PATH)
     }
 
     @Test fun `account list keeps all playlist kinds with string ids and excludes collected albums`() {
@@ -76,12 +80,57 @@ class KugouAccountPlaylistTest {
         assertTrue(KugouAccountPlaylistProtocol.playlists(empty, session.userId).items.isEmpty())
         listOf(
             """{"status":1,"data":{"userid":"${session.userId}","list_count":0}}""",
-            """{"status":1,"data":{"userid":"${session.userId}","info":[]}}""",
             """{"status":0,"data":{"list_count":0,"info":[]}}""",
             """{"status":1,"data":{"userid":"other-user","list_count":0,"info":[]}}""",
             """{"status":1,"data":{"userid":"${session.userId}","list_count":1,"info":[{}]}}""",
         ).forEach { raw ->
             expectIOException { KugouAccountPlaylistProtocol.playlists(kugouJson.parseToJsonElement(raw) as JsonObject, session.userId) }
+        }
+    }
+
+    @Test fun `account list supports documented row total and playlist field aliases`() {
+        // 公开 SDK 协议形状的合成用例，不是真实账号响应。
+        listOf("info", "lists", "list", "data", "Lists").forEachIndexed { index, key ->
+            val idKey = listOf("listid", "list_id", "id")[index % 3]
+            val titleKey = listOf("name", "list_name", "specialname")[index % 3]
+            val countKey = listOf("list_count", "listCount", "count")[index % 3]
+            val body = response(buildJsonObject {
+                put("info", JsonNull); put(countKey, "1")
+                put(key, buildJsonArray { add(buildJsonObject {
+                    put(idKey, "9007199254740993002"); put(titleKey, "测试歌单")
+                    put("gid", "global-id"); put("create_userid", "creator-id"); put("m_count", "2")
+                    put("flexible_cover", "http://example.test/{size}/cover.jpg")
+                }) })
+            })
+            val result = KugouAccountPlaylistProtocol.playlists(body, session.userId)
+            assertEquals(1L, result.total)
+            assertEquals(1, result.rawCount)
+            val playlist = result.items.single()
+            assertEquals("9007199254740993002", playlist.listId)
+            assertEquals("测试歌单", playlist.title)
+            assertEquals("global-id", playlist.globalId)
+            assertEquals("creator-id", playlist.creatorId)
+            assertEquals(2L, playlist.songCount)
+            assertEquals("https://example.test/480/cover.jpg", playlist.coverUrl)
+        }
+    }
+
+    @Test fun `account lists allow absent totals direct arrays and one nested data wrapper`() {
+        val rows = buildJsonArray { add(buildJsonObject { put("listid", "1"); put("name", "测试歌单") }) }
+        listOf<JsonElement>(rows, buildJsonObject { put("info", rows) },
+            buildJsonObject { put("data", buildJsonObject { put("lists", rows) }) }).forEach { data ->
+            val result = KugouAccountPlaylistProtocol.playlists(response(data), session.userId)
+            assertEquals("1", result.items.single().listId)
+            assertNull(result.total)
+        }
+        val empty = response(buildJsonObject { put("userid", session.userId); put("info", buildJsonArray {}) })
+        assertTrue(KugouAccountPlaylistProtocol.playlists(empty, session.userId).items.isEmpty())
+        listOf("userid", "user_id", "uid").forEach { key ->
+            expectIOException {
+                KugouAccountPlaylistProtocol.playlists(response(buildJsonObject {
+                    put(key, "other-user"); put("data", buildJsonObject { put("info", rows) })
+                }), session.userId)
+            }
         }
     }
 
@@ -128,9 +177,47 @@ class KugouAccountPlaylistTest {
             """{"status":1,"data":{"count":0,"info":null}}""",
             """{"status":1,"data":{"count":0,"info":{}}}""",
             """{"status":1,"data":{"count":1,"info":[null]}}""",
-            """{"status":1,"data":{"info":[]}}""",
-            """{"status":1,"data":{"count":0,"songs":{},"info":[]}}""",
         ).forEach { raw -> expectIOException { KugouAccountPlaylistProtocol.songs(kugouJson.parseToJsonElement(raw) as JsonObject) } }
+    }
+
+    @Test fun `tracks accept absent totals direct arrays and valid aliases after null or non array fields`() {
+        val rows = buildJsonArray { add(song("1", songHash)); add(song("2", songHash)) }
+        listOf<JsonElement>(
+            rows,
+            buildJsonObject { put("songs", JsonNull); put("info", rows) },
+            buildJsonObject { put("songs", buildJsonObject {}); put("info", rows) },
+            buildJsonObject { put("data", buildJsonObject { put("songs", rows) }) },
+        ).forEach { data ->
+            val result = KugouAccountPlaylistProtocol.songs(response(data))
+            assertNull(result.total)
+            assertEquals(listOf("kgc_$songHash", "kgc_$songHash"), result.items.map { it.id })
+        }
+        val empty = response(buildJsonObject { put("info", buildJsonArray {}) })
+        assertTrue(KugouAccountPlaylistProtocol.songs(empty).items.isEmpty())
+    }
+
+    @Test fun `explicit malformed totals and malformed arrays still fail instead of becoming empty pages`() {
+        listOf("-1", "\"invalid\"", "{}", "[]", "true").forEach { count ->
+            expectIOException { KugouAccountPlaylistProtocol.playlists(kugouJson.parseToJsonElement(
+                """{"status":1,"data":{"list_count":$count,"info":[]}}""") as JsonObject, session.userId) }
+            expectIOException { KugouAccountPlaylistProtocol.songs(kugouJson.parseToJsonElement(
+                """{"status":1,"data":{"count":$count,"songs":[]}}""") as JsonObject) }
+        }
+        listOf("null", "{}", "1", "[null]").forEach { rows ->
+            expectIOException { KugouAccountPlaylistProtocol.playlists(kugouJson.parseToJsonElement(
+                """{"status":1,"data":{"info":$rows}}""") as JsonObject, session.userId) }
+        }
+    }
+
+    @Test fun `pagination with unknown totals continues full pages and ends on short or empty page`() {
+        val full = KugouAccountPage<String>(emptyList(), 30, null, "page-1")
+        val first = KugouAccountPagination().advance(full)
+        assertTrue(first.hasMore)
+        assertEquals(2, first.requireNextPage())
+        assertFalse(first.advance(KugouAccountPage<String>(emptyList(), 1, null, "page-2")).hasMore)
+        assertFalse(first.advance(KugouAccountPage<String>(emptyList(), 0, null, "empty")).hasMore)
+        assertFalse(KugouAccountPagination().advance(KugouAccountPage<String>(emptyList(), 0, null, "empty")).hasMore)
+        expectIllegalState { first.advance(full) }
     }
 
     @Test fun `pagination advances through filtered empty page using raw count and retries unchanged page`() {
@@ -197,7 +284,7 @@ class KugouAccountPlaylistTest {
         put("fileid", fileId); put("hash", hash); put("name", "歌手 - 歌名"); put("timelen", 180000)
         put("userid", session.userId); put("token", session.token); put("url", "https://private.test/audio")
     }
-    private fun response(data: JsonObject) = buildJsonObject { put("status", 1); put("data", data) }
+    private fun response(data: JsonElement) = buildJsonObject { put("status", 1); put("data", data) }
     private fun expectIOException(action: () -> Unit) {
         try { action(); fail("异常响应不能作为空歌单成功返回") } catch (_: IOException) { }
     }
