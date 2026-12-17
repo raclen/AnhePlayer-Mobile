@@ -391,6 +391,22 @@ object KugouConcept {
                 val response = api.request("/youth/v1/recharge/receive_vip_listen_song", query = mapOf("source_id" to "90137", "receive_day" to day), post = true, sessionOverride = current)
                 checkVersion(expected)
                 check(response.number("status") == 1L) { "领取结果未确认，请稍后检查" }
+                // 领取畅听 VIP 成功后，尝试升级为概念版 VIP（仅日志记录，不阻塞主流程）
+                if (!already) {
+                    try {
+                        val upgradeResponse = api.request("/youth/v1/listen_song/upgrade_vip_reward", post = true, sessionOverride = current)
+                        checkVersion(expected)
+                        val upgradeStatus = upgradeResponse.number("status")
+                        if (upgradeStatus == 1L) {
+                            AppLogManager.i(TAG, "酷狗概念版 VIP 升级成功")
+                        } else {
+                            val errMsg = upgradeResponse.text("error_msg", "errmsg", "message")
+                            AppLogManager.w(TAG, "酷狗概念版 VIP 升级未成功（status=$upgradeStatus）：$errMsg")
+                        }
+                    } catch (e: Exception) {
+                        AppLogManager.w(TAG, "酷狗概念版 VIP 升级接口异常：${e.message ?: "未知原因"}", e)
+                    }
+                }
             }
             val status = if (already) KugouClaimStatus.ALREADY_CLAIMED else KugouClaimStatus.CLAIMED
             accountMutex.withLock {
