@@ -1,3 +1,39 @@
+# AnhePlayer v2.1.20
+
+## 车机方向盘音量键
+
+- 主界面把音量键的作用流固定为 `STREAM_MUSIC`。此前应用从未声明过音量流，车机上方向盘加减键会被路由到蓝牙通道，主机提示「蓝牙音量」且音乐音量没有变化；现在按键直接调节媒体音量。
+- Android 13 及以上在冷启动时补上 `POST_NOTIFICATIONS` 运行时申请。此前该权限只写进清单、运行时从未请求，媒体通知卡片被系统静默屏蔽，车机因此难以识别当前媒体源。用户拒绝不影响播放，旋转或重建界面不会重复弹窗。
+
+## WebDAV 跨端扩展同步
+
+- 新增 `/AnhePlayer/AnhePlayerSyncData.json`，把国内与网络电台收藏、收藏的在线歌单、洛雪音源拆成 `domesticRadio`、`onlinePlaylists`、`lxSources` 三个独立分区，与原歌曲歌单备份文件分离，避免桌面端误读。
+- 每个分区按服务器保存条目指纹基线做三路合并：首次同步取并集，之后能正确传播删除，删除与修改冲突时保留仍存在的内容。未知分区与无法识别的条目原样保留，显式空列表才表示清空。
+- 同步内容由本机开关逐项控制，关闭后不上传也不接收，云端已有副本保留；洛雪音源默认关闭，开启前明确提示脚本会原文上传。平台登录态、账号歌单、当前选中音源与音质不进入扩展文件。
+- 备份与恢复结果改为分区统计，冲突数量单独提示；WebDAV 读写增加 16MB 大小上限。
+
+## 本地歌曲歌手显示
+
+- 本地歌曲新增 `localArtistText` 字段保存文件标签中的原始歌手文本，「A & B」这类连接符不再被统一改写成逗号。播放页、迷你播放器、队列、歌曲与歌单菜单、歌词搜索、封面搜索、标签编辑器、通知栏与媒体卡片统一走该显示文本；在线歌曲仍按原有分隔符拼接。
+- 歌手名分割规则与显示规则拆开：识别歌手时额外支持 `/` 全角分隔，显示时保留标签原文。数据库升级到 22 并新增 `AutoMigration(21, 22)`，旧的保留字段迁移后为 null 时回退到原有拼接。
+
+## 包体积与原生库
+
+- `app` 的 `ndkVersion` 与 TagLib / WMA 对齐为 `29.0.13113456`，正式包保证原生库符号剥离使用已安装的工具链。
+- Android 端 FFmpeg 编译移除 FLAC 编码与封装，只保留 WAV 输出；`wma/verify-apks.py` 新增 `--require-stripped`，校验两个 ARM 包中全部 `.so` 不残留 `.debug*`、`.symtab`、`.strtab` 等离线符号，同时保留 `.dynsym`/`.dynstr`。
+- 移除未使用的 NewPipeExtractor 与 brotli 依赖及其 ProGuard 规则；`compose.ui.tooling` 改为 `debugImplementation`，主源集未使用 `@Preview`。
+
+## 精简与清理
+
+- 移除本地搜索独立页面与 ViewModel，搜索结果统一走在线搜索页的「本地歌曲/本地歌单」分区；移除 M3U 导入弹窗、旧多选菜单与旧选择头部组件，批量多选保留统一组件。
+- 清理 `StringUtils` 中不再使用的 `md5`、`closestMatch`、`closestAlbumMatch`，以及 `BatteryOptimizationHelper` 中未被调用的状态文案函数。
+
+## 验证与范围
+
+- 本地 `:app:compileCoreDebugKotlin`、`:app:processCoreDebugMainManifest` 与 `:app:testCoreDebugUnitTest`（668 项）全部通过。
+- 本机不执行 `:app:assembleCoreRelease`：`wma` 模块依赖 `native/wma/.build` 中由 Linux/macOS 构建的 WMA 静态库，Windows 上 `native/wma/build.sh` 明确拒绝构建 Android 目标，这是自 v2.0.72 起的既有约束。正式包仍由 GitHub Actions 在 Linux runner 上构建 `arm64-v8a` 与 `armeabi-v7a` core APK，`wma/verify-apks.py --require-stripped` 的符号剥离校验也只在 CI 生效。
+- 车机方向盘音量键、通知权限弹窗、WebDAV 四类内容开关与本地歌曲歌手显示需安装后由主人验收。
+
 # AnhePlayer v2.1.19
 
 ## 酷狗收藏歌单曲目数量修正

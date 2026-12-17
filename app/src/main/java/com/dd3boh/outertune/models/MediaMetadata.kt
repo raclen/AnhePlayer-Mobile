@@ -31,6 +31,7 @@ data class MediaMetadata(
     val sourceData: String? = null,
     val isLocal: Boolean = false,
     val localPath: String? = null,
+    val localArtistText: String? = null,
     val liked: Boolean = false,
     val composeUidWorkaround: Double = Math.random(), // compose will crash without this hax
 
@@ -72,7 +73,8 @@ data class MediaMetadata(
         sourceData = sourceData,
         isLocal = isLocal,
         inLibrary = if (isLocal) LocalDateTime.now() else null,
-        localPath = localPath
+        localPath = localPath,
+        localArtistText = localArtistText,
     )
 
     /**
@@ -163,5 +165,21 @@ fun Song.toMediaMetadata() = MediaMetadata(
     sourceId = song.sourceId,
     sourceData = song.sourceData,
     isLocal = song.isLocal,
-    localPath = song.localPath
+    localPath = song.localPath,
+    localArtistText = song.localArtistText,
 )
+
+/** 本地歌曲优先显示文件标签原文，保留标签实际使用的连接符。 */
+fun MediaMetadata.artistDisplayText(separator: String = ", "): String =
+    if (isLocal && !localArtistText.isNullOrBlank()) {
+        localArtistText.trim()
+    } else {
+        artists.joinToString(separator) { it.name }
+    }
+
+fun Song.artistDisplayText(separator: String = ", "): String =
+    if (song.isLocal && !song.localArtistText.isNullOrBlank()) {
+        song.localArtistText.trim()
+    } else {
+        artists.joinToString(separator) { it.name }
+    }

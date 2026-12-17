@@ -180,6 +180,7 @@ import com.dd3boh.outertune.extensions.supportsWideScreen
 import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.extensions.toggleRepeatMode
 import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.models.artistDisplayText
 import com.dd3boh.outertune.playback.PlayerConnection
 import com.dd3boh.outertune.playback.QueueBoard
 import com.dd3boh.outertune.ui.component.BottomSheet
@@ -1506,7 +1507,7 @@ private fun FullscreenLyricsPlayer(
                     modifier = Modifier.basicMarquee(iterations = 1, initialDelayMillis = 3000),
                 )
                 Text(
-                    text = mediaMetadata?.artists?.joinToString(", ") { it.name }.orEmpty(),
+                    text = mediaMetadata?.artistDisplayText().orEmpty(),
                     style = MaterialTheme.typography.bodySmall,
                     color = onBackgroundColor.copy(alpha = 0.66f),
                     maxLines = 1,

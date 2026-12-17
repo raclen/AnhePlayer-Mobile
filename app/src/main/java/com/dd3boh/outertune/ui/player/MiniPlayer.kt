@@ -73,6 +73,7 @@ import com.dd3boh.outertune.constants.MiniPlayerHeight
 import com.dd3boh.outertune.constants.ThumbnailCornerRadius
 import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.models.artistDisplayText
 import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.theme.AppStyle
@@ -335,7 +336,7 @@ fun MiniMediaInfo(
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = mediaMetadata.artists.joinToString { it.name },
+                text = mediaMetadata.artistDisplayText(),
                 color = MaterialTheme.colorScheme.secondary,
                 fontSize = 13.sp,
                 maxLines = 1,

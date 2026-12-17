@@ -1,10 +1,6 @@
 package com.dd3boh.outertune.utils
 
 import android.net.Uri
-import com.dd3boh.outertune.db.entities.AlbumEntity
-import com.dd3boh.outertune.db.entities.ArtistEntity
-import java.math.BigInteger
-import java.security.MessageDigest
 import kotlin.math.absoluteValue
 
 /*
@@ -25,11 +21,6 @@ fun makeTimeString(duration: Long?): String {
         hour > 0 -> "%d:%02d:%02d".format(hour, minute, sec)
         else -> "%d:%02d".format(minute, sec)
     }
-}
-
-fun md5(str: String): String {
-    val md = MessageDigest.getInstance("MD5")
-    return BigInteger(1, md.digest(str.toByteArray())).toString(16).padStart(32, '0')
 }
 
 fun joinByBullet(vararg str: String?) =
@@ -66,50 +57,6 @@ fun formatFileSize(sizeBytes: Long): String {
         result /= 1024
     }
     return "$prefix$result $suffix"
-}
-
-/*
- * Whacko methods
- */
-
-/**
- * Find the matching string, if not found the closest super string
- */
-fun closestMatch(query: String, stringList: List<ArtistEntity>): ArtistEntity? {
-    // Check for exact match first
-
-    val exactMatch = stringList.find { query.equals(it.name.lowercase(), true) }
-    if (exactMatch != null) {
-        return exactMatch
-    }
-
-    // Check for query as substring in any of the strings
-    val substringMatches = stringList.filter { it.name.contains(query) }
-    if (substringMatches.isNotEmpty()) {
-        return substringMatches.minByOrNull { it.name.length }
-    }
-
-    return null
-}
-
-/**
- * Find the matching string, if not found the closest super string
- */
-fun closestAlbumMatch(query: String, stringList: List<AlbumEntity>): AlbumEntity? {
-    // Check for exact match first
-
-    val exactMatch = stringList.find { query.equals(it.title, true) }
-    if (exactMatch != null) {
-        return exactMatch
-    }
-
-    // Check for query as substring in any of the strings
-    val substringMatches = stringList.filter { it.title.contains(query) }
-    if (substringMatches.isNotEmpty()) {
-        return substringMatches.minByOrNull { it.title.length }
-    }
-
-    return null
 }
 
 /**

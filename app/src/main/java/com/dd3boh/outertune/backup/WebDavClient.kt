@@ -12,6 +12,8 @@ import java.util.concurrent.TimeUnit
 
 internal object WebDavClient {
     const val WEBDAV_BACKUP_PATH = "/AnhePlayer/AnhePlayerBackup.json"
+    const val WEBDAV_SYNC_DATA_PATH = "/AnhePlayer/AnhePlayerSyncData.json"
+    const val MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val emptyBody = ByteArray(0).toRequestBody(null)
@@ -54,7 +56,23 @@ internal object WebDavClient {
             if (response.code !in 200..299) {
                 throw IOException("WebDAV 读取失败：HTTP ${response.code}")
             }
-            response.body?.string()
+            val body = response.body ?: return@withContext ""
+            if (body.contentLength() > MAX_RESPONSE_BYTES) {
+                throw IOException("WebDAV 文件超过大小限制")
+            }
+            val output = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            body.byteStream().use { input ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    if (output.size() + read > MAX_RESPONSE_BYTES) {
+                        throw IOException("WebDAV 文件超过大小限制")
+                    }
+                    output.write(buffer, 0, read)
+                }
+            }
+            output.toByteArray().toString(Charsets.UTF_8)
         }
     }
 
@@ -65,6 +83,8 @@ internal object WebDavClient {
         content: String,
         path: String = WEBDAV_BACKUP_PATH,
     ) = withContext(Dispatchers.IO) {
+        val payload = content.toByteArray(Charsets.UTF_8)
+        if (payload.size > MAX_RESPONSE_BYTES) throw IOException("WebDAV 文件超过大小限制")
         val base = validateUrl(url)
         val auth = Credentials.basic(username, password, Charsets.UTF_8)
 
@@ -81,7 +101,7 @@ internal object WebDavClient {
         val request = Request.Builder()
             .url(joinUrl(base, path))
             .header("Authorization", auth)
-            .put(content.toRequestBody(jsonMediaType))
+            .put(payload.toRequestBody(jsonMediaType))
             .build()
         httpClient.newCall(request).execute().use { response ->
             if (response.code !in 200..299) {

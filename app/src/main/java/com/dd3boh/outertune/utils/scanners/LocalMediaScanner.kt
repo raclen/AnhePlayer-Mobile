@@ -52,9 +52,8 @@ import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.wma.DocumentWmaInput
 import com.dd3boh.outertune.playback.wma.isWmaName
 import com.dd3boh.outertune.ui.utils.ARTIST_SEPARATORS
+import com.dd3boh.outertune.ui.utils.ARTIST_NAME_SEPARATORS
 import com.dd3boh.outertune.ui.utils.MEDIA_PERMISSION_LEVEL
-import com.dd3boh.outertune.utils.closestAlbumMatch
-import com.dd3boh.outertune.utils.closestMatch
 import com.dd3boh.outertune.utils.dataStore
 import com.dd3boh.outertune.utils.lmScannerCoroutine
 import com.dd3boh.outertune.utils.reportException
@@ -922,6 +921,8 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                     fallbackYear = mediaStoreYear,
                     fallbackTrackNumber = trackNumber,
                     fallbackDiscNumber = discNumber,
+                    fallbackArtistText = meta.artistText
+                        ?: meta.artists.takeIf { it.isNotEmpty() }?.joinToString(" & "),
                 )
                 val name = meta.displayName
                 val title = preferred.title
@@ -976,6 +977,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                                 inLibrary = LocalDateTime.now(),
                                 isLocal = true,
                                 localPath = path,
+                                localArtistText = preferred.artistText,
                                 trackNumber = trackNumber,
                                 discNumber = discNumber,
                                 albumId = albumID, // this is replaced later anwyays
@@ -1160,6 +1162,8 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                         existingArtistNames.isEmpty() || existingArtistNames.any { TagLibScanner.isUnknownTagValue(it) } -> scannedArtists
                         else -> emptyList()
                     },
+                    artistText = embedded?.artistText
+                        ?: scanned.song.localArtistText?.takeIf { existing.song.localArtistText.isNullOrBlank() },
                     album = embedded?.album ?: scanned.song.albumName?.takeIf {
                         TagLibScanner.isUnknownTagValue(existingAlbum) && !TagLibScanner.isUnknownTagValue(it)
                     },
@@ -1455,6 +1459,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
         internal data class MediaStoreAudioMeta(
             val displayName: String,
             val title: String,
+            val artistText: String?,
             val artists: List<String>,
             val album: String?,
             val mimeType: String,
@@ -1500,7 +1505,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                 repairedTitle
             }
             val safeArtists = if (!repairedArtist.isNullOrBlank() && repairedArtist != UNKNOWN_MEDIASTORE_TAG) {
-                repairedArtist.split(ARTIST_SEPARATORS).mapNotNull { part ->
+                repairedArtist.split(ARTIST_NAME_SEPARATORS).mapNotNull { part ->
                     part.trim().takeIf { it.isNotEmpty() }
                 }
             } else {
@@ -1512,6 +1517,9 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
             return MediaStoreAudioMeta(
                 displayName = safeName,
                 title = safeTitle,
+                artistText = repairedArtist?.trim()?.takeIf {
+                    it.isNotBlank() && it != UNKNOWN_MEDIASTORE_TAG
+                },
                 artists = safeArtists,
                 album = safeAlbum,
                 mimeType = safeMime,
@@ -1537,6 +1545,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
 
         internal data class PreferredLocalMetadata(
             val title: String,
+            val artistText: String?,
             val artists: List<String>,
             val album: String?,
             val genres: List<String>,
@@ -1583,6 +1592,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                 ?.takeIf { !TagLibScanner.isUnknownTagValue(it) }
             return TagLibScanner.EmbeddedLocalMetadata(
                 title = validTitle,
+                artistText = song.song.localArtistText,
                 artists = sanitizeTagNames(song.artists.map { it.name }),
                 album = validAlbum,
                 genres = sanitizeTagNames(song.genre?.map { it.title }.orEmpty()),
@@ -1612,6 +1622,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
             fallbackYear: Int?,
             fallbackTrackNumber: Int?,
             fallbackDiscNumber: Int?,
+            fallbackArtistText: String? = null,
         ): PreferredLocalMetadata {
             val preferredTitle = embedded.title?.trim()
                 ?.takeIf { !TagLibScanner.isUnknownTagValue(it) }
@@ -1633,6 +1644,8 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
 
             return PreferredLocalMetadata(
                 title = preferredTitle,
+                artistText = embedded.artistText?.trim()?.takeIf { it.isNotBlank() }
+                    ?: fallbackArtistText?.trim()?.takeIf { it.isNotBlank() },
                 artists = preferredArtists,
                 album = preferredAlbum,
                 genres = preferredGenres,
@@ -1668,9 +1681,12 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
             existingTrackNumber: Int?,
             existingDiscNumber: Int?,
             target: TagLibScanner.EmbeddedLocalMetadata,
+            existingArtistText: String? = null,
         ): Boolean {
             val targetTitle = target.title?.trim()?.takeIf { !TagLibScanner.isUnknownTagValue(it) }
             if (targetTitle != null && existingTitle != targetTitle) return true
+            val targetArtistText = target.artistText?.trim()?.takeIf { it.isNotBlank() }
+            if (targetArtistText != null && existingArtistText?.trim() != targetArtistText) return true
             if (artistsNeedSync(existingArtists, target.artists)) return true
             val targetAlbum = target.album?.trim()?.takeIf { !TagLibScanner.isUnknownTagValue(it) }
             if (targetAlbum != null && existingAlbum?.trim() != targetAlbum) return true
@@ -1698,6 +1714,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
             existingTrackNumber = existing.song.trackNumber,
             existingDiscNumber = existing.song.discNumber,
             target = target,
+            existingArtistText = existing.song.localArtistText,
         )
 
         /** 将本地歌曲的全部非空内嵌元数据同步写入数据库，并返回更新后的实体快照。 */
@@ -1781,6 +1798,8 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
 
                 val updatedEntity = entity.copy(
                     title = targetTitle ?: entity.title,
+                    localArtistText = target.artistText?.trim()?.takeIf { it.isNotBlank() }
+                        ?: entity.localArtistText,
                     albumId = resolvedAlbum?.id ?: entity.albumId,
                     albumName = resolvedAlbum?.title ?: entity.albumName,
                     year = targetYear ?: entity.year,

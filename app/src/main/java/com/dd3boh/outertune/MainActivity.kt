@@ -9,10 +9,12 @@
 
 package com.dd3boh.outertune
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -329,6 +331,20 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+    // 通知权限只用于媒体播放卡片；车机依赖该卡片识别当前媒体源，因此冷启动时请求一次。
+    // 拒绝不影响播放，旋转或重建 Activity 不重复弹窗（Android 13+ 自身也会限制重复询问）。
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            AppLogManager.i(MAIN_TAG, "通知权限请求结果 granted=$granted")
+        }
+
+    private fun requestNotificationPermissionIfNeeded(isFreshStart: Boolean) {
+        if (!isFreshStart) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean("pendingPermissionScan", permissionScanPending)
         outState.putBoolean("permissionRequestInFlight", permissionRequestInFlight)
@@ -357,6 +373,9 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 车机在活动窗口未声明音量流时，会把方向盘音量键路由到蓝牙通道；固定到媒体流后按键才调音乐音量。
+        volumeControlStream = AudioManager.STREAM_MUSIC
+        requestNotificationPermissionIfNeeded(isFreshStart = savedInstanceState == null)
         webDavSyncManager.start()
         lastObservedAudioPermission = checkSelfPermission(MEDIA_PERMISSION_LEVEL) == PackageManager.PERMISSION_GRANTED
         permissionScanPending = savedInstanceState?.getBoolean("pendingPermissionScan") == true &&

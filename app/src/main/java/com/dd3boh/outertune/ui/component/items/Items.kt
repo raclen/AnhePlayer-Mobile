@@ -91,6 +91,7 @@ import com.dd3boh.outertune.db.entities.RecentActivityEntity
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.models.MultiQueueObject
 import com.dd3boh.outertune.models.toMediaMetadata
+import com.dd3boh.outertune.models.artistDisplayText
 import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.component.PlayingIndicator
@@ -335,7 +336,7 @@ fun MediaMetadataListItem(
 ) = ListItem(
     title = mediaMetadata.title,
     subtitle = joinByBullet(
-        mediaMetadata.artists.joinToString { it.name },
+        mediaMetadata.artistDisplayText(),
         makeTimeString(mediaMetadata.duration * 1000L)
     ),
     badges = {

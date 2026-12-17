@@ -54,6 +54,7 @@ import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.ThumbnailCornerRadius
 import com.dd3boh.outertune.extensions.isInternetConnected
 import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.models.artistDisplayText
 import com.dd3boh.outertune.source.lx.CoverResult
 import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.utils.LocalMediaSaveRequest
@@ -158,7 +159,7 @@ fun CoverMenuDialog(
         mutableStateOf(TextFieldValue(mediaMetadata.title))
     }
     val (artistField, onArtistFieldChange) = rememberSaveable(showSearchSheet, stateSaver = TextFieldValue.Saver) {
-        mutableStateOf(TextFieldValue(mediaMetadata.artists.joinToString(" / ") { it.name }))
+        mutableStateOf(TextFieldValue(mediaMetadata.artistDisplayText(" / ")))
     }
 
     if (showSearchSheet) {

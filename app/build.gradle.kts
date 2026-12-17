@@ -25,13 +25,15 @@ if (keystorePropertiesFile.exists()) {
 android {
     namespace = "com.dd3boh.outertune"
     compileSdk = 36
+    // app 的符号剥离也必须使用已安装的原生工具链，不能依赖 AGP 默认 NDK。
+    ndkVersion = "29.0.13113456"
 
     defaultConfig {
         applicationId = "com.dd3boh.outertune"
         minSdk = 24
         targetSdk = 36
-        versionCode = 319
-        versionName = "2.1.19"
+        versionCode = 320
+        versionName = "2.1.20"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -285,7 +287,7 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.compose.ui)
     implementation(libs.compose.ui.util)
-    implementation(libs.compose.ui.tooling)
+    debugImplementation(libs.compose.ui.tooling)
     implementation(libs.compose.animation)
     implementation(libs.compose.reorderable)
     implementation(libs.compose.icons.extended)

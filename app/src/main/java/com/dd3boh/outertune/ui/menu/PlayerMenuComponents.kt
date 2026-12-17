@@ -43,6 +43,7 @@ import androidx.media3.exoplayer.offline.Download
 import com.dd3boh.outertune.LocalMenuState
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.models.artistDisplayText
 import com.dd3boh.outertune.playback.DownloadUtil
 import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.component.button.IconButton
@@ -169,7 +170,7 @@ internal fun PlayerMenuSongCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val subtitle = listOf(
-                    mediaMetadata.artists.joinToString { it.name },
+                    mediaMetadata.artistDisplayText(),
                     mediaMetadata.album?.title.orEmpty(),
                 ).filter { it.isNotBlank() }.joinToString(" - ")
                 if (subtitle.isNotBlank()) {

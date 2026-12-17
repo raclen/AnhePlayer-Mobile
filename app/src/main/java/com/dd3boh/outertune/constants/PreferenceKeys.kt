@@ -229,3 +229,8 @@ val WebDavUrlKey = stringPreferencesKey("webdavUrl")
 val WebDavUsernameKey = stringPreferencesKey("webdavUsername")
 val WebDavAutoSyncKey = booleanPreferencesKey("webdavAutoSync")
 val WebDavResumeModeKey = stringPreferencesKey("webdavResumeMode")
+// 开关只控制本机读取和写入哪些分区；缺省保持原歌单同步，音源脚本需用户主动开启。
+val WebDavSyncSongsKey = booleanPreferencesKey("webdavSyncSongs")
+val WebDavSyncRadioKey = booleanPreferencesKey("webdavSyncRadio")
+val WebDavSyncOnlinePlaylistsKey = booleanPreferencesKey("webdavSyncOnlinePlaylists")
+val WebDavSyncLxSourcesKey = booleanPreferencesKey("webdavSyncLxSources")

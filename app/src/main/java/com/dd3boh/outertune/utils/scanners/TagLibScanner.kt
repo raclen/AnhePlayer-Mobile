@@ -21,6 +21,7 @@ import com.dd3boh.outertune.db.entities.Song
 import com.dd3boh.outertune.db.entities.SongEntity
 import com.dd3boh.outertune.models.SongTempData
 import com.dd3boh.outertune.ui.utils.ARTIST_SEPARATORS
+import com.dd3boh.outertune.ui.utils.ARTIST_NAME_SEPARATORS
 import com.dd3boh.outertune.ui.utils.EXTRACTOR_TAG
 import com.kyant.taglib.TagLib
 import java.io.File
@@ -37,6 +38,7 @@ class TagLibScanner : MetadataScanner {
     /** 从本地音频文件内嵌标签直接解析出的完整元数据。 */
     internal data class EmbeddedLocalMetadata(
         val title: String? = null,
+        val artistText: String? = null,
         val artists: List<String> = emptyList(),
         val album: String? = null,
         val genres: List<String> = emptyList(),
@@ -47,6 +49,7 @@ class TagLibScanner : MetadataScanner {
     ) {
         val hasAnyValue: Boolean
             get() = !title.isNullOrBlank() ||
+                !artistText.isNullOrBlank() ||
                 artists.isNotEmpty() ||
                 !album.isNullOrBlank() ||
                 genres.isNotEmpty() ||
@@ -110,7 +113,7 @@ class TagLibScanner : MetadataScanner {
                 propertyMap.forEach { (key, values) ->
                     if (key.uppercase(Locale.ROOT) !in keys) return@forEach
                     values.forEach { raw ->
-                        LocalTagEncodingRepair.repair(raw).split(ARTIST_SEPARATORS).forEach { part ->
+                        LocalTagEncodingRepair.repair(raw).split(ARTIST_NAME_SEPARATORS).forEach { part ->
                             val trimmed = part.trim()
                             if (!isUnknownTagValue(trimmed)) {
                                 val normalized = trimmed.lowercase(Locale.ROOT)
@@ -131,6 +134,21 @@ class TagLibScanner : MetadataScanner {
             }
         }
 
+        /** 提取当前优先级下的原始歌手文本；多个独立标签值使用 & 作为显示兜底。 */
+        internal fun extractEmbeddedArtistText(propertyMap: Map<String, Array<String>>): String? {
+            fun collect(keys: Set<String>): List<String> = propertyMap
+                .filter { (key, _) -> key.uppercase(Locale.ROOT) in keys }
+                .flatMap { (_, values) -> values.asList() }
+                .map { LocalTagEncodingRepair.repair(it).trim() }
+                .filterNot(::isUnknownTagValue)
+
+            return (collect(PRIMARY_ARTIST_KEYS).ifEmpty {
+                collect(SECONDARY_ARTIST_KEYS).ifEmpty {
+                    collect(FALLBACK_ARTIST_KEYS)
+                }
+            }).joinToString(" & ").takeIf { it.isNotBlank() }
+        }
+
         /** 从 TagLib 属性表一次性提取标题、音乐人、专辑、流派、日期/年份、轨道号与碟片号。 */
         internal fun extractEmbeddedMetadata(propertyMap: Map<String, Array<String>>): EmbeddedLocalMetadata {
             var title: String? = null
@@ -142,6 +160,7 @@ class TagLibScanner : MetadataScanner {
             var trackNumber: Int? = null
             var discNumber: Int? = null
 
+            val artistText = extractEmbeddedArtistText(propertyMap)
             val artists = extractEmbeddedArtists(propertyMap)
 
             propertyMap.forEach { (key, values) ->
@@ -209,6 +228,7 @@ class TagLibScanner : MetadataScanner {
 
             return EmbeddedLocalMetadata(
                 title = title,
+                artistText = artistText,
                 artists = artists,
                 album = album,
                 genres = genres,
@@ -253,6 +273,7 @@ class TagLibScanner : MetadataScanner {
         open().use { fd ->
             val songId = SongEntity.generateSongId()
             var rawTitle: String? = null
+            var localArtistText: String? = null
             var albumName: String? = null
             var trackNumber: Int? = null
             var discNumber: Int? = null
@@ -295,6 +316,7 @@ class TagLibScanner : MetadataScanner {
             metadata?.propertyMap?.let { propertyMap ->
                 val embedded = extractEmbeddedMetadata(propertyMap)
                 rawTitle = embedded.title
+                localArtistText = embedded.artistText
                 albumName = embedded.album
                 year = embedded.year
                 date = embedded.date
@@ -375,6 +397,7 @@ class TagLibScanner : MetadataScanner {
                         year = year,
                         date = date,
                         dateModified = dateModified,
+                        localArtistText = localArtistText,
                         isLocal = true,
                         inLibrary = timeNow,
                         localPath = file.absolutePath

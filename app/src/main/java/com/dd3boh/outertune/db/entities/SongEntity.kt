@@ -32,6 +32,8 @@ data class SongEntity(
     val isLocal: Boolean = false,
     @ColumnInfo(index = true)
     val localPath: String?,
+    /** 本地文件标签中的原始歌手文本，用于保留「A & B」等连接符。 */
+    val localArtistText: String? = null,
     val dateDownload: LocalDateTime? = null, // doubles as "isDownloaded" for new downloader system
     val liked: Boolean = false,
     val likedDate: LocalDateTime? = null,

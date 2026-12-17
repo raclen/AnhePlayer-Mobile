@@ -64,6 +64,10 @@ import com.dd3boh.outertune.backup.WebDavSyncPhase
 import com.dd3boh.outertune.constants.TopBarInsets
 import com.dd3boh.outertune.constants.WebDavAutoSyncKey
 import com.dd3boh.outertune.constants.WebDavResumeModeKey
+import com.dd3boh.outertune.constants.WebDavSyncLxSourcesKey
+import com.dd3boh.outertune.constants.WebDavSyncOnlinePlaylistsKey
+import com.dd3boh.outertune.constants.WebDavSyncRadioKey
+import com.dd3boh.outertune.constants.WebDavSyncSongsKey
 import com.dd3boh.outertune.constants.WebDavUrlKey
 import com.dd3boh.outertune.constants.WebDavUsernameKey
 import com.dd3boh.outertune.ui.component.AdaptiveGlassScreen
@@ -95,6 +99,11 @@ fun BackupSettingsScreen(
     val (webdavUsername, onUsernameChange) = rememberPreference(WebDavUsernameKey, "")
     val (autoSync, onAutoSyncChange) = rememberPreference(WebDavAutoSyncKey, false)
     val (resumeModeKey, onResumeModeChange) = rememberPreference(WebDavResumeModeKey, "append")
+    val (syncSongs, onSyncSongsChange) = rememberPreference(WebDavSyncSongsKey, true)
+    val (syncRadio, onSyncRadioChange) = rememberPreference(WebDavSyncRadioKey, true)
+    val (syncOnlinePlaylists, onSyncOnlinePlaylistsChange) =
+        rememberPreference(WebDavSyncOnlinePlaylistsKey, true)
+    val (syncLxSources, onSyncLxSourcesChange) = rememberPreference(WebDavSyncLxSourcesKey, false)
     val hasPassword by viewModel.hasPassword.collectAsState()
     val syncStatus by viewModel.syncStatus.collectAsState()
 
@@ -103,6 +112,7 @@ fun BackupSettingsScreen(
     var showUsernameDialog by remember { mutableStateOf(false) }
     var showPasswordDialog by remember { mutableStateOf(false) }
     var showOverwriteConfirm by remember { mutableStateOf(false) }
+    var showLxSourcesConfirm by remember { mutableStateOf(false) }
 
     val restoreMode = if (resumeModeKey == "overwrite") RestoreMode.OVERWRITE else RestoreMode.APPEND
     val isConfigured = webdavUrl.isNotBlank() && webdavUsername.isNotBlank() && hasPassword
@@ -117,7 +127,7 @@ fun BackupSettingsScreen(
     fun directionLabel(direction: SyncDirection?): String = when (direction) {
         SyncDirection.PUSH -> "已上传到远程"
         SyncDirection.PULL -> "已从远程同步"
-        SyncDirection.MERGE -> "已合并双端歌单"
+        SyncDirection.MERGE -> "已合并双端数据"
         SyncDirection.NOOP, null -> "已是最新"
     }
 
@@ -273,19 +283,45 @@ fun BackupSettingsScreen(
             },
         ) {
             Text(
-                text = "覆盖模式会使用远端备份替换当前的在线收藏与歌单（本地音频文件不受影响），是否继续？",
+                text = "覆盖模式会使用远端内容替换当前已开启同步的在线收藏、歌单、电台与音源设置（本地音频文件与平台登录态不受影响），是否继续？",
+                modifier = Modifier.padding(horizontal = 16.dp),
+            )
+        }
+    }
+
+    if (showLxSourcesConfirm) {
+        DefaultDialog(
+            onDismiss = { showLxSourcesConfirm = false },
+            icon = { Icon(Icons.Rounded.CloudUpload, null) },
+            title = { Text("同步洛雪音源脚本") },
+            buttons = {
+                TextButton(onClick = { showLxSourcesConfirm = false }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+                TextButton(
+                    onClick = {
+                        showLxSourcesConfirm = false
+                        onSyncLxSourcesChange(true)
+                    },
+                ) {
+                    Text("确认开启")
+                }
+            },
+        ) {
+            Text(
+                text = "开启后会把已导入的音源脚本原文上传到你的 WebDAV，脚本内可能含有令牌或私有配置。平台账号密码、登录态和账号歌单不会上传。",
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
         }
     }
 
     val syncStatusText = when (syncStatus.phase) {
-        WebDavSyncPhase.SYNCING -> "正在与远程同步歌单..."
+        WebDavSyncPhase.SYNCING -> "正在与远程同步歌单与收藏..."
         WebDavSyncPhase.ERROR -> "同步失败：${syncStatus.error ?: "请检查网络或配置"}"
         WebDavSyncPhase.IDLE, WebDavSyncPhase.SUCCESS -> {
             syncStatus.lastSyncAt?.let { ts ->
                 "上次同步：${formatTimestamp(ts)}（${directionLabel(syncStatus.lastDirection)}）"
-            } ?: "尚未执行同步（远端路径：/AnhePlayer/AnhePlayerBackup.json）"
+            } ?: "尚未执行同步（远端目录：/AnhePlayer/）"
         }
     }
 
@@ -336,12 +372,52 @@ fun BackupSettingsScreen(
         }
 
         Spacer(modifier = Modifier.height(16.dp))
+        PreferenceGroupTitle(title = "同步内容")
+
+        SaltGroupedCard(modifier = Modifier.fillMaxWidth()) {
+            SwitchPreference(
+                title = { Text("歌曲歌单") },
+                description = "喜欢歌曲与自建歌单。关闭后本机不上传也不接收，云端已有副本保留",
+                icon = { Icon(Icons.Rounded.CloudSync, null) },
+                isEnabled = !isBusy,
+                checked = syncSongs,
+                onCheckedChange = onSyncSongsChange,
+            )
+            SwitchPreference(
+                title = { Text("国内与网络电台收藏") },
+                description = "只同步收藏的电台 ID 与展示信息，不包含直播地址",
+                icon = { Icon(Icons.Rounded.CloudSync, null) },
+                isEnabled = !isBusy,
+                checked = syncRadio,
+                onCheckedChange = onSyncRadioChange,
+            )
+            SwitchPreference(
+                title = { Text("收藏的在线歌单") },
+                description = "只同步公开歌单的收藏入口与展示信息，不包含曲目明细和账号授权",
+                icon = { Icon(Icons.Rounded.CloudSync, null) },
+                isEnabled = !isBusy,
+                checked = syncOnlinePlaylists,
+                onCheckedChange = onSyncOnlinePlaylistsChange,
+            )
+            SwitchPreference(
+                title = { Text("洛雪音源") },
+                description = "导入的音源脚本与列表，脚本会原文上传到 WebDAV；默认关闭",
+                icon = { Icon(Icons.Rounded.CloudSync, null) },
+                isEnabled = !isBusy,
+                checked = syncLxSources,
+                onCheckedChange = { enabled ->
+                    if (enabled) showLxSourcesConfirm = true else onSyncLxSourcesChange(false)
+                },
+            )
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
         PreferenceGroupTitle(title = "歌单自动同步")
 
         SaltGroupedCard(modifier = Modifier.fillMaxWidth()) {
             SwitchPreference(
                 title = { Text("WebDAV 自动同步") },
-                description = "开启同步模式后，启动应用、回到前台及歌单变更时自动与桌面端同步",
+                description = "开启后，启动、回到前台及已开启同步的内容发生变化时自动与另一端合并",
                 icon = { Icon(Icons.Rounded.CloudSync, null) },
                 isEnabled = !operating,
                 checked = autoSync,
@@ -378,13 +454,13 @@ fun BackupSettingsScreen(
                 icon = { Icon(Icons.Rounded.Backup, null) },
                 selectedValue = resumeModeKey,
                 values = listOf("append", "overwrite"),
-                valueText = { if (it == "overwrite") "覆盖已有在线歌单" else "追加到已有歌单末尾" },
+                valueText = { if (it == "overwrite") "覆盖已有内容" else "追加到已有内容末尾" },
                 onValueSelected = onResumeModeChange,
                 isEnabled = !isBusy,
             )
             PreferenceEntry(
                 title = { Text("立即备份到 WebDAV") },
-                description = "将当前收藏、自建歌单与电台收藏上传至远程",
+                description = "把已开启同步的内容以并集上传，不删除远程已有条目",
                 icon = { Icon(Icons.Rounded.CloudUpload, null) },
                 isEnabled = !isBusy,
                 onClick = {
@@ -397,7 +473,18 @@ fun BackupSettingsScreen(
                         try {
                             viewModel.backupToWebDav()
                                 .onSuccess { summary ->
-                                    showMessage("备份成功：已上传 ${summary.sheetsCount} 个歌单")
+                                    val detail = buildList {
+                                        add("歌单 ${summary.sheetsCount}")
+                                        add("电台 ${summary.radioCount}")
+                                        add("在线歌单 ${summary.onlinePlaylistsCount}")
+                                        add("音源 ${summary.lxSourcesCount}")
+                                    }.joinToString(" · ")
+                                    val conflict = if (summary.conflictsCount > 0) {
+                                        "（${summary.conflictsCount} 项冲突，已保留本机版本）"
+                                    } else {
+                                        ""
+                                    }
+                                    showMessage("备份成功：$detail$conflict")
                                 }
                                 .onFailure { err ->
                                     showMessage("备份失败：${err.message ?: "未知错误"}")
@@ -409,8 +496,8 @@ fun BackupSettingsScreen(
                 },
             )
             PreferenceEntry(
-                title = { Text("从 WebDAV 恢复歌单") },
-                description = "从远端备份文件拉取歌单并按上方恢复方式写入",
+                title = { Text("从 WebDAV 恢复") },
+                description = "只恢复已开启同步且远端实际包含的内容",
                 icon = { Icon(Icons.Rounded.CloudDownload, null) },
                 isEnabled = !isBusy,
                 onClick = {

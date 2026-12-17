@@ -21,6 +21,7 @@ import com.dd3boh.outertune.db.entities.Song
 import com.dd3boh.outertune.db.entities.SongEntity
 import com.dd3boh.outertune.models.SongTempData
 import com.dd3boh.outertune.ui.utils.ARTIST_SEPARATORS
+import com.dd3boh.outertune.ui.utils.ARTIST_NAME_SEPARATORS
 import com.dd3boh.outertune.ui.utils.EXTRACTOR_TAG
 import wah.mikooomich.ffMetadataEx.AudioMetadata
 import wah.mikooomich.ffMetadataEx.FFMetadataEx
@@ -75,7 +76,7 @@ class FFmpegScanner() : MetadataScanner {
 
             val songId = SongEntity.generateSongId()
             var rawTitle: String? = LocalTagEncodingRepair.repairNullable(data.title)
-            val rawArtists: String? = LocalTagEncodingRepair.repairNullable(data.artist)
+            var rawArtists: String? = LocalTagEncodingRepair.repairNullable(data.artist)
             var albumName: String? = LocalTagEncodingRepair.repairNullable(data.album)
             val genres: String? = LocalTagEncodingRepair.repairNullable(data.genre)
             var trackNumber: Int? = null
@@ -107,7 +108,10 @@ class FFmpegScanner() : MetadataScanner {
                     }
 
                     "ARTISTS", "ARTIST", "artist" -> {
-                        val splitArtists = LocalTagEncodingRepair.repair(it).split(ARTIST_SEPARATORS)
+                        if (rawArtists.isNullOrBlank()) {
+                            rawArtists = LocalTagEncodingRepair.repair(it.substringAfter(':').trim())
+                        }
+                        val splitArtists = LocalTagEncodingRepair.repair(it).split(ARTIST_NAME_SEPARATORS)
                         splitArtists.forEach { artistVal ->
                             artistList.add(
                                 ArtistEntity(
@@ -206,7 +210,7 @@ class FFmpegScanner() : MetadataScanner {
             ) else null
 
             // parse artist
-            rawArtists?.split(ARTIST_SEPARATORS)?.forEach { element ->
+            rawArtists?.split(ARTIST_NAME_SEPARATORS)?.forEach { element ->
                 val artistVal = element.trim()
                 artistList.add(ArtistEntity(ArtistEntity.generateArtistId(), artistVal, isLocal = true))
             }
@@ -250,7 +254,10 @@ class FFmpegScanner() : MetadataScanner {
                         dateModified = dateModified,
                         isLocal = true,
                         inLibrary = timeNow,
-                        localPath = file.absolutePath
+                        localPath = file.absolutePath,
+                        localArtistText = rawArtists?.trim()?.takeIf {
+                            it.isNotBlank() && !TagLibScanner.isUnknownTagValue(it)
+                        } ?: artistList.map { it.name }.takeIf { it.isNotEmpty() }?.joinToString(" & "),
                     ),
                     artists = artistList,
                     // album not working

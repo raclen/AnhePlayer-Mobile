@@ -7,6 +7,7 @@ import androidx.media3.common.MediaMetadata.MEDIA_TYPE_MUSIC
 import com.dd3boh.outertune.db.entities.Song
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.models.toMediaMetadata
+import com.dd3boh.outertune.models.artistDisplayText
 import com.dd3boh.outertune.source.SourceCapabilities
 import java.util.concurrent.atomic.AtomicLong
 
@@ -29,8 +30,8 @@ fun Song.toMediaItem() = MediaItem.Builder()
     .setMediaMetadata(
         androidx.media3.common.MediaMetadata.Builder()
             .setTitle(song.title)
-            .setSubtitle(artists.joinToString { it.name })
-            .setArtist(artists.joinToString { it.name })
+            .setSubtitle(artistDisplayText())
+            .setArtist(artistDisplayText())
             .setArtworkUri((song.localPath ?: song.thumbnailUrl)?.toUri())
             .setAlbumTitle(song.albumName)
             .setMediaType(MEDIA_TYPE_MUSIC)
@@ -46,8 +47,8 @@ fun MediaMetadata.toMediaItem() = MediaItem.Builder()
     .setMediaMetadata(
         androidx.media3.common.MediaMetadata.Builder()
             .setTitle(title)
-            .setSubtitle(artists.joinToString { it.name })
-            .setArtist(artists.joinToString { it.name })
+            .setSubtitle(artistDisplayText())
+            .setArtist(artistDisplayText())
             .setArtworkUri((localPath ?: thumbnailUrl)?.toUri())
             .setAlbumTitle(album?.title)
             .setMediaType(MEDIA_TYPE_MUSIC)

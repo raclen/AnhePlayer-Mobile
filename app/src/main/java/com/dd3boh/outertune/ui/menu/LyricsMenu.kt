@@ -62,6 +62,7 @@ import com.dd3boh.outertune.db.entities.LyricsEntity
 import com.dd3boh.outertune.extensions.isInternetConnected
 import com.dd3boh.outertune.lyrics.LocalLyricsProvider
 import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.models.artistDisplayText
 import com.dd3boh.outertune.ui.component.LyricsFontSizeControlBar
 import com.dd3boh.outertune.ui.component.LyricsLineSpacingControlBar
 import com.dd3boh.outertune.ui.component.button.IconButton
@@ -170,7 +171,7 @@ fun LyricsMenu(
     val (artistField, onArtistFieldChange) = rememberSaveable(showSearchDialog, stateSaver = TextFieldValue.Saver) {
         mutableStateOf(
             TextFieldValue(
-                text = mediaMetadataProvider().artists.joinToString { it.name }
+                text = mediaMetadataProvider().artistDisplayText()
             )
         )
     }

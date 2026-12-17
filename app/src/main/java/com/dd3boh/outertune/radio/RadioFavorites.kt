@@ -38,6 +38,14 @@ internal object RadioFavorites {
         return json.encodeToString(next)
     }
 
+    fun saveDomestic(stations: List<RadioStation>): String =
+        json.encodeToString(
+            stations
+                .filter { DomesticRadioCatalog.isStationId(it.stationUuid) }
+                .map(DomesticRadioCatalog::snapshot)
+                .distinctBy(RadioStation::stationUuid),
+        )
+
     fun playbackQueue(stations: List<RadioStation>, current: RadioStation?): List<RadioStation> {
         val playable = stations.filter { it.canAttemptPlayback }
         return if (current != null && current.canAttemptPlayback && playable.none { it.stationUuid == current.stationUuid }) {

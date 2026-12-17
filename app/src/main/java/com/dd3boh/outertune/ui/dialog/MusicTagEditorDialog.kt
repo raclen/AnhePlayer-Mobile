@@ -104,6 +104,7 @@ import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.db.entities.LyricsEntity
 import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.models.artistDisplayText
 import com.dd3boh.outertune.source.lx.ChineseScriptNormalizer
 import com.dd3boh.outertune.source.tag.PublicTagSearchClient
 import com.dd3boh.outertune.source.tag.ResolvedTagDetail
@@ -192,7 +193,7 @@ fun MusicTagEditorHost(
 
     var title by remember(mediaMetadata.id) { mutableStateOf(mediaMetadata.title) }
     var artist by remember(mediaMetadata.id) {
-        mutableStateOf(mediaMetadata.artists.joinToString(" / ") { it.name })
+        mutableStateOf(mediaMetadata.artistDisplayText(" / "))
     }
     var album by remember(mediaMetadata.id) { mutableStateOf(mediaMetadata.album?.title.orEmpty()) }
     var year by remember(mediaMetadata.id) { mutableStateOf(mediaMetadata.year?.toString().orEmpty()) }
@@ -272,7 +273,7 @@ fun MusicTagEditorHost(
             }
 
             title = fileTags.title.ifBlank { mediaMetadata.title }
-            artist = fileTags.artist.ifBlank { mediaMetadata.artists.joinToString(" / ") { it.name } }
+            artist = fileTags.artist.ifBlank { mediaMetadata.artistDisplayText(" / ") }
             album = fileTags.album.ifBlank { mediaMetadata.album?.title.orEmpty() }
             year = fileTags.year.ifBlank { mediaMetadata.year?.toString().orEmpty() }
             trackNumber = fileTags.trackNumber

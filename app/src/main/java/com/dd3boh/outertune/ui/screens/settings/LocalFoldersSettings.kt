@@ -72,6 +72,7 @@ import com.dd3boh.outertune.constants.ScannerImpl
 import com.dd3boh.outertune.constants.ScannerMatchCriteria
 import com.dd3boh.outertune.constants.TopBarInsets
 import com.dd3boh.outertune.db.entities.Song
+import com.dd3boh.outertune.models.artistDisplayText
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.utils.MEDIA_PERMISSION_LEVEL
@@ -299,7 +300,7 @@ fun LocalFoldersSettings(
                                     )
                                 },
                                 supportingContent = {
-                                    val artistText = song.artists.joinToString { it.name }.ifBlank { null }
+                                    val artistText = song.artistDisplayText().ifBlank { null }
                                     val sub = listOfNotNull(artistText, song.song.localPath).joinToString(" · ")
                                     if (sub.isNotBlank()) {
                                         Text(

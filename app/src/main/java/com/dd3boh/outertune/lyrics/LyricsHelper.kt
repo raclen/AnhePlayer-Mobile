@@ -8,6 +8,7 @@ import com.dd3boh.outertune.constants.MultilineLrcKey
 import com.dd3boh.outertune.db.MusicDatabase
 import com.dd3boh.outertune.db.entities.LyricsEntity
 import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.models.artistDisplayText
 import com.dd3boh.outertune.source.SourceResolver
 import com.dd3boh.outertune.source.lx.LxLyricMatcher
 import com.dd3boh.outertune.utils.AppLogManager
@@ -179,7 +180,7 @@ class LyricsHelper @Inject constructor(
                 provider.getLyrics(
                     mediaMetadata.id,
                     mediaMetadata.title,
-                    mediaMetadata.artists.joinToString { it.name },
+                    mediaMetadata.artistDisplayText(),
                     mediaMetadata.duration
                 ).onSuccess { lyrics ->
                     if (lyrics.isNotBlank()) return lyrics

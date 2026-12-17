@@ -28,6 +28,8 @@ data class WebDavSyncMeta(
     val lastSyncHash: String? = null,
     val lastSyncAt: Long? = null,
     val lastDirection: SyncDirection? = null,
+    // 扩展同步文件各分区上次成功同步的 条目标识 -> 内容指纹，不保存脚本正文。
+    val sectionBases: Map<String, Map<String, String>> = emptyMap(),
 )
 
 internal class WebDavCredentialStore(context: Context) {

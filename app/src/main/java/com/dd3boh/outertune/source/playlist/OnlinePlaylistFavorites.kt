@@ -98,7 +98,14 @@ internal object OnlinePlaylistFavorites {
         return json.encodeToString(updated)
     }
 
-    private fun sanitize(item: FavoriteOnlinePlaylist): FavoriteOnlinePlaylist? {
+    fun replace(encoded: String?, items: List<FavoriteOnlinePlaylist>): String {
+        val next = items.mapNotNull(::sanitize)
+            .sortedByDescending { it.bookmarkedAt }
+            .distinctBy { it.key }
+        return json.encodeToString(next)
+    }
+
+    internal fun sanitize(item: FavoriteOnlinePlaylist): FavoriteOnlinePlaylist? {
         val source = LxSearchSource.entries.firstOrNull { it.sourceId == item.sourceId.trim() }
             ?: return null
         if (!LxPlaylistClient.supports(source)) return null

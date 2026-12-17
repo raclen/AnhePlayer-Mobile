@@ -64,6 +64,7 @@ import com.dd3boh.outertune.db.entities.PlaylistSong
 import com.dd3boh.outertune.db.entities.Song
 import com.dd3boh.outertune.extensions.toMediaItem
 import com.dd3boh.outertune.models.toMediaMetadata
+import com.dd3boh.outertune.models.artistDisplayText
 import com.dd3boh.outertune.playback.DownloadUtil
 import com.dd3boh.outertune.source.kugou.KugouLxDownloadAdapter
 import com.dd3boh.outertune.playback.queues.ListQueue
@@ -159,7 +160,7 @@ fun SongMenu(
         ListItem(
             title = song.song.title,
             subtitle = joinByBullet(
-                song.artists.joinToString { it.name },
+                song.artistDisplayText(),
                 makeTimeString(song.song.duration * 1000L)
             ),
             thumbnailContent = {

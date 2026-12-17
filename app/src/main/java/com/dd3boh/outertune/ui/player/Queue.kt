@@ -100,6 +100,7 @@ import com.dd3boh.outertune.extensions.metadata
 import com.dd3boh.outertune.extensions.move
 import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.models.artistDisplayText
 import com.dd3boh.outertune.models.MultiQueueObject
 import com.dd3boh.outertune.playback.PlayerConnection
 import com.dd3boh.outertune.ui.component.BottomSheet
@@ -156,7 +157,7 @@ internal fun BottomSheetState.openPlaybackQueue(entry: QueueOpenEntry, connectio
 }
 
 internal fun MediaMetadata.queueSubtitle(): String {
-    val artistText = artists.mapNotNull { it.name.trim().takeIf(String::isNotEmpty) }.joinToString(" / ")
+    val artistText = artistDisplayText(" / ")
     val albumText = album?.title?.trim().orEmpty()
     return when {
         artistText.isNotEmpty() && albumText.isNotEmpty() -> "$artistText - $albumText"

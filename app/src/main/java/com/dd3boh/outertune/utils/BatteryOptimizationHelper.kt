@@ -70,12 +70,4 @@ object BatteryOptimizationHelper {
             Log.e(TAG, "Failed to open any battery settings page", e)
         }
     }
-
-    fun getBatteryOptimizationStatusText(context: Context): String {
-        return if (isIgnoringBatteryOptimizations(context)) {
-            "已加白 (后台无限制)"
-        } else {
-            "未加白 (息屏可能受限断网)"
-        }
-    }
 }

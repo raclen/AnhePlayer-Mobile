@@ -64,6 +64,7 @@ import com.dd3boh.outertune.db.entities.Song
 import com.dd3boh.outertune.extensions.toMediaItem
 import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.models.DirectoryTree
+import com.dd3boh.outertune.models.artistDisplayText
 import com.dd3boh.outertune.ui.component.CircleSelectionIndicator
 import com.dd3boh.outertune.ui.component.PlayingIndicatorBox
 import com.dd3boh.outertune.ui.component.SwipeToQueueBox
@@ -125,7 +126,7 @@ fun SongListItem(
             title = song.song.title,
             subtitle = joinByBullet(
                 (if (BuildConfig.DEBUG) song.song.id else ""),
-                song.artists.joinToString { it.name },
+                song.artistDisplayText(),
                 makeTimeString(song.song.duration * 1000L)
             ),
             badges = {

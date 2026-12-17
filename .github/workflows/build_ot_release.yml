@@ -80,7 +80,7 @@ jobs:
         run: ./gradlew assembleCoreRelease
 
       - name: Verify WMA native libraries and notices in both release APKs
-        run: python3 wma/verify-apks.py app/build/outputs/apk/core/release
+        run: python3 wma/verify-apks.py app/build/outputs/apk/core/release --require-stripped
 
       # 只留在本次 Actions 构建中，供按堆栈里的 r8-map-id 核对后使用 retrace。
       - name: Archive matching R8 mapping

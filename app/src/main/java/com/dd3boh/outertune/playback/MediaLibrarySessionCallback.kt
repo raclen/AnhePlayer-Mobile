@@ -30,6 +30,7 @@ import com.dd3boh.outertune.extensions.playbackLocatorUri
 import com.dd3boh.outertune.extensions.toMediaItem
 import com.dd3boh.outertune.extensions.toggleRepeatMode
 import com.dd3boh.outertune.extensions.toggleShuffleMode
+import com.dd3boh.outertune.models.artistDisplayText
 import com.dd3boh.outertune.utils.reportException
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
@@ -464,8 +465,8 @@ class MediaLibrarySessionCallback @Inject constructor(
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(song.title)
-                    .setSubtitle(artists.joinToString { it.name })
-                    .setArtist(artists.joinToString { it.name })
+                    .setSubtitle(artistDisplayText())
+                    .setArtist(artistDisplayText())
                     .setArtworkUri(song.thumbnailUrl?.toUri())
                     .setIsPlayable(isPlayable)
                     .setIsBrowsable(isBrowsable)
@@ -482,8 +483,8 @@ class MediaLibrarySessionCallback @Inject constructor(
         .setMediaMetadata(
            MediaMetadata.Builder()
                 .setTitle(title)
-                .setSubtitle(artists.joinToString { it.name })
-                .setArtist(artists.joinToString { it.name })
+                .setSubtitle(artistDisplayText())
+                .setArtist(artistDisplayText())
                 .setArtworkUri(thumbnailUrl?.toUri())
                 .setAlbumTitle(album?.title)
                 .setIsPlayable(isPlayable)

@@ -122,6 +122,7 @@ import com.dd3boh.outertune.extensions.setOffloadEnabled
 import com.dd3boh.outertune.lyrics.LyricsHelper
 import com.dd3boh.outertune.models.HybridCacheDataSinkFactory
 import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.models.artistDisplayText
 import com.dd3boh.outertune.models.PlaybackPathFailure
 import com.dd3boh.outertune.models.PlaybackPathStatus
 import com.dd3boh.outertune.models.PlaybackPlatform
@@ -401,7 +402,7 @@ class MusicService : MediaLibraryService(),
 
         playbackErrorDialogInfo.value = com.dd3boh.outertune.models.PlaybackErrorDialogInfo(
             songTitle = currentSong?.title,
-            artistName = currentSong?.artists?.joinToString(", ") { it.name },
+            artistName = currentSong?.artistDisplayText(),
             platformName = platformName,
             source = source,
             isLocal = isLocal,

@@ -61,6 +61,9 @@ ranlib=ranlib
 extra=()
 flags=()
 ldflags=()
+# Android 的播放缓存只输出 WAV，其他平台继续支持 FLAC 转码。
+muxers=flac,wav
+encoders=flac,pcm_s16le,pcm_s24le
 msvc=0
 apple=0
 filename=libanhe_wma.a
@@ -102,6 +105,8 @@ case "$target" in
         ldflags+=(-target "$triple" -isysroot "$sdk_path")
         ;;
     android-*)
+        muxers=wav
+        encoders=pcm_s16le,pcm_s24le
         ndk=${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}
         if [[ -z "$ndk" && -n ${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}} ]]; then
             ndk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}/ndk/29.0.13113456"
@@ -140,7 +145,7 @@ tar -xf "$archive" -C "$build/ffmpeg" --strip-components=1
         --disable-avdevice --disable-avfilter --disable-swscale \
         --enable-avcodec --enable-avformat --enable-swresample --enable-avutil \
         --enable-demuxer=asf --enable-decoder=wmav1,wmav2,wmapro,wmalossless \
-        --enable-muxer=flac,wav --enable-encoder=flac,pcm_s16le,pcm_s24le \
+        --enable-muxer="$muxers" --enable-encoder="$encoders" \
         --extra-cflags="${flags[*]}" --extra-ldflags="${ldflags[*]}" "${extra[@]}"
     make -j "$jobs" libavformat/libavformat.a libavcodec/libavcodec.a \
         libswresample/libswresample.a libavutil/libavutil.a
