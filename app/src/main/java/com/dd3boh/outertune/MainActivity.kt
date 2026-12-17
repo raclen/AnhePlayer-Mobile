@@ -64,7 +64,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
@@ -77,7 +76,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
 import androidx.compose.material3.contentColorFor
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTopAppBarState
 import androidx.compose.material3.surfaceColorAtElevation
@@ -160,6 +158,8 @@ import com.dd3boh.outertune.playback.PlayerConnection
 import com.dd3boh.outertune.ui.component.rememberBottomSheetState
 import com.dd3boh.outertune.ui.component.MainNavigationDrawer
 import com.dd3boh.outertune.ui.component.MainNavigationTopBar
+import com.dd3boh.outertune.ui.component.SaltPushNavigationDrawer
+import com.dd3boh.outertune.ui.component.rememberSaltPushDrawerState
 import com.dd3boh.outertune.ui.component.AppUpdatePrompt
 import com.dd3boh.outertune.ui.component.PlaybackErrorDialog
 import com.dd3boh.outertune.ui.dialog.StandardDialogProperties
@@ -218,7 +218,7 @@ import com.dd3boh.outertune.ui.screens.settings.SettingsScreen
 import com.dd3boh.outertune.ui.screens.settings.StorageSettings
 import com.dd3boh.outertune.ui.theme.LocalLiquidGlassEnabled
 import com.dd3boh.outertune.ui.theme.LocalMainBackdrop
-import com.dd3boh.outertune.ui.theme.OuterTuneTheme
+import com.dd3boh.outertune.ui.theme.AnhePlayerTheme
 import com.dd3boh.outertune.ui.theme.liquidGlassBackdrop
 import com.dd3boh.outertune.ui.theme.rememberLiquidGlassBackdropState
 import com.dd3boh.outertune.ui.utils.MEDIA_PERMISSION_LEVEL
@@ -576,7 +576,7 @@ class MainActivity : ComponentActivity() {
             }
 
             CompositionLocalProvider(LocalDensity provides scaledDensity) {
-            OuterTuneTheme(
+            AnhePlayerTheme(
                 context = this@MainActivity,
                 playerConnection = playerConnection,
                 enableDynamicTheme = enableDynamicTheme,
@@ -729,7 +729,7 @@ class MainActivity : ComponentActivity() {
                                 .fillMaxSize()
                         ) {
                             Log.v(MAIN_TAG, "RC-3")
-                            val drawerState = rememberDrawerState(DrawerValue.Closed)
+                            val drawerState = rememberSaltPushDrawerState(DrawerValue.Closed)
                             var showExitConfirmDialog by rememberSaveable { mutableStateOf(false) }
 
                             val navHost: @Composable() (() -> Unit) = @Composable {
@@ -1288,12 +1288,13 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
 
-                            ModalNavigationDrawer(
+                            SaltPushNavigationDrawer(
                                 drawerState = drawerState,
-                                gesturesEnabled = !isRadioDestination,
+                                gesturesEnabled = !isRadioDestination && !playerBottomSheetState.isExpanded && !menuState.isVisible,
                                 drawerContent = {
                                     MainNavigationDrawer(
                                         currentRoute = navBackStackEntry?.destination?.route,
+                                        drawerState = drawerState,
                                         hasUnreadUpdate = appUpdateState.hasUnreadUpdate,
                                         onNavigate = { route ->
                                             if (playerBottomSheetState.isExpanded) {

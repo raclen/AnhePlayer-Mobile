@@ -1,8 +1,6 @@
 package com.dd3boh.outertune.ui.dialog
 
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -70,6 +68,7 @@ import com.dd3boh.outertune.source.playlist.LxPlaylistFormatException
 import com.dd3boh.outertune.source.playlist.PlaylistImporter
 import com.dd3boh.outertune.source.playlist.PlaylistPlatform
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
+import com.dd3boh.outertune.ui.utils.rememberSafeDocumentPicker
 import com.dd3boh.outertune.ui.theme.AppStyle
 import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import com.dd3boh.outertune.ui.theme.SaltPrimaryActionButton
@@ -115,8 +114,8 @@ fun ImportPlaylistDialog(
         errorMessage = null
     }
 
-    val openLxFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+    val openLxFile = rememberSafeDocumentPicker { uri ->
+        if (uri == null) return@rememberSafeDocumentPicker
         isLoading = true
         errorMessage = null
         coroutineScope.launch {

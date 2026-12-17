@@ -1,7 +1,5 @@
 package com.dd3boh.outertune.ui.screens.settings
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -77,6 +75,7 @@ import com.dd3boh.outertune.ui.dialog.LxSourceUpdateDialog
 import com.dd3boh.outertune.ui.dialog.LxSourceUpdatePrompt
 import com.dd3boh.outertune.ui.dialog.TextFieldDialog
 import com.dd3boh.outertune.ui.utils.backToMain
+import com.dd3boh.outertune.ui.utils.rememberSafeDocumentPicker
 import com.dd3boh.outertune.utils.dataStore
 import com.dd3boh.outertune.utils.rememberPreference
 import androidx.datastore.preferences.core.edit
@@ -213,7 +212,7 @@ fun LxSourceSettings(
         }
     }
 
-    val replaceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val replaceLauncher = rememberSafeDocumentPicker { uri ->
         val target = replacingTargetSource
         replacingTargetSource = null
         if (uri != null && target != null) {
@@ -238,7 +237,7 @@ fun LxSourceSettings(
         }
     }
 
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val launcher = rememberSafeDocumentPicker { uri ->
         if (uri != null) {
             val script = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
             if (!script.isNullOrBlank()) {
@@ -374,7 +373,9 @@ fun LxSourceSettings(
                         IconButton(
                             onClick = {
                                 replacingTargetSource = item
-                                replaceLauncher.launch(arrayOf("application/javascript", "text/javascript", "text/plain", "*/*"))
+                                if (!replaceLauncher.launch(arrayOf("application/javascript", "text/javascript", "text/plain", "*/*"))) {
+                                    replacingTargetSource = null
+                                }
                             },
                         ) {
                             Icon(

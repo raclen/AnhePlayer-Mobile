@@ -138,7 +138,7 @@ fun LogSettingsScreen(
                             onClick = {
                                 AppLogManager.copyToClipboard(
                                     appContext,
-                                    "OuterTune Crash Log",
+                                    "AnhePlayer Crash Log",
                                     crashLog,
                                     "崩溃日志已复制到剪贴板，请直接粘贴发给风宝"
                                 )
@@ -152,7 +152,7 @@ fun LogSettingsScreen(
 
                         OutlinedButton(
                             onClick = {
-                                AppLogManager.shareLog(appContext, "OuterTune 崩溃日志", crashLog)
+                                AppLogManager.shareLog(appContext, "AnhePlayer 崩溃日志", crashLog)
                             }
                         ) {
                             Icon(Icons.Rounded.Share, "分享崩溃日志", modifier = Modifier.size(18.dp))
@@ -260,7 +260,7 @@ fun LogSettingsScreen(
                         onClick = {
                             AppLogManager.copyToClipboard(
                                 appContext,
-                                "OuterTune Runtime Log",
+                                "AnhePlayer Runtime Log",
                                 runtimeReport(),
                                 "运行日志已复制到剪贴板，请直接粘贴发给风宝"
                             )
@@ -274,7 +274,7 @@ fun LogSettingsScreen(
 
                     OutlinedButton(
                         onClick = {
-                            AppLogManager.shareLog(appContext, "OuterTune 运行日志", runtimeReport())
+                            AppLogManager.shareLog(appContext, "AnhePlayer 运行日志", runtimeReport())
                         }
                     ) {
                         Icon(Icons.Rounded.Share, "分享运行日志", modifier = Modifier.size(18.dp))
@@ -351,7 +351,7 @@ fun LogSettingsScreen(
                     onClick = {
                         AppLogManager.copyToClipboard(
                             appContext,
-                            "OuterTune Device Info",
+                            "AnhePlayer Device Info",
                             diagnosticSummary,
                             "设备环境信息已复制到剪贴板"
                         )

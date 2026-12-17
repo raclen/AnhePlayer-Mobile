@@ -2,8 +2,6 @@ package com.dd3boh.outertune.ui.dialog
 
 import android.content.Intent
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -53,6 +51,7 @@ import com.dd3boh.outertune.source.lx.LxSourceSelection
 import com.dd3boh.outertune.source.lx.LxUpdateAlert
 import com.dd3boh.outertune.ui.theme.AppShapes
 import com.dd3boh.outertune.ui.theme.AppStyle
+import com.dd3boh.outertune.ui.utils.rememberSafeDocumentPicker
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -93,8 +92,8 @@ fun LxSourceUpdateDialog(
         LxSourceSelection.validateExternalUpdateUrl(alert.updateUrl)
     }
 
-    val replaceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+    val replaceLauncher = rememberSafeDocumentPicker { uri ->
+        if (uri == null) return@rememberSafeDocumentPicker
         coroutineScope.launch {
             replacing = true
             errorMessage = null

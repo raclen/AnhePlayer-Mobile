@@ -74,7 +74,7 @@ private val SystemTypography = Typography().run {
 }
 
 @Composable
-fun OuterTuneTheme(
+fun AnhePlayerTheme(
     context: Context,
     playerConnection: PlayerConnection?,
     enableDynamicTheme: Boolean,

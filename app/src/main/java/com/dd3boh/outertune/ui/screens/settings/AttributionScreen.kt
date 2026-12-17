@@ -95,14 +95,14 @@ private val upstreamContributors = listOf(
         name = "Davide Garberi",
         alias = "DD3Boh",
         type = listOf(CUSTOM),
-        description = "OuterTune 开发者",
+        description = "AnhePlayer 上游项目开发者",
         url = "https://github.com/DD3Boh"
     ),
     ContributorInfo(
         name = "Michael Zh",
         alias = "mikooomich",
         type = listOf(CUSTOM),
-        description = "OuterTune 开发与维护",
+        description = "AnhePlayer 上游项目维护者",
         url = "https://github.com/mikooomich"
     ),
     ContributorInfo(

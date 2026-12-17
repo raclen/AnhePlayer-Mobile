@@ -68,7 +68,7 @@ class RadioPlaybackService : Service() {
         try {
             if (wakeLock == null) {
                 val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
-                wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OuterTune:RadioWakeLock")?.apply {
+                wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AnhePlayer:RadioWakeLock")?.apply {
                     setReferenceCounted(false)
                 }
             }
@@ -82,7 +82,7 @@ class RadioPlaybackService : Service() {
                 } else {
                     WifiManager.WIFI_MODE_FULL
                 }
-                wifiLock = wm?.createWifiLock(lockType, "OuterTune:RadioWifiLock")?.apply {
+                wifiLock = wm?.createWifiLock(lockType, "AnhePlayer:RadioWifiLock")?.apply {
                     setReferenceCounted(false)
                 }
             }

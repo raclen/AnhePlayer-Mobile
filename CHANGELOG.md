@@ -1,3 +1,24 @@
+# AnhePlayer v2.1.21
+
+## SaltUI 左侧推拉式抽屉菜单
+
+- 左侧主导航由覆盖式抽屉改造为推拉式抽屉（`SaltPushNavigationDrawer`）：抽屉与主页面同步水平平推，主页面保持 100% 原比例不缩放，交界处以 1px 极细垂直分割线无缝衔接，右侧主页面叠加克制微暗遮罩并拦截误触。
+- 支持屏幕左边缘右滑跟手拉出、展开态左滑推回、点击右侧主页面关闭与系统返回键关闭；播放页全屏展开、三点操作菜单弹出及电台页面下禁用侧滑手势，避免冲突。
+- 抽屉内部按 SaltUI 极简分组卡片样式重构：顶部单行品牌栏与版本胶囊，中间「在线 / 本地」可折叠分组卡片与「歌单」独立卡片配 12dp 同心圆角主题描边选中态，底部固定防误触双行操作坞（上排「设置 | 关于（未读红点）」，下排独立「退出应用」），自动适配浅色、深色、纯黑、动态取色与横屏紧凑排版。
+
+## 文件选择器兼容兜底
+
+- 新增 `SafeDocumentPicker`，歌单导入、洛雪音源导入与替换、音源更新替换文件时，若部分定制系统或车机缺少 `OpenDocument` 文档选择器，自动回退到通用 `GetContent` 内容选择器；两者均不可用时提示开启文件管理器，避免直接抛出 `ActivityNotFoundException` 崩溃。
+
+## 品牌标识清理
+
+- 将主题样式 `Theme.AnhePlayer` / `AnhePlayerTheme`、电台 WakeLock / WifiLock 标签、日志复制与分享标题及致谢页上游说明统一为 `AnhePlayer`。
+
+## 验证与范围
+
+- 本地 `:app:compileCoreDebugKotlin`、`:app:processCoreDebugMainManifest` 与 `:app:testCoreDebugUnitTest` 全部通过。
+- 正式包由 GitHub Actions 在 Linux runner 上构建 `arm64-v8a` 与 `armeabi-v7a` core APK 并校验原生库符号剥离；推拉抽屉手感、浅/深/纯黑/横屏视觉及文件选择器兜底需安装后由主人验收。
+
 # AnhePlayer v2.1.20
 
 ## 车机方向盘音量键
