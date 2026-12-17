@@ -359,7 +359,7 @@ object KugouConcept {
         val day = claimDay()
         val key = "claim_${current.userId}_$day"
         if (preferences.getBoolean(key, false)) {
-            accountMutex.withLock { checkVersion(expected); mutableState.update { it.copy(claimStatus = KugouClaimStatus.ALREADY_CLAIMED, claimMessage = "今日免费 VIP 权益已领取（不代表已升级概念版 VIP）", lastClaimCheck = api.serverNow) } }
+            accountMutex.withLock { checkVersion(expected); mutableState.update { it.copy(claimStatus = KugouClaimStatus.ALREADY_CLAIMED, claimMessage = "今日概念版 VIP 权益已领取", lastClaimCheck = api.serverNow) } }
             return@withLock KugouClaimStatus.ALREADY_CLAIMED
         }
         val last = preferences.getLong("attempt_${current.userId}", 0)
@@ -388,7 +388,7 @@ object KugouConcept {
                     check(preferences.edit().putBoolean("pending_$key", true).commit()) { "领取状态保存失败，未提交领取" }
                 }
                 // 有写入副作用的领取请求不做自动重放；超时后只复核服务端记录。
-                val response = api.request("/youth/v1/recharge/receive_vip_listen_song", query = mapOf("source_id" to "90139", "receive_day" to day), post = true, sessionOverride = current)
+                val response = api.request("/youth/v1/recharge/receive_vip_listen_song", query = mapOf("source_id" to "90137", "receive_day" to day), post = true, sessionOverride = current)
                 checkVersion(expected)
                 check(response.number("status") == 1L) { "领取结果未确认，请稍后检查" }
             }
@@ -396,9 +396,9 @@ object KugouConcept {
             accountMutex.withLock {
                 checkVersion(expected)
                 check(preferences.edit().putBoolean(key, true).remove("pending_$key").commit()) { "领取状态保存失败，请稍后复核" }
-                mutableState.update { it.copy(claimStatus = status, claimMessage = if (already) "服务端已确认今日免费权益领取（会员类型请查看账号资料）" else "今日畅听 VIP 领取成功", lastClaimCheck = api.serverNow) }
+                mutableState.update { it.copy(claimStatus = status, claimMessage = if (already) "服务端已确认今日免费权益领取（会员类型请查看账号资料）" else "今日概念版 VIP 领取成功", lastClaimCheck = api.serverNow) }
             }
-            AppLogManager.i(TAG, if (already) "酷狗免费 VIP 领取复核完成（服务端已确认）" else "酷狗今日畅听 VIP 领取成功")
+            AppLogManager.i(TAG, if (already) "酷狗免费 VIP 领取复核完成（服务端已确认）" else "酷狗今日概念版 VIP 领取成功")
             optional { refreshAccount() }
             status
         } catch (e: CancellationException) { throw e } catch (e: Exception) {
@@ -417,7 +417,7 @@ object KugouConcept {
                 if (e is KugouApiException && status != KugouClaimStatus.ALREADY_CLAIMED) preferences.edit().remove("pending_$key").commit()
                 AppLogManager.e(TAG, "酷狗 VIP 领取未完成（${status.name}）：${e.message ?: "未知原因"}", e)
                 mutableState.update { it.copy(claimStatus = status, claimMessage = when (status) {
-                    KugouClaimStatus.ALREADY_CLAIMED -> "今日免费 VIP 权益已领取（不代表已升级概念版 VIP）"
+                    KugouClaimStatus.ALREADY_CLAIMED -> "今日概念版 VIP 权益已领取"
                     KugouClaimStatus.NEED_OFFICIAL_APP -> "账号需要验证，请前往官方酷狗 APP 处理"
                     KugouClaimStatus.NEED_LOGIN -> "登录已失效，请重新登录"
                     KugouClaimStatus.INELIGIBLE -> "当前账号暂不符合领取条件，请在官方客户端查看资格"
