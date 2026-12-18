@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.io.IOException
@@ -66,6 +67,8 @@ internal object KugouAccountPlaylistProtocol {
     const val LIST_PATH = "/v8/get_all_list"
     const val SONGS_PATH = "/v4/get_list_all_file"
     const val COLLECTED_SONGS_PATH = "/pubsongs/v2/get_other_list_file_nofilt"
+    const val DETAIL_PATH = "/v3/get_list_info"
+    const val DETAIL_ROUTER = "pubsongs.kugou.com"
     val accountQuery = mapOf("plat" to "1")
     private val listRowKeys = arrayOf("info", "lists", "list", "data", "Lists")
     private val songRowKeys = arrayOf("songs", "info", "list", "lists", "data", "song_list", "songlist")
@@ -103,6 +106,50 @@ internal object KugouAccountPlaylistProtocol {
         )
     }
 
+    /** 歌单详情（批量）请求体：按 global_collection_id 查询，返回每张歌单的曲目总数。 */
+    fun detailBody(session: KugouSession, globalIds: List<String>): JsonObject {
+        require(globalIds.isNotEmpty() && globalIds.size <= PAGE_SIZE && globalIds.all { it.isNotBlank() } && session.loggedIn)
+        return buildJsonObject {
+            put("data", buildJsonArray {
+                globalIds.forEach { globalId ->
+                    add(buildJsonObject {
+                        put("global_collection_id", globalId)
+                        put("userid", 0)
+                        put("specialid", 0)
+                    })
+                }
+            })
+            put("userid", session.userId)
+            put("token", session.token)
+        }
+    }
+
+    /** 歌单详情返回的曲目总数，按 global_collection_id 映射；缺失或损坏的行忽略，不影响列表本身。 */
+    fun detailCounts(body: JsonObject): Map<String, Long> {
+        if (body.number("status") != 1L) invalid()
+        val root = body["data"] ?: return emptyMap()
+        val rows: List<JsonObject> = when (root) {
+            is JsonArray -> root.map { it as? JsonObject ?: invalid() }
+            is JsonObject -> listRowKeys.firstNotNullOfOrNull { root[it] as? JsonArray }?.map { it as? JsonObject ?: invalid() }
+                ?: listOf(root)
+            else -> invalid()
+        }
+        return buildMap {
+            rows.forEach { row ->
+                val gid = row.text("global_collection_id", "list_create_gid", "gid").takeIf(String::isNotBlank) ?: return@forEach
+                val count = songCountOf(row) ?: return@forEach
+                if (count > 0L) put(gid, count)
+            }
+        }
+    }
+
+    // 各计数字段分别读取后取最大值：单个字段为 0 或缺失不能覆盖其他字段给出的真实数量。
+    // audio_total 是 kugou_sdk 歌单详情里 count 的别名。
+    private fun songCountOf(row: JsonObject): Long? = listOf("songcount", "song_count", "count", "m_count", "audio_total")
+        .mapNotNull { row.number(it) }
+        .maxOrNull()
+        ?.takeIf { it >= 0 }
+
     fun playlists(body: JsonObject, userId: String): KugouAccountPage<KugouAccountPlaylist> {
         val data = data(body, *listRowKeys)
         // 部分账号响应不回显 userid；请求已使用当前会话凭据，只有明确回显其他账号时才拒绝。
@@ -136,12 +183,9 @@ internal object KugouAccountPlaylistProtocol {
                 creatorId = creatorId, title = title,
                 coverUrl = row.text("pic", "sizable_cover", "flexible_cover", "cover", "imgurl").replace("{size}", "480")
                     .replace("http://", "https://").takeIf { it.startsWith("https://") },
-                // 收藏歌单的 count 只统计本人副本、常为 0，而 songcount 才是原歌单的真实曲目数；
-                // 各计数字段都表示曲目数，取最大值避免个别字段滞后或缺失把真实数量读成 0，全部缺失时保持未知。
-                songCount = listOfNotNull(
-                    row.number("songcount", "song_count"),
-                    row.number("count", "m_count"),
-                ).maxOrNull()?.takeIf { it >= 0 },
+                // 收藏歌单的 count 只统计本人副本、常为 0，真实数量可能在 songcount / m_count 等其他字段；
+                // 逐字段取最大值，全部缺失时保持未知（随后由歌单详情接口补全）。
+                songCount = songCountOf(row),
                 isDefault = (row.number("is_def") ?: 0) > 0,
                 isCollected = isCollected,
             )

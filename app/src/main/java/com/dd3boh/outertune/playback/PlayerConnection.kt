@@ -472,6 +472,7 @@ class PlayerConnection(
                         latest
                     }
                 }
+                service.reloadBluetoothLyrics(mediaId)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -523,11 +524,13 @@ class PlayerConnection(
      * 歌词菜单编辑、搜索或刷新后调用，立即替换指定歌曲的显示歌词。
      */
     fun overrideLyrics(mediaId: String, lyrics: SemanticLyrics?) {
+        val cleaned = lyrics?.takeUnless { it == uninitializedLyric }
         lyricsOverride.value = PlayerLyrics(
             mediaId = mediaId,
-            lyrics = lyrics?.takeUnless { it == uninitializedLyric },
+            lyrics = cleaned,
             source = null,
         )
+        service.notifyBluetoothLyricsOverride(mediaId, cleaned)
     }
 
     override fun onPlaybackStateChanged(state: Int) {

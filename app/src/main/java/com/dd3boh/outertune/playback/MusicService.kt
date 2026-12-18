@@ -66,6 +66,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.ShuffleOrder
+import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.CommandButton
 import androidx.media3.session.CommandButton.ICON_UNDEFINED
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -84,6 +85,10 @@ import com.dd3boh.outertune.constants.AudioNormalizationKey
 import com.dd3boh.outertune.constants.AutoResumeOnStartupKey
 import com.dd3boh.outertune.constants.AudioOffloadKey
 import com.dd3boh.outertune.constants.AutoLoadMoreKey
+import com.dd3boh.outertune.constants.BluetoothLyricsEnabledKey
+import com.dd3boh.outertune.constants.BluetoothLyricsIncludeTranslationKey
+import com.dd3boh.outertune.constants.BluetoothLyricsModeKey
+import com.dd3boh.outertune.constants.BluetoothLyricsOnlyWhenBluetoothConnectedKey
 import com.dd3boh.outertune.constants.ENABLE_FFMETADATAEX
 import com.dd3boh.outertune.constants.KeepAliveKey
 import com.dd3boh.outertune.constants.KugouPlaybackQualityKey
@@ -244,6 +249,8 @@ class MusicService : MediaLibraryService(),
     private lateinit var exoPlayer: ExoPlayer
     lateinit var player: Player
     private lateinit var audioFadeController: AudioFadeController
+    private lateinit var bluetoothAudioMonitor: BluetoothAudioOutputMonitor
+    private lateinit var bluetoothLyricsController: BluetoothLyricsController
     lateinit var equalizerController: EqualizerController
     private lateinit var mediaSession: MediaLibrarySession
     private var selfControllerFuture: ListenableFuture<MediaController>? = null
@@ -472,13 +479,39 @@ class MusicService : MediaLibraryService(),
         audioFocusJob = observeAudioFocus(exoPlayer, handleAudioFocus)
         playbackHandoff.onRadioSelected = ::pauseForRadio
 
+        val initialBluetoothLyricsConfig = BluetoothLyricsConfig(
+            enabled = dataStore.get(BluetoothLyricsEnabledKey, false),
+            mode = BluetoothLyricsMode.fromStoredValue(
+                dataStore.get(BluetoothLyricsModeKey, BluetoothLyricsMode.TITLE.name)
+            ),
+            includeTranslation = dataStore.get(BluetoothLyricsIncludeTranslationKey, false),
+            onlyWhenBluetoothConnected = dataStore.get(BluetoothLyricsOnlyWhenBluetoothConnectedKey, true),
+        )
+        bluetoothAudioMonitor = BluetoothAudioOutputMonitor(this) { connected ->
+            if (::bluetoothLyricsController.isInitialized) {
+                bluetoothLyricsController.updateBluetoothConnected(connected)
+            }
+        }
+        bluetoothLyricsController = BluetoothLyricsController(
+            delegatePlayer = player,
+            scope = scope,
+            lyricsLoader = { metadata -> lyricsHelper.getLyrics(metadata) },
+            metadataResolver = { item ->
+                item.metadata
+                    ?: currentMediaMetadata.value?.takeIf { it.id == item.mediaId }
+            },
+            initialConfig = initialBluetoothLyricsConfig,
+            initialBluetoothConnected = bluetoothAudioMonitor.isConnected,
+        )
+        bluetoothAudioMonitor.start()
+
         mediaLibrarySessionCallback.apply {
             service = this@MusicService
             toggleLike = ::toggleLike
             toggleLibrary = ::toggleLibrary
         }
 
-        mediaSession = MediaLibrarySession.Builder(this, player, mediaLibrarySessionCallback)
+        mediaSession = MediaLibrarySession.Builder(this, bluetoothLyricsController.sessionPlayer, mediaLibrarySessionCallback)
             .setSessionActivity(
                 PendingIntent.getActivity(
                     this,
@@ -487,8 +520,8 @@ class MusicService : MediaLibraryService(),
                     PendingIntent.FLAG_IMMUTABLE
                 )
             )
-            // TODO: do i even want to have smaller art for media notification
-            .setBitmapLoader(CoilBitmapLoader(this))
+            // 使用 CacheBitmapLoader 缓存同曲封面，避免蓝牙歌词切行时重复解码或封面闪烁。
+            .setBitmapLoader(CacheBitmapLoader(CoilBitmapLoader(this)))
             .build()
 
         player.repeatMode = dataStore.get(RepeatModeKey, REPEAT_MODE_OFF)
@@ -604,6 +637,22 @@ class MusicService : MediaLibraryService(),
                     audioFadeController.updateConfig(enabled, durationMs)
                 }
             }
+
+            dataStore.data
+                .map { prefs ->
+                    BluetoothLyricsConfig(
+                        enabled = prefs[BluetoothLyricsEnabledKey] ?: false,
+                        mode = BluetoothLyricsMode.fromStoredValue(prefs[BluetoothLyricsModeKey]),
+                        includeTranslation = prefs[BluetoothLyricsIncludeTranslationKey] ?: false,
+                        onlyWhenBluetoothConnected = prefs[BluetoothLyricsOnlyWhenBluetoothConnectedKey] ?: true,
+                    )
+                }
+                .distinctUntilChanged()
+                .collectLatest(scope) { config ->
+                    withContext(Dispatchers.Main) {
+                        bluetoothLyricsController.updateConfig(config)
+                    }
+                }
 
             playerVolume.debounce(1000).collect(scope) { volume ->
                 dataStore.edit { settings ->
@@ -2309,8 +2358,14 @@ class MusicService : MediaLibraryService(),
             exoPlayer.removeListener(this)
             exoPlayer.stop()
         }
+        if (::bluetoothAudioMonitor.isInitialized) {
+            bluetoothAudioMonitor.stop()
+        }
         if (::mediaSession.isInitialized) {
             mediaSession.release()
+        }
+        if (::bluetoothLyricsController.isInitialized) {
+            bluetoothLyricsController.release()
         }
         if (::audioFadeController.isInitialized) {
             audioFadeController.release()
@@ -2334,6 +2389,25 @@ class MusicService : MediaLibraryService(),
         } else {
             Log.i(TAG, "onTaskRemoved def")
             super.onTaskRemoved(rootIntent)
+        }
+    }
+
+    fun notifyBluetoothLyricsOverride(
+        mediaId: String,
+        lyrics: org.akanework.gramophone.logic.utils.SemanticLyrics?,
+    ) {
+        scope.launch {
+            if (::bluetoothLyricsController.isInitialized) {
+                bluetoothLyricsController.onLyricsOverridden(mediaId, lyrics)
+            }
+        }
+    }
+
+    fun reloadBluetoothLyrics(mediaId: String) {
+        scope.launch {
+            if (::bluetoothLyricsController.isInitialized) {
+                bluetoothLyricsController.reloadLyricsFor(mediaId)
+            }
         }
     }
 

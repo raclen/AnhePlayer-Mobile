@@ -1,6 +1,7 @@
 package com.dd3boh.outertune.source.lx
 
 import com.dd3boh.outertune.source.qishui.QISHUI_CAR_PLAYLIST_PATH
+import com.dd3boh.outertune.source.qishui.QishuiDeviceIdentity
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
@@ -35,7 +36,8 @@ object QishuiSearchClient {
         }
     }
     private val api by lazy {
-        QishuiSearchApi { method, url, requestHeaders, body ->
+        // 复用账号登录的 19 位车机设备身份，使目录请求与账号票据始终同一设备号。
+        QishuiSearchApi(deviceIdProvider = { QishuiDeviceIdentity.carDeviceId() }) { method, url, requestHeaders, body ->
             client.prepareRequest(url) {
                 this.method = HttpMethod.parse(method)
                 headers { requestHeaders.forEach { (name, value) -> append(name, value) } }
@@ -52,7 +54,8 @@ object QishuiSearchClient {
 
     suspend fun search(query: String, limit: Int = 15): Result<List<LxMusicInfo>> = api.search(query, limit)
 
-    internal suspend fun publicPlaylistDirectory(body: JsonObject): JsonObject = api.publicPlaylistDirectory(body)
+    internal suspend fun publicPlaylistDirectory(body: JsonObject, userId: String? = null): JsonObject =
+        api.publicPlaylistDirectory(body, userId)
 
     internal fun parseResponse(body: String, limit: Int = 15): List<LxMusicInfo> =
         parseSearchResponse(checkedResponse(QishuiHttpResponse(200, body)), limit)
@@ -76,13 +79,18 @@ internal data class QishuiHttpResponse(val status: Int, val body: String)
 /** 注入传输与时钟，便于验证非 UI 协议；令牌与查询缓存均只存在于当前进程内存。 */
 internal class QishuiSearchApi(
     private val now: () -> Long = System::currentTimeMillis,
+    // 车机设备号必须与账号票据一致，按需读取而不是构造时快照。
+    private val deviceIdProvider: () -> String? = { null },
     private val request: suspend (String, String, Map<String, String>, String?) -> QishuiHttpResponse,
 ) {
     private data class TokenEntry(val value: String, val expiresAt: Long)
     private data class CacheEntry(val createdAt: Long, val songs: List<LxMusicInfo>)
 
     private val random = SecureRandom()
-    private val deviceId = "${random.nextInt(9) + 1}" + (1..18).joinToString("") { random.nextInt(10).toString() }
+    private val fallbackDeviceId =
+        "${random.nextInt(9) + 1}" + (1..18).joinToString("") { random.nextInt(10).toString() }
+    private val deviceId: String get() =
+        deviceIdProvider()?.takeIf { it.matches(Regex("[1-9][0-9]{18}")) } ?: fallbackDeviceId
     private val tokenMutex = Mutex()
     private var tokenEntry: TokenEntry? = null
     private val cache = object : LinkedHashMap<String, CacheEntry>(20, 0.75f, true) {
@@ -118,9 +126,15 @@ internal class QishuiSearchApi(
         }
     }.onFailure { if (it is CancellationException) throw it }
 
-    internal suspend fun publicPlaylistDirectory(body: JsonObject): JsonObject {
-        // 只读目录，显式构造空的 common_params；不发送登录用户 ID、Cookie 或 ticket-guard。
-        val request = JsonObject(body + ("common_params" to JsonObject(emptyMap())))
+    internal suspend fun publicPlaylistDirectory(body: JsonObject, userId: String? = null): JsonObject {
+        // 车机目录接口只接受公共客户端令牌；登录态只用 common_params.user_id 标识，
+        // 不发送账号票据或 Cookie，也不信任请求体里自带的 common_params。
+        val common = userId?.takeIf { value ->
+            value.isNotEmpty() && value.length <= 512 && value.none { it.isWhitespace() || it.isISOControl() }
+        }?.let { value ->
+            JsonObject(mapOf("user_id" to JsonPrimitive(value)))
+        } ?: JsonObject(emptyMap())
+        val request = JsonObject(body + ("common_params" to common))
         return directoryRequest(QISHUI_CAR_PLAYLIST_PATH, request.toString())["data"] as? JsonObject
             ?: throw QishuiResponseException("汽水目录未返回歌单详情，请稍后重试")
     }
@@ -175,11 +189,12 @@ internal class QishuiSearchApi(
     }
 
     private fun buildUrl(host: String, path: String, extra: Map<String, String> = emptyMap()): String {
+        val currentDeviceId = deviceId
         val params = COMMON_PARAMS + mapOf(
-            "device_id" to deviceId,
-            "did" to deviceId,
-            "iid" to deviceId,
-            "vehicle_id" to "qishui-$deviceId",
+            "device_id" to currentDeviceId,
+            "did" to currentDeviceId,
+            "iid" to currentDeviceId,
+            "vehicle_id" to "qishui-$currentDeviceId",
             "_timestamp" to (now() / 1000).toString(),
             "_nonce" to random.nextInt(65536).toString(),
         ) + extra

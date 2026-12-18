@@ -223,6 +223,46 @@ class QishuiSearchClientTest {
     }
 
     @Test
+    fun playlistDirectoryIdentifiesTheSignedInUserThroughCommonParamsOnly() = runBlocking {
+        var detailPayload: kotlinx.serialization.json.JsonObject? = null
+        val api = QishuiSearchApi { method, url, headers, body ->
+            if (method == "GET") {
+                token()
+            } else {
+                assertEquals("test-token", headers["access-token"])
+                assertTrue(headers.keys.none { it.startsWith("bd-ticket-guard") || it.equals("Cookie", true) })
+                detailPayload = lxJson.parseToJsonElement(body!!).jsonObject
+                QishuiHttpResponse(200, """{"err_no":0,"data":{"media_entities":[]}}""")
+            }
+        }
+        val payload = lxJson.parseToJsonElement(
+            """{"playlist_id":"9007199254740993011","cursor":"0","common_params":{"user_id":"stale"}}""",
+        ).jsonObject
+        api.publicPlaylistDirectory(payload, "7146240707408168993")
+        val posted = detailPayload!!
+        assertEquals("7146240707408168993", posted["common_params"]!!.jsonObject["user_id"]!!.jsonPrimitive.content)
+        assertEquals("9007199254740993011", posted["playlist_id"]!!.jsonPrimitive.content)
+        assertEquals(1, posted["common_params"]!!.jsonObject.size)
+    }
+
+    @Test
+    fun playlistDirectoryRejectsUnsafeUserIdValues() = runBlocking {
+        val seen = mutableListOf<String>()
+        val api = QishuiSearchApi { method, _, _, body ->
+            if (method == "GET") {
+                token()
+            } else {
+                seen += lxJson.parseToJsonElement(body!!).jsonObject["common_params"]!!.jsonObject.keys
+                QishuiHttpResponse(200, """{"err_no":0,"data":{"media_entities":[]}}""")
+            }
+        }
+        listOf("bad id", "id\nline", "x".repeat(513), "").forEach { value ->
+            api.publicPlaylistDirectory(lxJson.parseToJsonElement("""{"playlist_id":"1"}""").jsonObject, value)
+        }
+        assertTrue(seen.all { it.isEmpty() })
+    }
+
+    @Test
     fun sharesTokenAcrossConcurrentSearches() = runBlocking {
         var tokenCount = 0
         val tokenStarted = CompletableDeferred<Unit>()

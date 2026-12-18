@@ -45,17 +45,30 @@ internal data class QishuiDeviceIdentity(
         @Volatile
         private var carPrefs: SharedPreferences? = null
 
+        // 账号偏好未注入时先在进程内复用，避免公共目录与账号票据换用不同设备身份。
+        @Volatile
+        private var carFallbackId: String? = null
+
         internal fun bindCarPrefs(prefs: SharedPreferences) {
             carPrefs = prefs
+            val stored = prefs.getString(KEY_CAR_DEVICE, null)?.takeIf(CAR_DEVICE_PATTERN::matches)
+            if (stored != null) {
+                carFallbackId = stored
+            } else {
+                carFallbackId?.let { prefs.edit().putString(KEY_CAR_DEVICE, it).apply() }
+            }
         }
 
         fun carDeviceId(prefs: SharedPreferences? = carPrefs): String {
-            prefs?.getString(KEY_CAR_DEVICE, null)?.takeIf(CAR_DEVICE_PATTERN::matches)?.let { return it }
-            val generated = buildString(19) {
+            prefs?.getString(KEY_CAR_DEVICE, null)?.takeIf(CAR_DEVICE_PATTERN::matches)?.let {
+                carFallbackId = it
+                return it
+            }
+            val generated = carFallbackId ?: buildString(19) {
                 val random = SecureRandom()
                 append(random.nextInt(9) + 1)
                 repeat(18) { append(random.nextInt(10)) }
-            }
+            }.also { carFallbackId = it }
             prefs?.edit()?.putString(KEY_CAR_DEVICE, generated)?.apply()
             return generated
         }

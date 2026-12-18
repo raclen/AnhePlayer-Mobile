@@ -470,8 +470,9 @@ object KugouConcept {
     suspend fun getAccountPlaylists(accountScope: String, page: Int = 1): KugouAccountPage<KugouAccountPlaylist> {
         val current = accountSnapshot(accountScope)
         val body = KugouAccountPlaylistProtocol.listBody(current, page)
-        val result = KugouAccountPlaylistProtocol.playlists(
+        val parsed = KugouAccountPlaylistProtocol.playlists(
             accountPlaylistRequest(KugouAccountPlaylistProtocol.LIST_PATH, current, body, KugouAccountPlaylistProtocol.accountQuery), current.userId)
+        val result = parsed.copy(items = resolveAccountPlaylistCounts(parsed.items, current))
         accountMutex.withLock {
             checkAccountScope(accountScope)
             result.items.forEach { accountPlaylists[it.listId] = it }
@@ -480,6 +481,37 @@ object KugouConcept {
             }
         }
         return result
+    }
+
+    // 收藏歌单在账号列表行的数量只统计本人副本（常为 0 或滞后），用详情接口按全局 ID 批量取原歌单真实曲目数。
+    private suspend fun resolveAccountPlaylistCounts(
+        items: List<KugouAccountPlaylist>,
+        current: KugouSession,
+    ): List<KugouAccountPlaylist> {
+        val pending = items.filter { it.globalId.isNotBlank() && (it.isCollected || (it.songCount ?: 0L) <= 0L) }
+        if (pending.isEmpty()) return items
+        val counts = mutableMapOf<String, Long>()
+        pending.map { it.globalId }.distinct().chunked(KugouAccountPlaylistProtocol.PAGE_SIZE).forEach { gids ->
+            try {
+                val response = accountPlaylistRequest(
+                    path = KugouAccountPlaylistProtocol.DETAIL_PATH,
+                    current = current,
+                    body = KugouAccountPlaylistProtocol.detailBody(current, gids),
+                    router = KugouAccountPlaylistProtocol.DETAIL_ROUTER,
+                )
+                counts.putAll(KugouAccountPlaylistProtocol.detailCounts(response))
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                // 补数失败不能拖垮歌单列表，保留列表行给出的数量。
+                AppLogManager.w(TAG, "酷狗账号歌单数量补全失败：${e.message ?: "未知原因"}")
+            }
+        }
+        if (counts.isEmpty()) return items
+        return items.map { item ->
+            val resolved = counts[item.globalId]?.takeIf { it > 0L }
+            // 收藏歌单以详情接口的原歌单数量为准；其它歌单只在列表行没给出数量时补全。
+            val useDetail = resolved != null && (item.isCollected || (item.songCount ?: 0L) <= 0L)
+            if (useDetail) item.copy(songCount = resolved) else item
+        }
     }
 
     suspend fun getAccountPlaylist(accountScope: String, listId: String): KugouAccountPlaylist {

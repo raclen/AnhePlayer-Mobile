@@ -19,7 +19,6 @@ internal suspend fun readQishuiCarPlaylistPage(
     playlist: QishuiCarPlaylist,
     cursor: String?,
     readDirectory: suspend (JsonObject) -> JsonObject,
-    readAccount: suspend (JsonObject) -> JsonObject,
 ): QishuiPlaylistTracks {
     val liked = playlist.type == 1
     val currentCursor = cursor ?: if (liked) "" else "0"
@@ -30,8 +29,9 @@ internal suspend fun readQishuiCarPlaylistPage(
         put("cursor", currentCursor)
         if (liked) put("type", 1) else put("type", JsonNull)
     }
-    // 仅明确公开的普通歌单使用客户端令牌，不把账号请求失败当作改用匿名请求的理由。
-    val data = if (playlist.usesPublicDirectory) readDirectory(body) else readAccount(body)
+    // 车机 /playlist/detail/ 是官方目录接口：只用公共客户端令牌，已登录时仅用
+    // common_params.user_id 标明本人；账号 ticket-guard 只用于 /me/* 账号接口。
+    val data = readDirectory(body)
     return parseQishuiPlaylistPage(
         data, currentCursor, car = true, expectedCount = playlist.item.songCount.takeIf { cursor == null },
     )

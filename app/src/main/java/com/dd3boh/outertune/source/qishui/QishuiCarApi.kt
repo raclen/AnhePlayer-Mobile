@@ -240,8 +240,10 @@ internal object QishuiCarApi {
             if (session.carPlaylist(id) == null) collectedPlaylists(session, credential).getOrThrow()
             session.carPlaylist(id) ?: throw QishuiProtocolException("当前账号的歌单列表中没有这份歌单，请返回刷新")
         }
-        readQishuiCarPlaylistPage(playlist, cursor, QishuiSearchClient::publicPlaylistDirectory) { payload ->
-            accountCall(credential, QISHUI_CAR_PLAYLIST_PATH, payload)
+        readQishuiCarPlaylistPage(playlist, cursor) { payload ->
+            // 明确公开的普通歌单保持匿名；其余仅在公共目录里附上本人 user_id。
+            val uid = session.profile.uid.takeUnless { playlist.isExplicitlyPublic }
+            QishuiSearchClient.publicPlaylistDirectory(payload, uid)
         }
     }
 

@@ -142,6 +142,61 @@ class KugouAccountPlaylistTest {
         assertNull(items[2].songCount)
     }
 
+    @Test fun `playlist count takes the max across count aliases and never lets zero win`() {
+        // 单字段为 0 或缺失不能覆盖其它字段给出的真实数量；m_count 与 count 同时存在时取更大值。
+        val rows = response(buildJsonObject {
+            put("userid", session.userId)
+            put("info", buildJsonArray {
+                add(buildJsonObject {
+                    put("listid", "1"); put("name", "收藏 A"); put("type", 1); put("count", 0); put("m_count", 85)
+                })
+                add(buildJsonObject {
+                    put("listid", "2"); put("name", "收藏 B"); put("type", 1); put("count", 93); put("m_count", 85)
+                })
+                add(buildJsonObject {
+                    put("listid", "3"); put("name", "收藏 C"); put("type", 1); put("count", "0"); put("songcount", "0")
+                })
+            })
+        })
+        val items = KugouAccountPlaylistProtocol.playlists(rows, session.userId).items
+        assertEquals(85L, items[0].songCount)
+        assertEquals(93L, items[1].songCount)
+        assertEquals(0L, items[2].songCount)
+    }
+
+    @Test fun `playlist detail batch query carries session and parses counts by global id`() {
+        val gids = listOf("collection_3_20002_11_0", "collection_3_20002_12_0")
+        val body = KugouAccountPlaylistProtocol.detailBody(session, gids)
+        val request = KugouApi { session }.buildRequest(
+            path = KugouAccountPlaylistProtocol.DETAIL_PATH,
+            query = emptyMap(),
+            body = body.toString(),
+            post = true,
+            router = KugouAccountPlaylistProtocol.DETAIL_ROUTER,
+            sessionOverride = session,
+        )
+        assertEquals("/v3/get_list_info", request.url.encodedPath)
+        assertEquals("pubsongs.kugou.com", request.header("x-router"))
+        val rows = body["data"] as kotlinx.serialization.json.JsonArray
+        assertEquals(2, rows.size)
+        assertEquals("collection_3_20002_11_0", (rows[0] as JsonObject).text("global_collection_id"))
+        assertEquals("0", (rows[0] as JsonObject).text("userid"))
+        assertEquals(session.userId, body.text("userid"))
+        assertEquals(session.token, body.text("token"))
+
+        val counts = KugouAccountPlaylistProtocol.detailCounts(response(buildJsonArray {
+            add(buildJsonObject { put("global_collection_id", gids[0]); put("count", 93) })
+            add(buildJsonObject { put("global_collection_id", gids[1]); put("count", "41") })
+            add(buildJsonObject { put("global_collection_id", "collection_3_x_1_0"); put("count", 0) })
+        }))
+        assertEquals(mapOf(gids[0] to 93L, gids[1] to 41L), counts)
+        // 单对象与嵌套数组两种响应形态都兼容，空对象返回空映射。
+        assertEquals(mapOf(gids[0] to 93L), KugouAccountPlaylistProtocol.detailCounts(
+            response(buildJsonObject { put("global_collection_id", gids[0]); put("count", 93) })
+        ))
+        assertTrue(KugouAccountPlaylistProtocol.detailCounts(response(buildJsonObject {})).isEmpty())
+    }
+
     @Test fun `collected playlist tracks query uses globalId with current session and reads list_info count`() {
         val query = KugouAccountPlaylistProtocol.collectedSongsQuery("collection_3_999_1_0", 2)
         val request = KugouApi { session }.buildRequest(

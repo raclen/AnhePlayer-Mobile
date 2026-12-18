@@ -171,7 +171,7 @@ class QishuiAccountProtocolTest {
     }
 
     @Test
-    fun routesOnlyExplicitPublicPlaylistsToTheDirectoryAndPreservesTheOpaqueCursor() = runBlocking {
+    fun readsCarPlaylistPagesThroughThePublicDirectoryAndPreservesTheOpaqueCursor() = runBlocking {
         val metadata = QishuiAccountResponses.carPlaylistMetadata(
             json(
                 """{"base_info":{"id":9007199254740993011,"owner_id":9007199254740993022,"title":"测试歌单","type":2,"is_private":false},
@@ -179,7 +179,7 @@ class QishuiAccountProtocolTest {
             ),
         )!!
         val requests = mutableListOf<JsonObject>()
-        val first = readQishuiCarPlaylistPage(metadata, null, readDirectory = { body ->
+        val first = readQishuiCarPlaylistPage(metadata, null) { body ->
             requests += body
             json(
                 """{"has_more":true,"next_cursor":"page/+002=","media_entities":[
@@ -188,7 +188,7 @@ class QishuiAccountProtocolTest {
                 {"entity":{"media":{"track_entity":{"base_info":{"id":"2","name":"次曲"}}}}}],
                 "playlist":{"base_info":{"title":"测试歌单"}}}""",
             )
-        }, readAccount = { error("公开曲目不使用账号票据") })
+        }
         assertEquals("测试歌单", first.title)
         assertEquals(listOf("9007199254740993033", "2"), first.songs.items.map { it.songmid })
         assertEquals("歌手", first.songs.items.first().singer)
@@ -196,10 +196,10 @@ class QishuiAccountProtocolTest {
         assertEquals("page/+002=", first.nextCursor)
         assertTrue(first.songs.hasMore)
 
-        val last = readQishuiCarPlaylistPage(metadata, first.nextCursor, readDirectory = { body ->
+        val last = readQishuiCarPlaylistPage(metadata, first.nextCursor) { body ->
             requests += body
             json("""{"has_more":false,"media_entities":[{"entity":{"track":{"id":"3","name":"末曲"}}}]}""")
-        }, readAccount = { error("公开曲目不使用账号票据") })
+        }
         assertEquals("qs_3", last.songs.items.single().id)
         assertNull(last.nextCursor)
         assertEquals("0", requests.first().qishuiText("cursor"))
@@ -211,19 +211,23 @@ class QishuiAccountProtocolTest {
     }
 
     @Test
-    fun restrictedUnknownAndLikedListsUseTheCurrentAccountOnly() = runBlocking {
+    fun likedAndPrivateListsKeepTheirDirectoryParametersAndOwnerFallback() = runBlocking {
         val entries = listOf("\"is_private\":true,\"type\":2", "\"type\":2", "\"is_private\":false,\"type\":1")
         for ((index, fields) in entries.withIndex()) {
             val playlist = QishuiAccountResponses.carPlaylistMetadata(
                 json("""{"base_info":{"id":"99","title":"我的歌单",$fields},"relation_info":{"owner":{"id":"owner-one"}}}"""),
             )!!
-            val response = readQishuiCarPlaylistPage(playlist, null, readDirectory = {
-                error("权限未知、私密或喜欢的歌单不能走公共目录")
-            }, readAccount = { body ->
+            val response = readQishuiCarPlaylistPage(playlist, null) { body ->
                 assertEquals("owner-one", body.qishuiText("owner_id"))
-                if (index == 2) assertEquals("1", body.qishuiText("type")) else assertEquals(JsonNull, body["type"])
+                if (index == 2) {
+                    assertEquals("1", body.qishuiText("type"))
+                    assertEquals("", body.qishuiText("cursor"))
+                } else {
+                    assertEquals(JsonNull, body["type"])
+                    assertEquals("0", body.qishuiText("cursor"))
+                }
                 json("""{"media_entities":[],"has_more":false}""")
-            })
+            }
             assertTrue(response.songs.items.isEmpty())
         }
         val defaultOwner = QishuiAccountResponses.carPlaylistMetadata(json("""{"base_info":{"id":"99","title":"我的歌单"}}"""), "current-owner")
@@ -231,8 +235,12 @@ class QishuiAccountProtocolTest {
         val publicWithoutOwner = QishuiAccountResponses.carPlaylistMetadata(
             json("""{"base_info":{"id":"99","title":"公开歌单","type":2,"is_private":false}}"""), "current-owner",
         )
-        assertTrue(publicWithoutOwner!!.usesPublicDirectory)
-        assertNull(publicWithoutOwner.ownerId)
+        assertNull(publicWithoutOwner!!.ownerId)
+        assertTrue(publicWithoutOwner.isExplicitlyPublic)
+        val privateList = QishuiAccountResponses.carPlaylistMetadata(
+            json("""{"base_info":{"id":"98","title":"私密歌单","type":2,"is_private":true}}"""), "current-owner",
+        )
+        assertFalse(privateList!!.isExplicitlyPublic)
     }
 
     @Test

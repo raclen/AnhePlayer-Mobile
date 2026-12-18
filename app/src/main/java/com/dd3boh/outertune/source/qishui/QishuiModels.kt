@@ -168,7 +168,8 @@ internal class QishuiCarPlaylist(
     val isPrivate: Boolean?,
     val type: Int?,
 ) {
-    val usesPublicDirectory: Boolean get() = isPrivate == false && type != 1
+    /** 明确公开的普通歌单可匿名读目录；私密、可见性未知与「我喜欢」需带本人 user_id。 */
+    val isExplicitlyPublic: Boolean get() = isPrivate == false && type != 1
 }
 
 internal data class QishuiPlaylistTracks(

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BluetoothAudio
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.CloudSync
@@ -55,15 +56,21 @@ import com.dd3boh.outertune.constants.AllowAudioMixingKey
 import com.dd3boh.outertune.constants.AutoResumeOnStartupKey
 import com.dd3boh.outertune.constants.AudioFadeDurationMsKey
 import com.dd3boh.outertune.constants.AudioFadeEnabledKey
+import com.dd3boh.outertune.constants.BluetoothLyricsEnabledKey
+import com.dd3boh.outertune.constants.BluetoothLyricsModeKey
+import com.dd3boh.outertune.constants.BluetoothLyricsOnlyWhenBluetoothConnectedKey
 import com.dd3boh.outertune.constants.DEFAULT_LX_AUTO_SWITCH_SOURCE
 import com.dd3boh.outertune.constants.LxAutoSwitchSourceKey
 import com.dd3boh.outertune.constants.StartupPage
 import com.dd3boh.outertune.constants.StartupPageKey
 import com.dd3boh.outertune.playback.AudioFadeMath
+import com.dd3boh.outertune.playback.BluetoothLyricsMode
 import com.dd3boh.outertune.ui.component.PreferenceGroupTitle
 import com.dd3boh.outertune.ui.component.SwitchPreference
 import com.dd3boh.outertune.ui.dialog.AudioFadeDialog
+import com.dd3boh.outertune.ui.dialog.BluetoothLyricsDialog
 import com.dd3boh.outertune.ui.dialog.audioFadeSummary
+import com.dd3boh.outertune.ui.dialog.bluetoothLyricsSummary
 import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import com.dd3boh.outertune.utils.AppLogManager
 import com.dd3boh.outertune.utils.dataStore
@@ -206,6 +213,29 @@ fun SettingsScreen(
                 description = audioFadeSummary(audioFadeEnabled, audioFadeDurationMs),
                 icon = { Icon(Icons.Rounded.Waves, null) },
                 onClick = { showAudioFadeDialog = true },
+            )
+            val bluetoothLyricsEnabled by rememberPreference(BluetoothLyricsEnabledKey, defaultValue = false)
+            val bluetoothLyricsMode by rememberPreference(
+                BluetoothLyricsModeKey,
+                defaultValue = BluetoothLyricsMode.TITLE.name,
+            )
+            val bluetoothLyricsOnlyBt by rememberPreference(
+                BluetoothLyricsOnlyWhenBluetoothConnectedKey,
+                defaultValue = true,
+            )
+            var showBluetoothLyricsDialog by rememberSaveable { mutableStateOf(false) }
+            if (showBluetoothLyricsDialog) {
+                BluetoothLyricsDialog(onDismiss = { showBluetoothLyricsDialog = false })
+            }
+            SettingsNavPreference(
+                title = { Text(stringResource(R.string.bluetooth_lyrics_title)) },
+                description = bluetoothLyricsSummary(
+                    enabled = bluetoothLyricsEnabled,
+                    modeRaw = bluetoothLyricsMode,
+                    onlyWhenBluetoothConnected = bluetoothLyricsOnlyBt,
+                ),
+                icon = { Icon(Icons.Rounded.BluetoothAudio, null) },
+                onClick = { showBluetoothLyricsDialog = true },
             )
             SettingsNavPreference(
                 title = { Text(stringResource(R.string.appearance)) },

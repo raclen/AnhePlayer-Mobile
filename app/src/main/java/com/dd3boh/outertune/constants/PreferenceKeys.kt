@@ -122,6 +122,10 @@ val LyricLineSpacingKey = intPreferencesKey("lyricLineSpacing")
 val LyricClickable = booleanPreferencesKey("lyricClickable")
 val LyricKaraokeEnable = booleanPreferencesKey("lyricKaraokeEnable")
 val LyricUpdateSpeed = stringPreferencesKey("lyricUpdateSpeed")
+val BluetoothLyricsEnabledKey = booleanPreferencesKey("bluetoothLyricsEnabled")
+val BluetoothLyricsModeKey = stringPreferencesKey("bluetoothLyricsMode")
+val BluetoothLyricsIncludeTranslationKey = booleanPreferencesKey("bluetoothLyricsIncludeTranslation")
+val BluetoothLyricsOnlyWhenBluetoothConnectedKey = booleanPreferencesKey("bluetoothLyricsOnlyWhenBluetoothConnected")
 
 
 /**

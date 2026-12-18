@@ -33,6 +33,7 @@ import coil3.request.Options
 import coil3.request.allowHardware
 import coil3.toBitmap
 import com.dd3boh.outertune.R
+import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.guava.future
@@ -57,7 +58,8 @@ class CoilBitmapLoader @Inject constructor(
     override fun loadBitmapFromMetadata(metadata: MediaMetadata): ListenableFuture<Bitmap>? =
         super<BitmapLoader>.loadBitmapFromMetadata(metadata)
             ?: if (metadata.mediaType == MediaMetadata.MEDIA_TYPE_MUSIC) {
-                scope.future { defaultCover(context) }
+                // 同步返回默认封面，配合 CacheBitmapLoader 避免蓝牙歌词切行时重复触发异步元数据刷新。
+                Futures.immediateFuture(defaultCover(context))
             } else {
                 null
             }
