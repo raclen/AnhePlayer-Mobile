@@ -1,4 +1,13 @@
 @file:Suppress("UnstableApiUsage")
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        // 部分插件标记（如 Hilt）由插件门户 303 跳转到 Maven Central，显式直连可避开门户偶发失败。
+        gradlePluginPortal()
+    }
+}
+
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
 
