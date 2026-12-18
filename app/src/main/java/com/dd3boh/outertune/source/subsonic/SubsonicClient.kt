@@ -1,0 +1,741 @@
+package com.dd3boh.outertune.source.subsonic
+
+import com.dd3boh.outertune.models.MediaMetadata
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import java.io.IOException
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+/**
+ * 无 UI/DI 依赖的 Subsonic 协议客户端，每个实例绑定一台服务器账号。
+ *
+ * 支持随机 salt + MD5 token 认证，以及仅发送 apiKey 的 API Key 认证。
+ * 不对失败请求自动重试，避免服务器登录限流或重复写操作。
+ */
+class SubsonicClient(val account: SubsonicServerAccount) {
+    private val restBaseUrl: HttpUrl by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        normalizeRestBaseUrl(account.baseUrl)
+    }
+
+    private val apiVersion: String
+        get() = account.apiVersion.trim().ifBlank { DEFAULT_API_VERSION }
+
+    /**
+     * 测试连接并探测服务器能力。
+     *
+     * OpenSubsonic 服务器会额外探测 getOpenSubsonicExtensions；该探测失败不影响 ping 成功，
+     * 此时扩展集合为空。调用方可把返回值写回账号配置。
+     */
+    suspend fun ping(): SubsonicServerInfo {
+        val envelope = requestEnvelope("ping")
+        val openSubsonic = envelope.bool("openSubsonic") == true
+        val extensions = if (openSubsonic) loadOpenSubsonicExtensions() else emptySet()
+        return SubsonicServerInfo(
+            serverType = envelope.text("type").orEmpty(),
+            serverVersion = envelope.text("serverVersion").orEmpty(),
+            apiVersion = envelope.text("version")?.takeIf { it.isNotBlank() } ?: apiVersion,
+            openSubsonic = openSubsonic,
+            extensions = extensions,
+        )
+    }
+
+    /** 搜索歌曲、专辑和艺人；空白关键词直接返回空结果。 */
+    suspend fun search(query: String): SubsonicSearchResult {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) return SubsonicSearchResult()
+        val params = listOf(
+            "query" to keyword,
+            "songCount" to DEFAULT_SEARCH_SONG_COUNT.toString(),
+            "songOffset" to "0",
+            "albumCount" to DEFAULT_SEARCH_ALBUM_COUNT.toString(),
+            "albumOffset" to "0",
+            "artistCount" to DEFAULT_SEARCH_ARTIST_COUNT.toString(),
+            "artistOffset" to "0",
+        )
+        val payload = searchResultPayload(params)
+        return SubsonicSearchResult(
+            songs = parseSongs(payload.objects("song")).songs,
+            albums = payload.objects("album").mapNotNull { parseAlbum(it) },
+            artists = payload.objects("artist").mapNotNull { parseArtist(it) },
+        )
+    }
+
+    /** 获取有限数量的专辑列表，默认按名称排序。 */
+    suspend fun albums(): List<SubsonicAlbum> =
+        loadAlbums(type = "alphabeticalByName", size = DEFAULT_ALBUM_LIMIT, offset = 0)
+
+    /** 获取全部艺人（合并 getArtists 的各索引分组）。 */
+    suspend fun artists(): List<SubsonicArtist> {
+        val envelope = requestEnvelope("getArtists")
+        val container = envelope.obj("artists") ?: return emptyList()
+        val indexed = container.objects("index").flatMap { it.objects("artist") }
+        return (indexed + container.objects("artist"))
+            .mapNotNull { parseArtist(it) }
+            .distinctBy { it.id }
+    }
+
+    /** 获取服务器账号可见的歌单。 */
+    suspend fun playlists(): List<SubsonicPlaylist> {
+        val envelope = requestEnvelope("getPlaylists")
+        val container = envelope.obj("playlists") ?: return emptyList()
+        return container.objects("playlist")
+            .mapNotNull { parsePlaylist(it) }
+            .distinctBy { it.id }
+    }
+
+    /** 获取当前账号收藏的歌曲；老服务器自动回退 getStarred。 */
+    suspend fun starred(): List<MediaMetadata> {
+        val primaryEnvelope = try {
+            requestEnvelope("getStarred2")
+        } catch (error: SubsonicException) {
+            if (error.code !in LEGACY_FALLBACK_CODES) throw error
+            null
+        }
+        primaryEnvelope?.obj("starred2")?.let {
+            return parseSongs(it.objects("song"), defaultStarred = true).songs
+        }
+
+        val fallbackEnvelope = try {
+            requestEnvelope("getStarred")
+        } catch (error: SubsonicException) {
+            if (error.code == 70) return emptyList()
+            throw error
+        }
+        val payload = fallbackEnvelope.obj("starred")
+            ?: fallbackEnvelope.obj("starred2")
+            ?: return emptyList()
+        return parseSongs(payload.objects("song"), defaultStarred = true).songs
+    }
+
+    /** 获取专辑曲目；专辑不存在时返回空列表。 */
+    suspend fun albumSongs(id: String): List<MediaMetadata> {
+        val safeId = requireId(id, "专辑 ID")
+        val album = try {
+            requestEnvelope("getAlbum", listOf("id" to safeId)).obj("album")
+        } catch (error: SubsonicException) {
+            if (error.code == 70) return emptyList()
+            throw error
+        } ?: return emptyList()
+        return parseSongs(album.objects("song"), parentAlbum = album).songs
+    }
+
+    /**
+     * 获取艺人的曲目：先读取艺人专辑列表，再合并有限数量专辑中的歌曲。
+     *
+     * 为避免大型艺人生成过多请求，最多读取前 [MAX_ARTIST_ALBUMS] 张专辑。
+     */
+    suspend fun artistSongs(id: String): List<MediaMetadata> {
+        val safeId = requireId(id, "艺人 ID")
+        val artist = try {
+            requestEnvelope("getArtist", listOf("id" to safeId)).obj("artist")
+        } catch (error: SubsonicException) {
+            if (error.code == 70) return emptyList()
+            throw error
+        } ?: return emptyList()
+        val albumIds = artist.objects("album")
+            .mapNotNull { it.text("id")?.takeIf { value -> value.isNotBlank() } }
+            .distinct()
+            .take(MAX_ARTIST_ALBUMS)
+        if (albumIds.isEmpty()) return emptyList()
+
+        val songs = ArrayList<MediaMetadata>()
+        for (albumId in albumIds) {
+            val album = try {
+                requestEnvelope("getAlbum", listOf("id" to albumId)).obj("album")
+            } catch (error: SubsonicException) {
+                if (error.code == 70) continue
+                throw error
+            } ?: continue
+            songs += parseSongs(album.objects("song"), parentAlbum = album).songs
+        }
+        return songs.distinctBy { it.id }
+    }
+
+    /** 获取歌单曲目；歌单不存在时返回空列表。 */
+    suspend fun playlistSongs(id: String): List<MediaMetadata> {
+        val safeId = requireId(id, "歌单 ID")
+        val playlist = try {
+            requestEnvelope("getPlaylist", listOf("id" to safeId)).obj("playlist")
+        } catch (error: SubsonicException) {
+            if (error.code == 70) return emptyList()
+            throw error
+        } ?: return emptyList()
+        return parseSongs(playlist.objects("entry")).songs
+    }
+
+    /** 收藏或取消收藏一首歌曲。 */
+    suspend fun star(songId: String, starred: Boolean) {
+        val safeId = requireId(songId, "歌曲 ID")
+        requestEnvelope(
+            endpoint = if (starred) "star" else "unstar",
+            params = listOf("id" to safeId),
+        )
+    }
+
+    /**
+     * 获取歌词文本：结构化歌词转为 LRC，旧接口返回纯文本；没有歌词时返回 null。
+     */
+    suspend fun lyrics(songId: String): String? =
+        structuredLyrics(songId)?.toLrc()?.takeIf { it.isNotBlank() }
+
+    /**
+     * 获取结构化歌词。
+     *
+     * 支持 OpenSubsonic getLyricsBySongId 时读取 structuredLyrics；否则通过 getSong 取
+     * 艺人/标题后调用 getLyrics 读取纯文本歌词。没有歌词时返回 null。
+     */
+    suspend fun structuredLyrics(songId: String): SubsonicLyrics? {
+        val safeId = requireId(songId, "歌曲 ID")
+        val structuredSupported = account.openSubsonic &&
+            (account.extensions.isEmpty() || "songLyrics" in account.extensions)
+        if (structuredSupported) {
+            try {
+                val envelope = requestEnvelope("getLyricsBySongId", listOf("id" to safeId))
+                parseStructuredLyrics(envelope)?.let { return it }
+            } catch (error: SubsonicException) {
+                if (error.code !in LEGACY_FALLBACK_CODES) throw error
+            }
+        }
+
+        val song = try {
+            requestEnvelope("getSong", listOf("id" to safeId)).obj("song")
+        } catch (error: SubsonicException) {
+            if (error.code == 70) return null
+            throw error
+        } ?: return null
+        val artist = song.text("artist")?.takeIf { it.isNotBlank() }
+            ?: song.text("displayArtist")?.takeIf { it.isNotBlank() }
+            ?: return null
+        val title = song.text("title")?.takeIf { it.isNotBlank() } ?: return null
+        val legacyEnvelope = try {
+            requestEnvelope("getLyrics", listOf("artist" to artist, "title" to title))
+        } catch (error: SubsonicException) {
+            if (error.code == 70) return null
+            throw error
+        }
+        val lyricsObject = legacyEnvelope.obj("lyrics") ?: return null
+        val value = listOf("value", "content", "text").firstNotNullOfOrNull { key ->
+            lyricsObject.text(key)?.takeIf { it.isNotBlank() }
+        } ?: return null
+        return SubsonicLyrics(plainText = value)
+    }
+
+    /**
+     * 生成带认证参数的直出流地址（format=raw），尽量保留原文件与 Range 能力。
+     *
+     * 返回值含临时认证参数，只用于当前请求，不要写入日志。
+     */
+    fun streamUrl(songId: String): String {
+        val safeId = requireId(songId, "歌曲 ID")
+        return authenticatedUrl(
+            endpoint = "stream",
+            params = listOf("id" to safeId, "format" to "raw"),
+            includeJson = false,
+        )
+    }
+
+    /** 生成带认证参数的下载地址；返回值含临时认证参数，不要写入日志。 */
+    fun downloadUrl(songId: String): String {
+        val safeId = requireId(songId, "歌曲 ID")
+        return authenticatedUrl("download", listOf("id" to safeId), includeJson = false)
+    }
+
+    /** 生成带认证参数的封面地址；id 为空时返回 null。返回值不要写入日志。 */
+    fun coverArtUrl(id: String?): String? {
+        val safeId = id?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        if (safeId.startsWith("http://", ignoreCase = true) ||
+            safeId.startsWith("https://", ignoreCase = true)
+        ) return safeId
+        return authenticatedUrl("getCoverArt", listOf("id" to safeId), includeJson = false)
+    }
+
+    private suspend fun loadAlbums(type: String, size: Int, offset: Int): List<SubsonicAlbum> {
+        val params = listOf(
+            "type" to type,
+            "size" to size.coerceIn(1, MAX_ALBUM_PAGE_SIZE).toString(),
+            "offset" to offset.coerceAtLeast(0).toString(),
+        )
+        val envelope = try {
+            requestEnvelope("getAlbumList2", params)
+        } catch (error: SubsonicException) {
+            if (error.code !in LEGACY_FALLBACK_CODES) throw error
+            return legacyAlbums(params)
+        }
+        val container = envelope.obj("albumList2") ?: return legacyAlbums(params)
+        return container.objects("album").mapNotNull { parseAlbum(it) }
+    }
+
+    private suspend fun legacyAlbums(params: List<Pair<String, String>>): List<SubsonicAlbum> =
+        requestEnvelope("getAlbumList", params)
+            .obj("albumList")
+            ?.objects("album")
+            ?.mapNotNull { parseAlbum(it) }
+            ?: throw IOException("音乐服务器专辑列表响应格式无效")
+
+    private suspend fun loadOpenSubsonicExtensions(): Set<String> {
+        return try {
+            val envelope = requestEnvelope("getOpenSubsonicExtensions", authenticated = false)
+            val names = LinkedHashSet<String>()
+            envelope.array("openSubsonicExtensions").forEach { element ->
+                when (element) {
+                    is JsonObject -> element.text("name")?.takeIf { it.isNotBlank() }?.let(names::add)
+                    is JsonPrimitive -> element.contentOrNull?.takeIf { it.isNotBlank() }?.let(names::add)
+                    else -> Unit
+                }
+            }
+            names
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            emptySet()
+        }
+    }
+
+    private suspend fun searchResultPayload(params: List<Pair<String, String>>): JsonObject {
+        val primary = try {
+            requestEnvelope("search3", params)
+        } catch (error: SubsonicException) {
+            if (error.code !in LEGACY_FALLBACK_CODES) throw error
+            return requestSearch2(params)
+        }
+        primary.obj("searchResult3")?.let { return it }
+        primary.obj("searchResult2")?.let { return it }
+        return requestSearch2(params)
+    }
+
+    private suspend fun requestSearch2(params: List<Pair<String, String>>): JsonObject =
+        requestEnvelope("search2", params).obj("searchResult2")
+            ?: throw IOException("音乐服务器搜索响应格式无效")
+
+    private fun parseAlbum(item: JsonObject, fallbackArtist: String? = null): SubsonicAlbum? {
+        val id = item.text("id")?.takeIf { it.isNotBlank() } ?: return null
+        val title = item.text("name")?.takeIf { it.isNotBlank() }
+            ?: item.text("title")?.takeIf { it.isNotBlank() }
+            ?: item.text("album").orEmpty()
+        val artist = item.text("artist")?.takeIf { it.isNotBlank() }
+            ?: fallbackArtist.orEmpty()
+        return SubsonicAlbum(
+            id = id,
+            title = title,
+            artist = artist,
+            artistId = item.text("artistId")?.takeIf { it.isNotBlank() },
+            coverArt = item.text("coverArt")?.takeIf { it.isNotBlank() },
+            songCount = item.int("songCount") ?: item.objects("song").size,
+            year = item.int("year")?.takeIf { it > 0 },
+        )
+    }
+
+    private fun parseArtist(item: JsonObject): SubsonicArtist? {
+        val id = item.text("id")?.takeIf { it.isNotBlank() } ?: return null
+        val name = item.text("name")?.takeIf { it.isNotBlank() } ?: return null
+        return SubsonicArtist(
+            id = id,
+            name = name,
+            albumCount = item.int("albumCount") ?: item.objects("album").size,
+            coverArt = item.text("coverArt")?.takeIf { it.isNotBlank() },
+        )
+    }
+
+    private fun parsePlaylist(item: JsonObject): SubsonicPlaylist? {
+        val id = item.text("id")?.takeIf { it.isNotBlank() } ?: return null
+        val name = item.text("name")?.takeIf { it.isNotBlank() }
+            ?: item.text("title")?.takeIf { it.isNotBlank() }
+            ?: ""
+        return SubsonicPlaylist(
+            id = id,
+            name = name,
+            songCount = item.int("songCount") ?: item.objects("entry").size,
+            coverArt = item.text("coverArt")?.takeIf { it.isNotBlank() },
+        )
+    }
+
+    private fun parseSongs(
+        items: List<JsonObject>,
+        parentAlbum: JsonObject? = null,
+        defaultStarred: Boolean = false,
+    ): ParsedSongs {
+        val songs = ArrayList<MediaMetadata>(items.size)
+        items.forEach { item ->
+            parseSong(item, parentAlbum, defaultStarred)?.let(songs::add)
+        }
+        return ParsedSongs(songs)
+    }
+
+    private fun parseSong(
+        item: JsonObject,
+        parentAlbum: JsonObject? = null,
+        defaultStarred: Boolean = false,
+    ): MediaMetadata? {
+        val remoteId = item.text("id")?.takeIf { it.isNotBlank() } ?: return null
+        val albumName = item.text("album")?.takeIf { it.isNotBlank() }
+            ?: parentAlbum?.text("name")?.takeIf { it.isNotBlank() }
+            ?: parentAlbum?.text("title")?.takeIf { it.isNotBlank() }
+        val albumId = item.text("albumId")?.takeIf { it.isNotBlank() }
+            ?: parentAlbum?.text("id")?.takeIf { it.isNotBlank() }
+        val album = if (albumName != null || albumId != null) {
+            MediaMetadata.Album(id = albumId.orEmpty(), title = albumName.orEmpty())
+        } else null
+
+        val namedArtists = item.objects("artists").mapNotNull { artist ->
+            val artistName = artist.text("name")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            MediaMetadata.Artist(
+                id = artist.text("id")?.takeIf { it.isNotBlank() },
+                name = artistName,
+            )
+        }
+        val artists = if (namedArtists.isNotEmpty()) {
+            namedArtists
+        } else {
+            val artistName = item.text("displayArtist")?.takeIf { it.isNotBlank() }
+                ?: item.text("artist")?.takeIf { it.isNotBlank() }
+                ?: "未知艺人"
+            listOf(
+                MediaMetadata.Artist(
+                    id = item.text("artistId")?.takeIf { it.isNotBlank() }
+                        ?: parentAlbum?.text("artistId")?.takeIf { it.isNotBlank() },
+                    name = artistName,
+                ),
+            )
+        }
+
+        val suffix = item.text("suffix")
+            ?.trim()
+            ?.removePrefix(".")
+            ?.lowercase(Locale.ROOT)
+            .orEmpty()
+        val coverArtId = item.text("coverArt")?.takeIf { it.isNotBlank() }
+            ?: parentAlbum?.text("coverArt")?.takeIf { it.isNotBlank() }
+        val genreName = item.text("genre")?.takeIf { it.isNotBlank() }
+            ?: parentAlbum?.text("genre")?.takeIf { it.isNotBlank() }
+        val year = item.int("year")?.takeIf { it > 0 }
+            ?: parentAlbum?.int("year")?.takeIf { it > 0 }
+        return MediaMetadata(
+            id = "subsonic:${account.id}:$remoteId",
+            title = item.text("title")?.takeIf { it.isNotBlank() } ?: "未知歌曲",
+            artists = artists,
+            duration = item.int("duration")?.coerceAtLeast(0) ?: 0,
+            // 不把带认证参数的封面 URL 写入 MediaMetadata、队列或数据库；界面需要时按需生成。
+            thumbnailUrl = null,
+            trackNumber = item.int("track")?.takeIf { it > 0 },
+            discNumber = item.int("discNumber")?.takeIf { it > 0 },
+            album = album,
+            genre = genreName?.let { listOf(MediaMetadata.Genre(id = null, title = it)) },
+            year = year,
+            source = "subsonic:${account.id}",
+            sourceId = remoteId,
+            sourceData = suffix,
+            liked = defaultStarred || item.isStarred(),
+            isLocal = false,
+        )
+    }
+
+    private fun parseStructuredLyrics(envelope: JsonObject): SubsonicLyrics? {
+        val entries = envelope.obj("lyricsList")?.objects("structuredLyrics")
+            ?: envelope.objects("structuredLyrics").takeIf { it.isNotEmpty() }
+            ?: return null
+        val groups = entries.mapNotNull { item ->
+            val lines = item.objects("line").mapNotNull { line ->
+                val value = line.text("value") ?: line.text("text") ?: return@mapNotNull null
+                val startMs = line.long("start")
+                if (value.isEmpty() && startMs == null) return@mapNotNull null
+                SubsonicLyricLine(
+                    startMs = startMs?.takeIf { it >= 0 },
+                    text = value,
+                )
+            }
+            if (lines.isEmpty()) return@mapNotNull null
+            val synced = item.bool("synced") ?: lines.any { it.startMs != null }
+            SubsonicStructuredLyrics(
+                language = item.text("lang").orEmpty(),
+                displayArtist = item.text("displayArtist").orEmpty(),
+                displayTitle = item.text("displayTitle").orEmpty(),
+                offsetMs = item.long("offset") ?: 0L,
+                synced = synced,
+                lines = lines,
+            )
+        }
+        if (groups.isEmpty()) return null
+        val selected = groups.withIndex().minWithOrNull(
+            compareBy<IndexedValue<SubsonicStructuredLyrics>> { if (it.value.synced) 0 else 1 }
+                .thenBy { languagePriority(it.value.language) }
+                .thenBy { it.index },
+        )?.value ?: return null
+        val plainText = if (!selected.synced && selected.lines.none { it.startMs != null }) {
+            selected.lines.joinToString("\n") { it.text }
+        } else ""
+        return SubsonicLyrics(
+            lines = selected.lines,
+            synced = selected.synced,
+            offsetMs = selected.offsetMs,
+            language = selected.language,
+            displayArtist = selected.displayArtist,
+            displayTitle = selected.displayTitle,
+            plainText = plainText,
+            structuredLyrics = groups,
+        )
+    }
+
+    private fun languagePriority(language: String): Int = when (language.trim().lowercase(Locale.ROOT)) {
+        "eng", "en" -> 0
+        "zho", "chi", "zh", "zh-cn", "zh-hans" -> 1
+        "", "none", "xxx", "und" -> 2
+        else -> 3
+    }
+
+    private fun authenticatedUrl(
+        endpoint: String,
+        params: List<Pair<String, String>>,
+        includeJson: Boolean,
+    ): String {
+        val builder = restBaseUrl.newBuilder().addPathSegment("$endpoint.view")
+        appendCommonParameters(builder, includeJson)
+        appendAuthenticationParameters(builder)
+        params.forEach { (key, value) -> builder.addQueryParameter(key, value) }
+        return builder.build().toString()
+    }
+
+    private suspend fun requestEnvelope(
+        endpoint: String,
+        params: List<Pair<String, String>> = emptyList(),
+        authenticated: Boolean = true,
+    ): JsonObject {
+        val builder = restBaseUrl.newBuilder().addPathSegment("$endpoint.view")
+        appendCommonParameters(builder, includeJson = true)
+        if (authenticated) appendAuthenticationParameters(builder)
+        params.forEach { (key, value) -> builder.addQueryParameter(key, value) }
+        val request = Request.Builder()
+            .url(builder.build())
+            .header("Accept", "application/json")
+            .header("User-Agent", USER_AGENT)
+            .get()
+            .build()
+        return parseEnvelope(executeRequest(request))
+    }
+
+    private fun appendCommonParameters(builder: HttpUrl.Builder, includeJson: Boolean) {
+        if (includeJson) builder.addQueryParameter("f", "json")
+        builder.addQueryParameter("v", apiVersion)
+        builder.addQueryParameter("c", CLIENT_NAME)
+    }
+
+    private fun appendAuthenticationParameters(builder: HttpUrl.Builder) {
+        when (account.authMode) {
+            SubsonicAuthMode.TOKEN -> {
+                val salt = randomSaltHex()
+                builder.addQueryParameter("u", account.username)
+                builder.addQueryParameter("t", md5Hex(account.secret + salt))
+                builder.addQueryParameter("s", salt)
+            }
+
+            SubsonicAuthMode.API_KEY -> {
+                // API Key 模式不能同时携带 u/p/t/s，否则部分服务器返回错误码 43。
+                builder.addQueryParameter("apiKey", account.secret)
+            }
+        }
+    }
+
+    private fun normalizeRestBaseUrl(rawBaseUrl: String): HttpUrl {
+        val trimmed = rawBaseUrl.trim()
+        require(trimmed.isNotEmpty()) { "服务器地址不能为空" }
+        val parsed = trimmed.toHttpUrlOrNull()
+            ?: throw IllegalArgumentException("服务器地址格式无效，请填写 http:// 或 https:// 开头的地址")
+        require(parsed.username.isEmpty() && parsed.password.isEmpty()) {
+            "请不要在服务器地址中填写用户名或密码"
+        }
+        val lastSegment = parsed.pathSegments.lastOrNull { it.isNotEmpty() }
+        val basePath = parsed.encodedPath.trimEnd('/')
+        val restPath = if (lastSegment.equals("rest", ignoreCase = true)) {
+            basePath.ifEmpty { "/rest" }
+        } else {
+            if (basePath.isEmpty()) "/rest" else "$basePath/rest"
+        }
+        return parsed.newBuilder()
+            .query(null)
+            .fragment(null)
+            .encodedPath(restPath)
+            .build()
+    }
+
+    private fun parseEnvelope(rawBody: String): JsonObject {
+        val root = try {
+            JSON.parseToJsonElement(rawBody)
+        } catch (_: Exception) {
+            throw IOException("音乐服务器返回了无法解析的响应")
+        }
+        val rootObject = root as? JsonObject ?: throw IOException("音乐服务器返回的 JSON 格式无效")
+        val envelope = rootObject.obj("subsonic-response")
+            ?: rootObject.takeIf { it.containsKey("status") }
+            ?: throw IOException("音乐服务器响应缺少 subsonic-response")
+        if (envelope.text("status")?.equals("ok", ignoreCase = true) != true) {
+            val error = envelope.obj("error")
+            throw SubsonicException(
+                code = error?.int("code") ?: 0,
+                serverMessage = error?.text("message").orEmpty(),
+                helpUrl = error?.text("helpUrl")?.takeIf { it.isNotBlank() },
+            )
+        }
+        return envelope
+    }
+
+    private fun parseFailure(rawBody: String): SubsonicException? {
+        if (!rawBody.trimStart().startsWith("{")) return null
+        return try {
+            parseEnvelope(rawBody)
+            null
+        } catch (error: SubsonicException) {
+            error
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun executeRequest(request: Request): String = suspendCancellableCoroutine { continuation ->
+        val call = HTTP_CLIENT.newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, error: IOException) {
+                if (continuation.isActive) {
+                    continuation.resumeWithException(IOException("无法连接音乐服务器"))
+                }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                val outcome = runCatching {
+                    response.use { res ->
+                        val source = res.body.source()
+                        if (source.request(MAX_RESPONSE_BYTES + 1L)) {
+                            throw IOException("音乐服务器响应过大")
+                        }
+                        val rawBody = source.readUtf8()
+                        if (!res.isSuccessful) {
+                            parseFailure(rawBody)?.let { throw it }
+                            throw IOException("音乐服务器请求失败（HTTP ${res.code}）")
+                        }
+                        rawBody
+                    }
+                }
+                if (!continuation.isActive) return
+                outcome.fold(
+                    onSuccess = { continuation.resume(it) },
+                    onFailure = { error ->
+                        continuation.resumeWithException(
+                            error as? IOException ?: IOException("音乐服务器响应读取失败"),
+                        )
+                    },
+                )
+            }
+        })
+    }
+
+    private data class ParsedSongs(val songs: List<MediaMetadata>)
+
+    private companion object {
+        const val CLIENT_NAME = "AnhePlayer"
+        const val USER_AGENT = "AnhePlayer-Mobile"
+        const val DEFAULT_API_VERSION = "1.16.1"
+        const val DEFAULT_SEARCH_SONG_COUNT = 30
+        const val DEFAULT_SEARCH_ALBUM_COUNT = 20
+        const val DEFAULT_SEARCH_ARTIST_COUNT = 20
+        const val DEFAULT_ALBUM_LIMIT = 200
+        const val MAX_ALBUM_PAGE_SIZE = 500
+        const val MAX_ARTIST_ALBUMS = 40
+        const val MAX_RESPONSE_BYTES = 8L * 1024L * 1024L
+        val LEGACY_FALLBACK_CODES = setOf(0, 70)
+
+        val HTTP_CLIENT: OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(45, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+    }
+}
+
+private val JSON = Json {
+    ignoreUnknownKeys = true
+    isLenient = true
+}
+
+private val SECURE_RANDOM = SecureRandom()
+private const val HEX_DIGITS = "0123456789abcdef"
+
+private fun requireId(value: String, label: String): String {
+    val normalized = value.trim()
+    require(normalized.isNotEmpty()) { "${label}不能为空" }
+    return normalized
+}
+
+private fun randomSaltHex(): String {
+    val bytes = ByteArray(12)
+    SECURE_RANDOM.nextBytes(bytes)
+    return bytes.toHexLower()
+}
+
+private fun md5Hex(value: String): String =
+    MessageDigest.getInstance("MD5").digest(value.toByteArray(Charsets.UTF_8)).toHexLower()
+
+private fun ByteArray.toHexLower(): String {
+    val chars = CharArray(size * 2)
+    forEachIndexed { index, byte ->
+        val value = byte.toInt() and 0xFF
+        chars[index * 2] = HEX_DIGITS[value ushr 4]
+        chars[index * 2 + 1] = HEX_DIGITS[value and 0x0F]
+    }
+    return chars.concatToString()
+}
+
+private fun JsonObject.text(key: String): String? =
+    (this[key] as? JsonPrimitive)?.contentOrNull
+
+private fun JsonObject.int(key: String): Int? =
+    (this[key] as? JsonPrimitive)?.let { primitive ->
+        primitive.intOrNull ?: primitive.contentOrNull?.toIntOrNull()
+    }
+
+private fun JsonObject.long(key: String): Long? =
+    (this[key] as? JsonPrimitive)?.let { primitive ->
+        primitive.longOrNull ?: primitive.contentOrNull?.toLongOrNull()
+    }
+
+private fun JsonObject.bool(key: String): Boolean? =
+    (this[key] as? JsonPrimitive)?.let { primitive ->
+        primitive.booleanOrNull ?: primitive.contentOrNull?.toBooleanStrictOrNull()
+    }
+
+private fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
+
+private fun JsonObject.array(key: String): List<JsonElement> = when (val value = this[key]) {
+    is JsonArray -> value
+    is JsonObject -> listOf(value)
+    else -> emptyList()
+}
+
+private fun JsonObject.objects(key: String): List<JsonObject> =
+    array(key).mapNotNull { it as? JsonObject }
+
+private fun JsonObject.isStarred(): Boolean {
+    val value = this["starred"] as? JsonPrimitive ?: return false
+    return value.booleanOrNull ?: value.contentOrNull?.isNotBlank() == true
+}

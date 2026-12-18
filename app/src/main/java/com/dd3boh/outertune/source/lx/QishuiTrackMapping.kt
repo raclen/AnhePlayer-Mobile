@@ -12,6 +12,44 @@ import kotlin.math.roundToInt
 private val searchTags = Regex("<[^>]+>")
 
 /**
+ * 车机公共目录把 vid 放在 player_info 中（顶层也可能有）。
+ * 只读取标识字段，不复制 player_info 的 URL、token 或播放凭据。
+ */
+private fun JsonObject.qishuiTrackVid(): String = qishuiText("vid").ifBlank {
+    ((this["preview"] as? JsonObject)?.qishuiText("vid")).orEmpty()
+}.ifBlank {
+    val playerInfo = this["player_info"] as? JsonObject ?: return@ifBlank ""
+    playerInfo.qishuiText("vid").ifBlank {
+        (playerInfo["full"] as? JsonObject)?.qishuiText("vid").orEmpty()
+    }.ifBlank {
+        (playerInfo["preview"] as? JsonObject)?.qishuiText("vid").orEmpty()
+    }
+}
+
+/**
+ * 音质档位只保留 br / size / quality 三个目录字段。
+ * 车机目录把整曲档位放在 player_info.full.bit_rates，预览档位在 player_info.preview.bit_rates。
+ */
+private fun JsonObject.qishuiTrackBitRates(): JsonArray? {
+    fun sanitize(entries: JsonElement?): JsonArray? {
+        val rows = entries as? JsonArray ?: return null
+        val cleaned = rows.mapNotNull { entry ->
+            val item = entry as? JsonObject ?: return@mapNotNull null
+            buildJsonObject {
+                item["br"]?.let { put("br", it) }
+                item["size"]?.let { put("size", it) }
+                item.qishuiText("quality").takeIf(String::isNotBlank)?.let { put("quality", JsonPrimitive(it)) }
+            }.takeIf { it.isNotEmpty() }
+        }
+        return cleaned.takeIf { it.isNotEmpty() }?.let { JsonArray(it) }
+    }
+    sanitize(this["bit_rates"])?.let { return it }
+    val playerInfo = this["player_info"] as? JsonObject ?: return null
+    return sanitize((playerInfo["full"] as? JsonObject)?.get("bit_rates"))
+        ?: sanitize((playerInfo["preview"] as? JsonObject)?.get("bit_rates"))
+}
+
+/**
  * 公共搜索与账号歌单使用两套上游目录结构，但都必须映射成洛雪脚本可消费的 track。
  * 这里只保留目录字段和脚本需要的 vid / bit_rates，不复制 player_info、preview 等播放凭据。
  */
@@ -52,6 +90,8 @@ internal fun qishuiSearchTrack(track: JsonObject): LxMusicInfo {
         }))
         duration?.let { put("duration", JsonPrimitive(it)) }
         interval?.let { put("interval", JsonPrimitive(it)) }
+        track.qishuiTrackVid().takeIf(String::isNotBlank)?.let { put("vid", JsonPrimitive(it)) }
+        track.qishuiTrackBitRates()?.let { put("bit_rates", it) }
     })
     return LxMusicInfo(
         id = "qs_$songId", songmid = songId, name = title, singer = singer,
@@ -104,21 +144,10 @@ internal fun qishuiLunaTrack(track: JsonObject): LxMusicInfo? {
         })
         duration?.let { put("duration", JsonPrimitive(it)) }
         interval?.let { put("interval", JsonPrimitive(it)) }
-        val vid = track.qishuiText("vid").ifBlank {
-            ((track["preview"] as? JsonObject)?.qishuiText("vid")).orEmpty()
-        }
-        vid.takeIf(String::isNotBlank)?.let { put("vid", JsonPrimitive(it)) }
+        track.qishuiTrackVid().takeIf(String::isNotBlank)?.let { put("vid", JsonPrimitive(it)) }
         track.qishuiText("media_type").takeIf(String::isNotBlank)?.let { put("media_type", JsonPrimitive(it)) }
         // 只保留音质档位本身，避免未来上游在 track 内追加 URL、token 等字段后随队列持久化。
-        val bitRates = (track["bit_rates"] as? JsonArray)?.mapNotNull { entry ->
-            val item = entry as? JsonObject ?: return@mapNotNull null
-            buildJsonObject {
-                item["br"]?.let { put("br", it) }
-                item["size"]?.let { put("size", it) }
-                item.qishuiText("quality").takeIf(String::isNotBlank)?.let { put("quality", JsonPrimitive(it)) }
-            }.takeIf { it.isNotEmpty() }
-        }
-        if (!bitRates.isNullOrEmpty()) put("bit_rates", JsonArray(bitRates))
+        track.qishuiTrackBitRates()?.let { put("bit_rates", it) }
     }
     return LxMusicInfo(
         id = "qs_$songId", songmid = songId, name = title, singer = singer,

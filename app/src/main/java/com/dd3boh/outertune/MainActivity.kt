@@ -182,6 +182,7 @@ import com.dd3boh.outertune.radio.RadioViewModel
 import com.dd3boh.outertune.radio.DomesticRadioCatalog
 import com.dd3boh.outertune.radio.RadioCategory
 import com.dd3boh.outertune.radio.RadioConstants
+import com.dd3boh.outertune.source.subsonic.SubsonicServerStore
 import com.dd3boh.outertune.ui.screens.Screens
 import com.dd3boh.outertune.ui.screens.StatsScreen
 import com.dd3boh.outertune.ui.screens.artist.ArtistAlbumsScreen
@@ -203,6 +204,7 @@ import com.dd3boh.outertune.ui.screens.online.ToplistScreen
 import com.dd3boh.outertune.ui.screens.playlist.AutoPlaylistScreen
 import com.dd3boh.outertune.ui.screens.playlist.LocalPlaylistScreen
 import com.dd3boh.outertune.ui.screens.search.SearchScreen
+import com.dd3boh.outertune.ui.screens.subsonic.SubsonicLibraryScreen
 import com.dd3boh.outertune.ui.screens.settings.AboutScreen
 import com.dd3boh.outertune.ui.screens.settings.AppearanceSettings
 import com.dd3boh.outertune.ui.screens.settings.AttributionScreen
@@ -216,6 +218,7 @@ import com.dd3boh.outertune.ui.screens.settings.ExtensionsSettingsScreen
 import com.dd3boh.outertune.ui.screens.settings.RadioSettingsScreen
 import com.dd3boh.outertune.ui.screens.settings.SettingsScreen
 import com.dd3boh.outertune.ui.screens.settings.StorageSettings
+import com.dd3boh.outertune.ui.screens.settings.SubsonicServersSettingsScreen
 import com.dd3boh.outertune.ui.theme.LocalLiquidGlassEnabled
 import com.dd3boh.outertune.ui.theme.LocalMainBackdrop
 import com.dd3boh.outertune.ui.theme.AnhePlayerTheme
@@ -593,6 +596,11 @@ class MainActivity : ComponentActivity() {
 
                 val navController = rememberNavController()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
+                val subsonicServerStore = remember { SubsonicServerStore.get(this@MainActivity) }
+                val subsonicServers by subsonicServerStore.servers.collectAsState()
+                val subsonicServerEntries = remember(subsonicServers) {
+                    subsonicServers.map { it.id to it.name }
+                }
                 val showQqZone = rememberPreference(ShowQqZoneKey, StartupPage.QQ.visibleByDefault)
                 val showQishuiZone = StartupPage.QISHUI.isVisible(
                     rememberPreference(ShowQishuiZoneKey, StartupPage.QISHUI.visibleByDefault).value,
@@ -837,6 +845,17 @@ class MainActivity : ComponentActivity() {
                                     composable(Screens.Download.route) {
                                         DownloadScreen(navController)
                                     }
+                                    composable(
+                                        route = "music_server/{serverId}",
+                                        arguments = listOf(navArgument("serverId") { type = NavType.StringType }),
+                                    ) { entry ->
+                                        SubsonicLibraryScreen(
+                                            navController = navController,
+                                            scrollBehavior = scrollBehavior,
+                                            serverId = entry.arguments?.getString("serverId").orEmpty(),
+                                            serverStore = subsonicServerStore,
+                                        )
+                                    }
                                     composable(Screens.Kugou.route) {
                                         com.dd3boh.outertune.ui.screens.kugou.KugouHomeScreen(navController, scrollBehavior)
                                     }
@@ -1077,6 +1096,13 @@ class MainActivity : ComponentActivity() {
                                     composable("settings/backup") {
                                         BackupSettingsScreen(navController, scrollBehavior)
                                     }
+                                    composable("settings/subsonic") {
+                                        SubsonicServersSettingsScreen(
+                                            navController = navController,
+                                            scrollBehavior = scrollBehavior,
+                                            serverStore = subsonicServerStore,
+                                        )
+                                    }
                                     composable("settings/local") {
                                         LocalFoldersSettings(navController, scrollBehavior)
                                     }
@@ -1294,6 +1320,8 @@ class MainActivity : ComponentActivity() {
                                 drawerContent = {
                                     MainNavigationDrawer(
                                         currentRoute = navBackStackEntry?.destination?.route,
+                                        currentServerId = navBackStackEntry?.arguments?.getString("serverId"),
+                                        serverEntries = subsonicServerEntries,
                                         drawerState = drawerState,
                                         hasUnreadUpdate = appUpdateState.hasUnreadUpdate,
                                         onNavigate = { route ->
@@ -1336,6 +1364,8 @@ class MainActivity : ComponentActivity() {
                                     }
                                     MainNavigationTopBar(
                                         currentRoute = navBackStackEntry?.destination?.route,
+                                        currentServerTitle = navBackStackEntry?.arguments?.getString("serverId")
+                                            ?.let { id -> subsonicServers.firstOrNull { it.id == id }?.name },
                                         onOpenDrawer = {
                                             if (playerBottomSheetState.isExpanded) {
                                                 playerBottomSheetState.collapseSoft()

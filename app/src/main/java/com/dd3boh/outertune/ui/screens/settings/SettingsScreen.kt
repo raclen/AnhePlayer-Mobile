@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Home
@@ -121,6 +122,12 @@ fun SettingsScreen(
                 description = stringResource(R.string.lx_source_description),
                 icon = { Icon(Icons.Rounded.MusicNote, null) },
                 onClick = { navController.navigate("settings/lx_source") }
+            )
+            SettingsNavPreference(
+                title = { Text("音乐服务器") },
+                description = "Navidrome、Airsonic 与 Subsonic 曲库",
+                icon = { Icon(Icons.Rounded.Dns, null) },
+                onClick = { navController.navigate("settings/subsonic") },
             )
             SettingsNavPreference(
                 title = { Text("电台设置") },

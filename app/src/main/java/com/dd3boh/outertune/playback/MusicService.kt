@@ -1838,6 +1838,7 @@ class MusicService : MediaLibraryService(),
         if (conceptId != null) conceptStreams.remove(conceptId)
         val detail = when {
             resolveError?.timedOut == true -> "音源取流超时，请稍后重试。"
+            resolveError?.unsupportedSource == true -> "当前音源脚本不支持这个平台，请更换或更新音源后重试。"
             resolveError != null -> "无法获取有效的播放地址，请检查音源后重试。"
             mediaTimedOut && attempt?.progress?.hasPlayed == true -> "歌曲缓冲超时，点击播放可从断点重试。"
             mediaTimedOut -> "歌曲起播超时，点击播放可重新取流。"

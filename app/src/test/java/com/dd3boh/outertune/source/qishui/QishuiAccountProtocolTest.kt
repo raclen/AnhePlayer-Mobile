@@ -2,6 +2,7 @@ package com.dd3boh.outertune.source.qishui
 
 import com.dd3boh.outertune.source.lx.LxSearchSource
 import com.dd3boh.outertune.source.lx.lxJson
+import com.dd3boh.outertune.source.lx.qishuiSearchTrack
 import com.dd3boh.outertune.source.lx.qishuiText
 import com.dd3boh.outertune.source.lx.toMediaMetadata
 import kotlinx.coroutines.runBlocking
@@ -9,6 +10,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import okhttp3.Cookie
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
@@ -168,6 +170,57 @@ class QishuiAccountProtocolTest {
         assertFalse(result.songs.hasMore)
         assertNull(result.nextCursor)
         assertEquals("qs_1", result.songs.items.single().id)
+    }
+
+    @Test
+    fun extractsDirectoryVidAndBitRatesFromPlayerInfoWithoutPlaybackCredentials() {
+        // 车机目录把 vid 与整曲档位放在 player_info 中；只能保留目录字段，不得复制播放地址或凭据。
+        val result = QishuiAccountResponses.playlistTracks(
+            json(
+                """{"status_code":0,"has_more":false,"media_resources":[
+                {"entity":{"track_wrapper":{"track":{
+                    "id":"6928594721585498114","name":"Confident","duration":248147,
+                    "artists":[{"id":"a1","name":"Justin Bieber"}],
+                    "player_info":{
+                        "vid":"v07ad6ac0000c0n6nprl9hqhpqqv0bm0",
+                        "full":{
+                            "vid":"v07ad6ac0000c0n6nprl9hqhpqqv0bm0",
+                            "bit_rates":[{"br":881092,"quality":"lossless","size":19044927},{"br":132231,"quality":"higher","size":2858176,"extra":"drop"}],
+                            "video_model_info":{"url_player_info":"https://secret.example/playlist","video_model":"{\"video_list\":[{\"main_url\":\"https://secret.example/audio\"}]}"}
+                        },
+                        "preview":{"vid":"preview-vid","bit_rates":[{"br":68235,"quality":"medium","size":1474910}]}
+                    }
+                }}}}]}""",
+            ),
+        )
+        val raw = result.songs.items.single().raw!!
+        assertEquals("v07ad6ac0000c0n6nprl9hqhpqqv0bm0", raw.qishuiText("vid"))
+        val bitRates = raw["bit_rates"] as kotlinx.serialization.json.JsonArray
+        assertEquals(2, bitRates.size)
+        val first = bitRates.first().jsonObject
+        assertEquals("lossless", first.qishuiText("quality"))
+        assertEquals(19044927L, first["size"]!!.jsonPrimitive.long)
+        assertFalse(first.containsKey("extra"))
+        val serialized = raw.toString()
+        assertFalse(serialized.contains("player_info"))
+        assertFalse(serialized.contains("secret.example"))
+        assertFalse(serialized.contains("preview-vid"))
+    }
+
+    @Test
+    fun searchShapedTracksKeepDirectoryVidAndBitRatesFromPlayerInfo() {
+        val track = json(
+            """{"base_info":{"id":"7146240707408168993","name":"晴天","duration_ms":202052},
+            "related_info":{"artist_links":[{"name":"周杰伦"}]},
+            "player_info":{"vid":"v02ad6g10000dc29it7og65ipmqhq560",
+                "full":{"bit_rates":[{"br":132231,"quality":"higher","size":2858176}]}}
+            }""".trimIndent(),
+        )
+        val info = qishuiSearchTrack(track)
+        val raw = info.raw!!
+        assertEquals("v02ad6g10000dc29it7og65ipmqhq560", raw.qishuiText("vid"))
+        assertEquals(1, (raw["bit_rates"] as kotlinx.serialization.json.JsonArray).size)
+        assertFalse(raw.toString().contains("player_info"))
     }
 
     @Test

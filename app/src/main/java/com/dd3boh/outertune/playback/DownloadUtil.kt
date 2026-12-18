@@ -348,22 +348,43 @@ class DownloadUtil @Inject constructor(
                 currentCoroutineContext().ensureActive()
                 database.transaction { insert(pending.song) }
                 val quality = pending.currentQuality
-                val audio = LxSourceRuntime.resolveAudio(
-                    pending.song,
-                    qualityOverride = quality,
-                    allowAnyQualityIfUnknown = !pending.qualitySelectionKnown,
-                )
+                val resolvedDownload = if (com.dd3boh.outertune.source.SourceCapabilities.isSubsonic(pending.song.source)) {
+                    val serverId = com.dd3boh.outertune.source.SourceCapabilities.subsonicServerId(pending.song.source)
+                        ?: error("音乐服务器配置不存在")
+                    val account = com.dd3boh.outertune.source.subsonic.SubsonicServerStore.get(context).getServer(serverId)
+                        ?: error("音乐服务器配置不存在")
+                    val songId = pending.song.sourceId?.takeIf(String::isNotBlank)
+                        ?: error("服务器歌曲编号缺失")
+                    val extension = pending.song.sourceData
+                        ?.trim()
+                        ?.removePrefix(".")
+                        ?.takeIf { it.matches(Regex("[A-Za-z0-9]{1,8}")) }
+                        ?.let { ".$it" }
+                        ?: ".mp3"
+                    Triple(
+                        com.dd3boh.outertune.source.subsonic.SubsonicClient(account).downloadUrl(songId),
+                        extension,
+                        null,
+                    )
+                } else {
+                    val audio = LxSourceRuntime.resolveAudio(
+                        pending.song,
+                        qualityOverride = quality,
+                        allowAnyQualityIfUnknown = !pending.qualitySelectionKnown,
+                    )
+                    Triple(audio.url, downloadFileExtension(audio.quality), audio.quality)
+                }
                 // 记录实际解析到的音质，成功后与请求音质对比，降档时提示用户
                 synchronized(downloadStateLock) {
                     // 用户可在脚本解析期间取消；旧解析不能重新启动已取消或替换的下载。
                     if (pendingDownloadRequests[mediaId] === pending && pending.matchesRequest(requestId)) {
                         ensureActive()
-                        pending.actualQuality = audio.quality
+                        pending.actualQuality = resolvedDownload.third
                         downloadMgr.enqueue(
                             mediaId = mediaId,
-                            url = audio.url,
+                            url = resolvedDownload.first,
                             displayName = pending.song.title,
-                            fileExtension = downloadFileExtension(audio.quality),
+                            fileExtension = resolvedDownload.second,
                             requestId = requestId,
                         )
                     }

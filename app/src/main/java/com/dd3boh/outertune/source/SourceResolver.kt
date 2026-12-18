@@ -18,8 +18,20 @@ object SourceResolver {
     internal suspend fun resolve(song: MediaMetadata, sourceItem: LxSourceItem?): String = when {
         SourceCapabilities.isConcept(song.source) -> KugouConcept.resolveStream(song).urls.first()
         SourceCapabilities.isLx(song.source) -> resolveLxForPlayback(song, sourceItem)
+        SourceCapabilities.isSubsonic(song.source) -> subsonicClient(song).streamUrl(requireServerSongId(song))
         else -> error("歌曲没有可用的在线来源")
     }
+
+    private fun subsonicClient(song: MediaMetadata): com.dd3boh.outertune.source.subsonic.SubsonicClient {
+        val serverId = SourceCapabilities.subsonicServerId(song.source) ?: error("音乐服务器配置不存在")
+        val account = com.dd3boh.outertune.source.subsonic.SubsonicServerStore
+            .get(com.dd3boh.outertune.App.instance)
+            .getServer(serverId) ?: error("音乐服务器配置不存在")
+        return com.dd3boh.outertune.source.subsonic.SubsonicClient(account)
+    }
+
+    private fun requireServerSongId(song: MediaMetadata): String =
+        song.sourceId?.takeIf(String::isNotBlank) ?: error("服务器歌曲编号缺失")
 
     private suspend fun resolveLxForPlayback(song: MediaMetadata, sourceItem: LxSourceItem?): String {
         val url = try {
@@ -28,8 +40,11 @@ object SourceResolver {
             }
         } catch (error: CancellationException) {
             throw error
-        } catch (_: Exception) {
-            throw PlaybackUrlResolutionException(timedOut = false)
+        } catch (error: Exception) {
+            throw PlaybackUrlResolutionException(
+                timedOut = false,
+                unsupportedSource = error.isUnsupportedScriptSource(),
+            )
         } ?: throw PlaybackUrlResolutionException(timedOut = true)
         // 只验证协议和主机，实际使用原地址（包括签名参数）。
         if ((!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) ||
@@ -38,12 +53,22 @@ object SourceResolver {
         return url
     }
 
+    /** 预加载桥接对未声明的平台或动作会给出固定提示，据此区分「音源不支持」与网络取流失败。 */
+    private fun Exception.isUnsupportedScriptSource(): Boolean =
+        generateSequence(this as Throwable?) { it.cause }.mapNotNull { it.message }.any { message ->
+            message.startsWith("Source not supported:") || message.startsWith("Action not supported:")
+        }
+
     suspend fun resolveLyric(song: MediaMetadata): String? = when {
         SourceCapabilities.isConcept(song.source) -> KugouConcept.resolveLyrics(song)
         SourceCapabilities.isLx(song.source) ->
             LxSourceRuntime.resolveLyric(song) ?: LxMetadataClient.fetchLyrics(song)
+        SourceCapabilities.isSubsonic(song.source) -> subsonicClient(song).lyrics(requireServerSongId(song))
         else -> null
     }
 }
 
-internal class PlaybackUrlResolutionException(val timedOut: Boolean) : IOException()
+internal class PlaybackUrlResolutionException(
+    val timedOut: Boolean,
+    val unsupportedSource: Boolean = false,
+) : IOException()
