@@ -1,5 +1,6 @@
 package com.dd3boh.outertune.ui.screens.search
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Box
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,6 +20,8 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.SnackbarHost
@@ -27,18 +31,23 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.toMutableStateList
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
+import com.dd3boh.outertune.LocalDatabase
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.LocalSnackbarHostState
@@ -48,14 +57,18 @@ import com.dd3boh.outertune.constants.ThumbnailCornerRadius
 import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
-import com.dd3boh.outertune.source.lx.LxPlaylistClient
-import com.dd3boh.outertune.source.lx.LxSearchSource
+import com.dd3boh.outertune.source.SearchPlatform
+import com.dd3boh.outertune.ui.component.BatchSelectionAction
+import com.dd3boh.outertune.ui.component.BatchSelectionBottomBar
+import com.dd3boh.outertune.ui.component.BatchSelectionTopBar
 import com.dd3boh.outertune.ui.component.EmptyPlaceholder
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import com.dd3boh.outertune.ui.component.items.ItemThumbnail
 import com.dd3boh.outertune.ui.component.items.ListItem
 import com.dd3boh.outertune.ui.component.items.PlaylistListItem
 import com.dd3boh.outertune.ui.component.items.SongListItem
+import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
+import com.dd3boh.outertune.ui.theme.LocalMainBackdrop
 import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
 import com.dd3boh.outertune.ui.utils.adaptiveListColumns
 import com.dd3boh.outertune.ui.utils.itemsInGridRows
@@ -71,47 +84,96 @@ import kotlin.math.roundToInt
 @Composable
 fun OnlineSearchResult(
     navController: NavController,
+    platforms: List<SearchPlatform>,
     onTypeChange: ((OnlineSearchType) -> Unit)? = null,
-    onSourceChange: ((LxSearchSource) -> Unit)? = null,
+    onSourceChange: ((SearchPlatform) -> Unit)? = null,
     viewModel: OnlineSearchViewModel = hiltViewModel(),
 ) {
     val density = LocalDensity.current
     val playerConnection = LocalPlayerConnection.current ?: return
+    val database = LocalDatabase.current
     val state by viewModel.viewState.collectAsState()
     val activeMetadata by playerConnection.mediaMetadata.collectAsState()
     val isPlaying by playerConnection.isPlaying.collectAsState()
     val swipeEnabled by rememberPreference(SwipeToQueueKey, true)
     val snackbarHostState = LocalSnackbarHostState.current
+    val mainBackdrop = LocalMainBackdrop.current
     val scope = rememberCoroutineScope()
-    val sources = LxSearchSource.entries
+    val sources = platforms
+
+    var inSelectMode by rememberSaveable { mutableStateOf(false) }
+    val selection = rememberSaveable(
+        saver = listSaver<MutableList<String>, String>(
+            save = { it.toList() },
+            restore = { it.toMutableStateList() },
+        ),
+    ) { mutableStateListOf() }
+    val onExitSelectionMode = {
+        inSelectMode = false
+        selection.clear()
+    }
+    if (inSelectMode) {
+        BackHandler(onBack = onExitSelectionMode)
+    }
+    val selectedItems = selection.mapNotNull { id -> state.items.firstOrNull { it.id == id } }
+    val selectedItemIds = remember(selection.toList()) { selection.toSet() }
+    val onToggleItem: (String, Boolean) -> Unit = { itemId, selected ->
+        inSelectMode = true
+        if (selected) {
+            if (!selection.contains(itemId)) selection.add(itemId)
+        } else {
+            selection.remove(itemId)
+        }
+    }
+    var showChoosePlaylistDialog by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(state.platform, state.type) {
+        onExitSelectionMode()
+    }
+    LaunchedEffect(state.items) {
+        val validIds = state.items.asSequence().map { it.id }.toSet()
+        selection.removeAll { it !in validIds }
+        if (selection.isEmpty() && inSelectMode && state.items.isEmpty()) {
+            inSelectMode = false
+        }
+    }
     val searchingSongs = state.type == OnlineSearchType.SONGS
     val pagerState = rememberPagerState(
-        initialPage = sources.indexOf(state.source).coerceAtLeast(0),
+        initialPage = sources.indexOf(state.platform).coerceAtLeast(0),
         pageCount = { sources.size },
     )
-    val currentSource by rememberUpdatedState(state.source)
+    val currentSource by rememberUpdatedState(state.platform)
+
+    LaunchedEffect(platforms, state.platform.platformId) {
+        val currentPlatform = platforms.firstOrNull { it.platformId == state.platform.platformId }
+        if (currentPlatform == null) {
+            platforms.firstOrNull()?.let(viewModel::selectPlatform)
+        } else if (currentPlatform != state.platform) {
+            viewModel.selectPlatform(currentPlatform)
+        }
+    }
 
     // 将 ViewModel 当前平台与类型同步给外层 SearchScreen，避免从歌单返回时被初始路由参数覆盖。
-    LaunchedEffect(state.source) {
-        onSourceChange?.invoke(state.source)
+    LaunchedEffect(state.platform) {
+        onSourceChange?.invoke(state.platform)
     }
     LaunchedEffect(state.type) {
         onTypeChange?.invoke(state.type)
     }
 
-    LaunchedEffect(pagerState) {
+    LaunchedEffect(pagerState, sources) {
         snapshotFlow { pagerState.settledPage }
             .distinctUntilChanged()
             .collect { page ->
                 val target = sources.getOrNull(page) ?: return@collect
                 if (target != currentSource) {
-                    viewModel.selectSource(target)
+                    viewModel.selectPlatform(target)
                 }
             }
     }
 
-    LaunchedEffect(state.source) {
-        val targetPage = sources.indexOf(state.source).coerceAtLeast(0)
+    LaunchedEffect(sources, state.platform) {
+        val targetPage = sources.indexOf(state.platform).coerceAtLeast(0)
         if (pagerState.currentPage != targetPage && !pagerState.isScrollInProgress) {
             pagerState.animateScrollToPage(targetPage)
         }
@@ -130,12 +192,12 @@ fun OnlineSearchResult(
                 .windowInsetsPadding(topHeaderInsets),
         ) {
             SearchPlatformTabBar(
-                sources = sources,
-                selectedSource = state.source,
+                platforms = sources,
+                selectedPlatform = state.platform,
                 playlistsMode = !searchingSongs,
-                onSelectSource = { source ->
-                    viewModel.selectSource(source)
-                    val targetPage = sources.indexOf(source)
+                onSelectPlatform = { platform ->
+                    viewModel.selectPlatform(platform)
+                    val targetPage = sources.indexOf(platform)
                     if (targetPage >= 0 && pagerState.currentPage != targetPage) {
                         scope.launch { pagerState.animateScrollToPage(targetPage) }
                     }
@@ -144,16 +206,23 @@ fun OnlineSearchResult(
             SearchTypeStatusBar(
                 state = state,
                 onSelectType = viewModel::selectType,
+                canSelectSongs = state.items.isNotEmpty() && !inSelectMode,
+                onEnterSelectMode = { inSelectMode = true },
             )
         }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             HorizontalPager(
                 state = pagerState,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        top = if (inSelectMode) 54.dp else 0.dp,
+                        bottom = if (inSelectMode) 92.dp else 0.dp,
+                    ),
             ) { page ->
                 val pageSource = sources[page]
-                if (pageSource != state.source) {
+                if (pageSource != state.platform) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
                     }
@@ -169,14 +238,14 @@ fun OnlineSearchResult(
                         initialFirstVisibleItemScrollOffset = savedScroll.offset,
                     )
                 }
-                val playlistSupported = LxPlaylistClient.supports(state.source)
+                val playlistSupported = state.platform.supportsPlaylists
                 val hasLocalResults = if (searchingSongs) state.localSongs.isNotEmpty() else state.localPlaylists.isNotEmpty()
                 val hasOnlineResults = if (searchingSongs) state.items.isNotEmpty() else state.playlists.isNotEmpty()
                 var hasUserScrolled by remember(pageSource, state.type) { mutableStateOf(savedScroll.userScrolled) }
                 var previousHasLocalResults by remember(pageSource, state.type) { mutableStateOf(hasLocalResults) }
                 val currentHasLocalResults by rememberUpdatedState(hasLocalResults)
 
-                LaunchedEffect(state.source, state.type, hasLocalResults, hasOnlineResults) {
+                LaunchedEffect(state.platform, state.type, hasLocalResults, hasOnlineResults) {
                     if (!hasUserScrolled) {
                         listState.scrollToItem(0)
                     }
@@ -291,13 +360,22 @@ fun OnlineSearchResult(
                                 columns = columns,
                                 key = { _, item -> item.id },
                             ) { _, item ->
-                                OnlineSongRow(item, activeMetadata?.id, isPlaying, swipeEnabled, snackbarHostState) {
+                                OnlineSongRow(
+                                    item = item,
+                                    activeId = activeMetadata?.id,
+                                    isPlaying = isPlaying,
+                                    swipeEnabled = swipeEnabled,
+                                    snackbarHostState = snackbarHostState,
+                                    inSelectMode = inSelectMode,
+                                    isSelected = item.id in selectedItemIds,
+                                    onSelectedChange = { selected -> onToggleItem(item.id, selected) },
+                                ) {
                                     if (activeMetadata?.id == item.id) playerConnection.player.togglePlayPause()
                                     else scope.launch {
                                         val playbackItems = viewModel.preparePlaybackQueue(item.id)
                                         playerConnection.playQueue(
                                             ListQueue(
-                                                title = "${state.source.displayName}搜索：${viewModel.query}",
+                                                title = "${state.platform.displayName}搜索：${viewModel.query}",
                                                 items = playbackItems,
                                                 startIndex = playbackItems.indexOfFirst { it.id == item.id },
                                             ),
@@ -333,7 +411,7 @@ fun OnlineSearchResult(
                             item(key = "unsupported") {
                                 EmptyPlaceholder(
                                     icon = Icons.Rounded.Search,
-                                    text = "${state.source.displayName}暂不支持歌单搜索，请切换其他平台",
+                                    text = "${state.platform.displayName}暂不支持歌单搜索，请切换其他平台",
                                 )
                             }
                         } else {
@@ -354,6 +432,66 @@ fun OnlineSearchResult(
                         }
                     }
                     LazyColumnScrollbar(state = listState)
+                }
+            }
+
+            BatchSelectionTopBar(
+                visible = inSelectMode,
+                selectedCount = selection.size,
+                totalCount = state.items.size,
+                onToggleSelectAll = {
+                    if (selection.size >= state.items.size && state.items.isNotEmpty()) {
+                        selection.clear()
+                    } else {
+                        selection.clear()
+                        selection.addAll(state.items.map { it.id })
+                    }
+                },
+                onDismiss = onExitSelectionMode,
+                backdrop = mainBackdrop,
+            )
+            BatchSelectionBottomBar(
+                visible = inSelectMode,
+                backdrop = mainBackdrop,
+                actions = listOf(
+                    BatchSelectionAction(
+                        icon = Icons.Rounded.Add,
+                        label = "添加到歌单",
+                        enabled = selectedItems.isNotEmpty(),
+                        onClick = { showChoosePlaylistDialog = true },
+                    ),
+                    BatchSelectionAction(
+                        icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                        label = "播放选中队列",
+                        enabled = selectedItems.isNotEmpty(),
+                        onClick = {
+                            if (selectedItems.isNotEmpty()) {
+                                playerConnection.playQueue(
+                                    ListQueue(
+                                        title = "${state.platform.displayName}搜索（已选）",
+                                        items = selectedItems,
+                                    ),
+                                )
+                                onExitSelectionMode()
+                            }
+                        },
+                    ),
+                ),
+            )
+            if (showChoosePlaylistDialog) {
+                val songIds = selectedItems.map { it.id }
+                if (songIds.isEmpty()) {
+                    showChoosePlaylistDialog = false
+                } else {
+                    AddToPlaylistDialog(
+                        navController = navController,
+                        songIds = songIds,
+                        onPreAdd = {
+                            selectedItems.forEach { database.insert(it) }
+                            emptyList()
+                        },
+                        onDismiss = { showChoosePlaylistDialog = false },
+                    )
                 }
             }
 

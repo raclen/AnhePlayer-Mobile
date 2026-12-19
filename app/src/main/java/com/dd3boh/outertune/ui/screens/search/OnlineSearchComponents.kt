@@ -1,6 +1,8 @@
 package com.dd3boh.outertune.ui.screens.search
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,8 +40,9 @@ import com.dd3boh.outertune.constants.ListThumbnailSize
 import com.dd3boh.outertune.constants.ThumbnailCornerRadius
 import com.dd3boh.outertune.extensions.toMediaItem
 import com.dd3boh.outertune.models.MediaMetadata
-import com.dd3boh.outertune.source.lx.LxPlaylistClient
-import com.dd3boh.outertune.source.lx.LxSearchSource
+import com.dd3boh.outertune.source.SearchPlatform
+import com.dd3boh.outertune.ui.component.BatchSelectionTriggerIconButton
+import com.dd3boh.outertune.ui.component.CircleSelectionIndicator
 import com.dd3boh.outertune.ui.component.SwipeToQueueBox
 import com.dd3boh.outertune.ui.component.items.ItemThumbnail
 import com.dd3boh.outertune.ui.component.items.ListItem
@@ -51,10 +54,10 @@ import com.dd3boh.outertune.viewmodels.OnlineSearchType
 
 @Composable
 internal fun SearchPlatformTabBar(
-    sources: List<LxSearchSource>,
-    selectedSource: LxSearchSource,
+    platforms: List<SearchPlatform>,
+    selectedPlatform: SearchPlatform,
     playlistsMode: Boolean,
-    onSelectSource: (LxSearchSource) -> Unit,
+    onSelectPlatform: (SearchPlatform) -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -63,12 +66,12 @@ internal fun SearchPlatformTabBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        sources.forEach { source ->
-            val unsupportedPlaylist = playlistsMode && !LxPlaylistClient.supports(source)
+        platforms.forEach { platform ->
+            val unsupportedPlaylist = playlistsMode && !platform.supportsPlaylists
             SaltZonePillChip(
-                text = if (unsupportedPlaylist) "${source.displayName} · 不支持歌单" else source.displayName,
-                selected = source == selectedSource,
-                onClick = { onSelectSource(source) },
+                text = if (unsupportedPlaylist) "${platform.displayName} · 不支持歌单" else platform.displayName,
+                selected = platform == selectedPlatform,
+                onClick = { onSelectPlatform(platform) },
             )
         }
     }
@@ -78,8 +81,10 @@ internal fun SearchPlatformTabBar(
 internal fun SearchTypeStatusBar(
     state: LxSearchViewState,
     onSelectType: (OnlineSearchType) -> Unit,
+    canSelectSongs: Boolean = false,
+    onEnterSelectMode: (() -> Unit)? = null,
 ) {
-    val playlistSupported = LxPlaylistClient.supports(state.source)
+    val playlistSupported = state.platform.supportsPlaylists
     val statusText = buildSearchStatusText(state, playlistSupported)
 
     Column(
@@ -102,7 +107,7 @@ internal fun SearchTypeStatusBar(
                     modifier = Modifier
                         .size(6.dp)
                         .clip(CircleShape)
-                        .background(sourceAccentColor(state.source)),
+                        .background(sourceAccentColor(state.platform)),
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
@@ -111,6 +116,13 @@ internal fun SearchTypeStatusBar(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            if (canSelectSongs && state.type == OnlineSearchType.SONGS && onEnterSelectMode != null) {
+                BatchSelectionTriggerIconButton(
+                    onClick = onEnterSelectMode,
+                    modifier = Modifier.size(40.dp),
                 )
             }
 
@@ -174,7 +186,7 @@ internal fun LocalSourceTag(
 }
 
 private fun buildSearchStatusText(state: LxSearchViewState, playlistSupported: Boolean): String {
-    val sourceName = state.source.displayName
+    val sourceName = state.platform.displayName
     if (state.type == OnlineSearchType.PLAYLISTS && !playlistSupported) {
         return "${sourceName}暂不支持歌单搜索"
     }
@@ -191,14 +203,16 @@ private fun buildSearchStatusText(state: LxSearchViewState, playlistSupported: B
     }
 }
 
-private fun sourceAccentColor(source: LxSearchSource): Color = when (source) {
-    LxSearchSource.KUGOU -> Color(0xFF2563EB)
-    LxSearchSource.NETEASE -> Color(0xFFDC2626)
-    LxSearchSource.QQ -> Color(0xFF16A34A)
-    LxSearchSource.KUWO -> Color(0xFFD97706)
-    LxSearchSource.QISHUI -> Color(0xFF0891B2)
+private fun sourceAccentColor(platform: SearchPlatform): Color = when {
+    platform.isMusicServer -> Color(0xFF7C3AED)
+    platform == SearchPlatform.KUGOU -> Color(0xFF2563EB)
+    platform == SearchPlatform.NETEASE -> Color(0xFFDC2626)
+    platform == SearchPlatform.QQ -> Color(0xFF16A34A)
+    platform == SearchPlatform.KUWO -> Color(0xFFD97706)
+    else -> Color(0xFF0891B2)
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun OnlineSongRow(
     item: MediaMetadata,
@@ -207,6 +221,9 @@ internal fun OnlineSongRow(
     swipeEnabled: Boolean,
     snackbarHostState: SnackbarHostState,
     index: Int? = null,
+    inSelectMode: Boolean = false,
+    isSelected: Boolean = false,
+    onSelectedChange: (Boolean) -> Unit = {},
     onPlay: () -> Unit,
 ) {
     SwipeToQueueBox(item = item.toMediaItem(), swipeEnabled = swipeEnabled, snackbarHostState = snackbarHostState) {
@@ -245,10 +262,26 @@ internal fun OnlineSongRow(
                         modifier = Modifier.size(ListThumbnailSize),
                     )
                 },
+                trailingContent = {
+                    if (inSelectMode) {
+                        CircleSelectionIndicator(
+                            isSelected = isSelected,
+                            onToggle = { onSelectedChange(!isSelected) },
+                        )
+                    }
+                },
+                isSelected = inSelectMode && isSelected,
                 isActive = activeId == item.id,
                 modifier = Modifier
                     .weight(1f)
-                    .clickable(onClick = onPlay),
+                    .combinedClickable(
+                        onClick = {
+                            if (inSelectMode) onSelectedChange(!isSelected) else onPlay()
+                        },
+                        onLongClick = {
+                            if (!inSelectMode) onSelectedChange(true)
+                        },
+                    ),
             )
         }
     }

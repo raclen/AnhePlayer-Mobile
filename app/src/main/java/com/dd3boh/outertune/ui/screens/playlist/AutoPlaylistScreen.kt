@@ -670,7 +670,9 @@ fun AutoPlaylistScreen(
                 )
 
                 val visibleSongs = if (isSearching) filteredSongs else mutableSongs
-                val visibleById = remember(visibleSongs) { visibleSongs.associateBy { it.id } }
+                val visibleById by remember(visibleSongs) {
+                    derivedStateOf { visibleSongs.associateBy { it.id } }
+                }
                 val selectedSongs = selection.mapNotNull { visibleById[it] }
                 val allSelected = visibleSongs.isNotEmpty() && selection.size >= visibleSongs.size
 

@@ -147,6 +147,9 @@ import com.dd3boh.outertune.source.PlaybackUrlResolutionException
 import com.dd3boh.outertune.source.ServerPlaybackResolutionException
 import com.dd3boh.outertune.source.SourceCapabilities
 import com.dd3boh.outertune.source.SourceResolver
+import com.dd3boh.outertune.source.subsonic.ServerStreamException
+import com.dd3boh.outertune.source.subsonic.ServerStreamFailure
+import com.dd3boh.outertune.source.subsonic.SubsonicStreamResponse
 import com.dd3boh.outertune.source.lx.LxPlaybackFallbackResult
 import com.dd3boh.outertune.source.lx.LxPlaybackFallbackStage
 import com.dd3boh.outertune.source.lx.LxPlaybackSourceRecoveryClient
@@ -1066,9 +1069,13 @@ class MusicService : MediaLibraryService(),
     private fun createDataSourceFactory(): DataSource.Factory {
         val cacheFactory = createCacheDataSource()
         val onlineFactory = DefaultDataSource.Factory(this, OkHttpDataSource.Factory(OkHttpClient.Builder().build()))
+        val serverFactory = OkHttpDataSource.Factory(OkHttpClient.Builder()
+            .addInterceptor(SubsonicStreamResponse)
+            .retryOnConnectionFailure(false)
+            .build())
         val routingFactory = DataSource.Factory {
             WmaPlaybackDataSource(
-                KugouRoutingDataSource(cacheFactory.createDataSource(), onlineFactory.createDataSource()),
+                KugouRoutingDataSource(cacheFactory.createDataSource(), onlineFactory.createDataSource(), serverFactory.createDataSource()),
                 wmaPlaybackCache,
             )
         }
@@ -1138,11 +1145,22 @@ class MusicService : MediaLibraryService(),
                 if (!serverTrack && SourceCapabilities.isLx(song?.source)) onlinePlaybackRoutes.put(dataSpec.uri, false)
                 logServerRoute("downloaded")
                 reportPlaybackPathLoad(dataSpec.uri, PlaybackPlatform.DOWNLOADED)
-                return@Factory dataSpec.withUri(downloadedFile)
+                return@Factory if (serverTrack) {
+                    // 已下载文件也不能被同 ID 的旧在线播放分片抢占。
+                    dataSpec.buildUpon().setUri(downloadedFile).setCustomData(ServerOfflinePlayback).build()
+                } else dataSpec.withUri(downloadedFile)
             }
-            if (serverTrack && (song == null || !SourceCapabilities.matchesSubsonicIdentity(song))) {
-                logServerRoute("blocked")
-                throw ServerPlaybackResolutionException(if (song == null) "missing_metadata" else "identity")
+            if (serverTrack) {
+                if (song == null || !SourceCapabilities.matchesSubsonicIdentity(song)) {
+                    logServerRoute("blocked")
+                    throw ServerPlaybackResolutionException(if (song == null) "missing_metadata" else "identity")
+                }
+                // 每次打开都读取当前服务器配置；旧地址和旧缓存分片都不能参与直连。
+                logServerRoute("direct")
+                reportPlaybackPathLoad(dataSpec.uri, PlaybackPlatform.MUSIC_SERVER)
+                val address = SourceResolver.resolveServerStream(song)
+                return@Factory dataSpec.buildUpon().setUri(address.toUri())
+                    .setCustomData(ServerDirectPlayback(dataSpec.uri)).build()
             }
             // local song
             if (song?.localPath != null) {
@@ -1173,8 +1191,7 @@ class MusicService : MediaLibraryService(),
 
             if (SourceCapabilities.isLx(song?.source)) onlinePlaybackRoutes.put(dataSpec.uri, true)
             reportPlaybackPathLoad(dataSpec.uri, PlaybackPlatform.fromSource(song?.source))
-            // 缓存命中一个分片不保证整个请求命中。服务器曲目始终传入真实上游地址，避免读到缓存缺口时打开队列定位符。
-            val isCache = !serverTrack && playerCache.isCached(mediaId, dataSpec.position, CHUNK_LENGTH)
+            val isCache = playerCache.isCached(mediaId, dataSpec.position, CHUNK_LENGTH)
             if (isCache) {
                 Log.d(TAG, "PLAYING: remote song (cache = true)")
                 offloadScope.launch { recoverSong(mediaId) }
@@ -1190,7 +1207,6 @@ class MusicService : MediaLibraryService(),
                 it.sourceItem?.script == activeSourceItem?.script }?.let {
                 it.sourceItem?.let { item -> originalPlaybackSources[dataSpec.uri] = item }
                 Log.d(TAG, "PLAYING: remote song (temp cache)")
-                logServerRoute("address_cache")
                 offloadScope.launch { recoverSong(mediaId) }
                 return@Factory dataSpec.withUri(it.first.toUri())
             }
@@ -1198,7 +1214,6 @@ class MusicService : MediaLibraryService(),
             Log.d(TAG, "PLAYING: remote song (online fetch)")
 
             if (song?.source != null) {
-                logServerRoute("direct")
                 var resolvedItem: LxSourceItem? = null
                 val streamUrl = try {
                     // Media3 丢弃该加载时会中断加载线程，runBlocking 将取消传给当前取流任务。
@@ -1229,7 +1244,16 @@ class MusicService : MediaLibraryService(),
             val resolving = resolvingFactory.createDataSource()
             object : DataSource by resolving {
                 override fun open(dataSpec: DataSpec): Long {
-                    val length = resolving.open(dataSpec)
+                    val length = try {
+                        resolving.open(dataSpec)
+                    } catch (error: IOException) {
+                        val serverError = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<ServerStreamException>().firstOrNull()
+                        if (serverError != null) {
+                            AppLogManager.w(TAG, "playback window=${dataSpec.uri.playbackTraceNumber()} source=MUSIC_SERVER " +
+                                "stage=open result=rejected ${serverError.diagnosticFields()}")
+                        }
+                        throw error
+                    }
                     if (SourceCapabilities.isSubsonicMediaId(dataSpec.key) && dataSpec.position == 0L) {
                         val headers = resolving.responseHeaders
                         val contentType = headers.entries.firstOrNull { it.key.equals("Content-Type", true) }
@@ -1248,6 +1272,9 @@ class MusicService : MediaLibraryService(),
             }
         }
     }
+
+    private fun ServerStreamException.diagnosticFields(): String =
+        "response=${failure.name.lowercase()} http=$httpCode subsonicCode=$subsonicCode"
 
     private fun createRenderersFactory(gaplessOffloadAllowed: Boolean): DefaultRenderersFactory {
         if (ENABLE_FFMETADATAEX) {
@@ -1820,6 +1847,7 @@ class MusicService : MediaLibraryService(),
         val causes = generateSequence<Throwable>(error) { it.cause }
         val resolveError = causes.filterIsInstance<PlaybackUrlResolutionException>().firstOrNull()
         val serverResolveError = causes.filterIsInstance<ServerPlaybackResolutionException>().firstOrNull()
+        val serverStreamError = causes.filterIsInstance<ServerStreamException>().firstOrNull()
         val failureStage = if (resolveError != null || serverResolveError != null) PlaybackPathFailure.RESOLVE else PlaybackPathFailure.MEDIA
         recordPlaybackPathFailure(target, failureStage)
         val httpError = causes.filterIsInstance<HttpDataSourceException>().firstOrNull()
@@ -1828,7 +1856,7 @@ class MusicService : MediaLibraryService(),
         val serverTrack = originalPlatform == PlaybackPlatform.MUSIC_SERVER
         AppLogManager.e(TAG, "播放器错误 window=${target.locator.playbackTraceNumber()} " +
             "source=${originalPlatform.name} code=${error.errorCode} stage=${failureStage.name.lowercase()} " +
-            "http=${invalidResponse?.responseCode} reason=${serverResolveError?.reason} " +
+            "${serverStreamError?.diagnosticFields() ?: "http=${invalidResponse?.responseCode}"} reason=${serverResolveError?.reason} " +
             "autoSwitch=$autoSwitchSource recovery=${if (serverTrack) "excluded" else "evaluate"}")
         val wmaError = causes.filterIsInstance<WmaException>().firstOrNull()
         if (wmaError != null) {
@@ -1905,9 +1933,16 @@ class MusicService : MediaLibraryService(),
         if (conceptId != null) conceptStreams.remove(conceptId)
         val detail = when {
             serverResolveError?.reason in setOf("missing_metadata", "identity") -> "请返回音乐服务器曲库重新选择这首歌。"
-            serverResolveError != null || (serverTrack && invalidResponse?.responseCode in setOf(401, 403)) ->
+            serverResolveError != null || serverStreamError?.httpCode in setOf(401, 403) ||
+                serverStreamError?.subsonicCode in setOf(40, 41, 42, 43, 44, 45, 50) ->
                 "请在设置中检查音乐服务器地址、账号和权限。"
-            serverTrack && invalidResponse?.responseCode == 404 -> "服务器上找不到这首歌，请刷新曲库后重试。"
+            serverStreamError?.subsonicCode == 70 -> "服务器上找不到这首歌，请刷新曲库后重试。"
+            serverStreamError?.httpCode == 404 -> "服务器的播放地址不存在，请检查音乐服务器地址和代理配置。"
+            serverStreamError?.failure == ServerStreamFailure.HTML ->
+                "服务器返回了网页而不是音频，请检查服务器地址和反向代理。"
+            serverStreamError?.subsonicCode != null -> "音乐服务器拒绝了播放请求（错误码 ${serverStreamError.subsonicCode}）。"
+            serverStreamError?.failure == ServerStreamFailure.HTTP -> "音乐服务器取流失败（HTTP ${serverStreamError.httpCode}）。"
+            serverStreamError != null -> "服务器返回了非音频响应，请检查服务器连接和代理配置。"
             serverTrack -> "请检查音乐服务器连接，或重新播放这首歌。"
             resolveError?.timedOut == true -> "音源取流超时，请稍后重试。"
             resolveError?.unsupportedSource == true -> "当前音源脚本不支持这个平台，请更换或更新音源后重试。"

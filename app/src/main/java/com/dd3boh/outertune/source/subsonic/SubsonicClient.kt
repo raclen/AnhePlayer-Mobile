@@ -81,6 +81,25 @@ class SubsonicClient(val account: SubsonicServerAccount) {
         )
     }
 
+    /** 仅按歌曲维度搜索并支持偏移分页，供统一搜索列表翻页使用。 */
+    suspend fun searchSongs(
+        query: String,
+        songCount: Int = DEFAULT_SEARCH_SONG_COUNT,
+        songOffset: Int = 0,
+    ): List<MediaMetadata> {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) return emptyList()
+        val params = listOf(
+            "query" to keyword,
+            "songCount" to songCount.coerceIn(1, MAX_SEARCH_SONG_COUNT).toString(),
+            "songOffset" to songOffset.coerceAtLeast(0).toString(),
+            "albumCount" to "0",
+            "artistCount" to "0",
+        )
+        val payload = searchResultPayload(params)
+        return parseSongs(payload.objects("song")).songs
+    }
+
     /** 获取有限数量的专辑列表，默认按名称排序。 */
     suspend fun albums(): List<SubsonicAlbum> =
         loadAlbums(type = "alphabeticalByName", size = DEFAULT_ALBUM_LIMIT, offset = 0)
@@ -251,7 +270,8 @@ class SubsonicClient(val account: SubsonicServerAccount) {
         return authenticatedUrl(
             endpoint = "stream",
             params = listOf("id" to safeId, "format" to "raw"),
-            includeJson = false,
+            // f 只决定协议错误的响应格式，不改变原始音频格式。
+            includeJson = true,
         )
     }
 
@@ -655,6 +675,7 @@ class SubsonicClient(val account: SubsonicServerAccount) {
         const val USER_AGENT = "AnhePlayer-Mobile"
         const val DEFAULT_API_VERSION = "1.16.1"
         const val DEFAULT_SEARCH_SONG_COUNT = 30
+        const val MAX_SEARCH_SONG_COUNT = 100
         const val DEFAULT_SEARCH_ALBUM_COUNT = 20
         const val DEFAULT_SEARCH_ARTIST_COUNT = 20
         const val DEFAULT_ALBUM_LIMIT = 200

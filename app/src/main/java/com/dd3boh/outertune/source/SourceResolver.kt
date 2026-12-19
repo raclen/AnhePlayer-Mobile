@@ -16,19 +16,21 @@ object SourceResolver {
     suspend fun resolve(song: MediaMetadata): String = resolve(song, null)
 
     internal suspend fun resolve(song: MediaMetadata, sourceItem: LxSourceItem?): String = when {
-        SourceCapabilities.isSubsonicMediaId(song.id) || SourceCapabilities.isSubsonic(song.source) -> {
-            if (!SourceCapabilities.matchesSubsonicIdentity(song)) throw ServerPlaybackResolutionException("identity")
-            try {
-                subsonicClient(song).streamUrl(requireServerSongId(song))
-            } catch (_: IllegalArgumentException) {
-                throw ServerPlaybackResolutionException("address")
-            } catch (_: IllegalStateException) {
-                throw ServerPlaybackResolutionException("configuration")
-            }
-        }
+        SourceCapabilities.isSubsonicMediaId(song.id) || SourceCapabilities.isSubsonic(song.source) -> resolveServerStream(song)
         SourceCapabilities.isConcept(song.source) -> KugouConcept.resolveStream(song).urls.first()
         SourceCapabilities.isLx(song.source) -> resolveLxForPlayback(song, sourceItem)
         else -> error("歌曲没有可用的在线来源")
+    }
+
+    internal fun resolveServerStream(song: MediaMetadata): String {
+        if (!SourceCapabilities.matchesSubsonicIdentity(song)) throw ServerPlaybackResolutionException("identity")
+        return try {
+            subsonicClient(song).streamUrl(requireServerSongId(song))
+        } catch (_: IllegalArgumentException) {
+            throw ServerPlaybackResolutionException("address")
+        } catch (_: IllegalStateException) {
+            throw ServerPlaybackResolutionException("configuration")
+        }
     }
 
     private fun subsonicClient(song: MediaMetadata): com.dd3boh.outertune.source.subsonic.SubsonicClient {

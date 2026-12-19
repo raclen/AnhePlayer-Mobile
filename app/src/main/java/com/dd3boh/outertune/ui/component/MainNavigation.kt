@@ -43,7 +43,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
@@ -396,8 +395,6 @@ fun SaltPushNavigationDrawer(
 @Composable
 fun MainNavigationDrawer(
     currentRoute: String?,
-    currentServerId: String? = null,
-    serverEntries: List<Pair<String, String>> = emptyList(),
     onNavigate: (String) -> Unit,
     drawerState: SaltPushDrawerState,
     hasUnreadUpdate: Boolean = false,
@@ -503,7 +500,7 @@ fun MainNavigationDrawer(
 
     // 当切换到属于分组的路由时自动确保对应分组展开
     LaunchedEffect(currentRoute) {
-        if (currentRoute == "music_server/{serverId}" || onlineItems.any { it.isSelected(currentRoute) }) {
+        if (onlineItems.any { it.isSelected(currentRoute) }) {
             drawerState.onlineExpanded = true
         }
         if (localItems.any { it.isSelected(currentRoute) }) {
@@ -610,18 +607,6 @@ fun MainNavigationDrawer(
                                 compact = compact,
                                 onClick = { onNavigate(item.route) }
                             )
-                        }
-                        if (serverEntries.isNotEmpty()) {
-                            HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
-                            serverEntries.forEach { (serverId, serverName) ->
-                                DrawerNavRow(
-                                    title = serverName,
-                                    icon = Icons.Rounded.Dns,
-                                    selected = currentRoute == "music_server/{serverId}" && currentServerId == serverId,
-                                    compact = compact,
-                                    onClick = { onNavigate("music_server/$serverId") },
-                                )
-                            }
                         }
                     }
                 }
@@ -924,7 +909,6 @@ private fun DrawerDockTile(
 @Composable
 fun MainNavigationTopBar(
     currentRoute: String?,
-    currentServerTitle: String? = null,
     onOpenDrawer: () -> Unit,
     onSearch: () -> Unit,
     scrollBehavior: TopAppBarScrollBehavior,
@@ -941,7 +925,6 @@ fun MainNavigationTopBar(
         Screens.QqMusic.route -> stringResource(R.string.qq_music_zone)
         Screens.Qishui.route -> stringResource(R.string.qishui_music_zone)
         Screens.Settings.route -> stringResource(R.string.settings)
-        "music_server/{serverId}" -> currentServerTitle?.takeIf(String::isNotBlank) ?: "音乐服务器"
         "settings/about" -> stringResource(R.string.about)
         else -> return
     }

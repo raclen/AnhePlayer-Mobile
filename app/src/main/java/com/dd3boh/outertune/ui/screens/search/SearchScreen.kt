@@ -26,6 +26,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,7 +50,8 @@ import androidx.navigation.NavController
 import com.dd3boh.outertune.LocalDatabase
 import com.dd3boh.outertune.constants.PauseSearchHistoryKey
 import com.dd3boh.outertune.db.entities.SearchHistory
-import com.dd3boh.outertune.source.lx.LxSearchSource
+import com.dd3boh.outertune.source.SearchPlatform
+import com.dd3boh.outertune.source.subsonic.SubsonicServerStore
 import com.dd3boh.outertune.ui.component.button.IconButton
 import com.dd3boh.outertune.ui.screens.online.SaltZonePillChip
 import com.dd3boh.outertune.ui.theme.AppShapes
@@ -72,9 +74,19 @@ fun SearchScreen(navController: NavController, entry: NavBackStackEntry) {
     val database = LocalDatabase.current
     val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
+    val serverStore = remember(context) { SubsonicServerStore.get(context) }
+    val servers by serverStore.servers.collectAsState()
+    val platforms = remember(servers) { SearchPlatform.entries(servers) }
     var query by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(routeQuery)) }
-    var source by rememberSaveable {
-        mutableStateOf(LxSearchSource.entries.firstOrNull { it.sourceId == routeSource } ?: LxSearchSource.KUWO)
+    var platformId by rememberSaveable(routeSource) {
+        mutableStateOf(
+            SearchPlatform.fromId(routeSource, servers)?.platformId
+                ?: platforms.firstOrNull()?.platformId
+                ?: SearchPlatform.KUWO.platformId,
+        )
+    }
+    val platform = remember(platformId, platforms) {
+        platforms.firstOrNull { it.platformId == platformId } ?: SearchPlatform.KUWO
     }
     var searchType by rememberSaveable {
         mutableStateOf(if (routeType == "playlists") OnlineSearchType.PLAYLISTS else OnlineSearchType.SONGS)
@@ -85,12 +97,17 @@ fun SearchScreen(navController: NavController, entry: NavBackStackEntry) {
         if (resultPage && query.text != routeQuery) query = TextFieldValue(routeQuery, TextRange(routeQuery.length))
         if (!resultPage) focusRequester.requestFocus()
     }
+    LaunchedEffect(platforms) {
+        if (platforms.none { it.platformId == platformId }) {
+            platformId = platforms.firstOrNull()?.platformId ?: SearchPlatform.KUWO.platformId
+        }
+    }
 
     fun submit(value: String = query.text) {
         val keyword = value.trim()
         if (keyword.isEmpty()) return
         focusManager.clearFocus()
-        navController.navigate(songSearchRoute(keyword, source.sourceId, searchType == OnlineSearchType.PLAYLISTS)) {
+        navController.navigate(songSearchRoute(keyword, platform.platformId, searchType == OnlineSearchType.PLAYLISTS)) {
             popUpTo("search") { inclusive = false }
             launchSingleTop = true
         }
@@ -119,10 +136,10 @@ fun SearchScreen(navController: NavController, entry: NavBackStackEntry) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 SearchPlatformTabBar(
-                    sources = LxSearchSource.entries,
-                    selectedSource = source,
+                    platforms = platforms,
+                    selectedPlatform = platform,
                     playlistsMode = searchType == OnlineSearchType.PLAYLISTS,
-                    onSelectSource = { source = it },
+                    onSelectPlatform = { platformId = it.platformId },
                 )
                 SearchTypePicker(searchType) { searchType = it }
             }
@@ -137,8 +154,9 @@ fun SearchScreen(navController: NavController, entry: NavBackStackEntry) {
             Box(Modifier.weight(1f).fillMaxWidth().zIndex(1f)) {
                 OnlineSearchResult(
                     navController,
+                    platforms = platforms,
                     onTypeChange = { searchType = it },
-                    onSourceChange = { source = it },
+                    onSourceChange = { platformId = it.platformId },
                 )
             }
         }

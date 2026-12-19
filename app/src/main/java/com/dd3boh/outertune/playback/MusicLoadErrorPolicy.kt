@@ -6,18 +6,26 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo
 import com.dd3boh.outertune.source.PlaybackUrlResolutionException
 import com.dd3boh.outertune.source.SourceCapabilities
+import com.dd3boh.outertune.source.ServerPlaybackResolutionException
+import com.dd3boh.outertune.source.subsonic.ServerStreamException
 import com.dd3boh.wma.WmaException
 
-/** 只拦截明确的普通洛雪取流失败；不要让底层重复耗尽取流预算或反复访问已失效的地址。 */
+/** 直连和洛雪各自处理取流失败，不让底层反复打开已知无效的响应。 */
 internal class MusicLoadErrorPolicy : DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorInfo): Long {
         val error = loadErrorInfo.exception
+        val serverError = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<ServerStreamException>().firstOrNull()
+        if (serverError != null) return serverStreamRetryDelay(serverError, loadErrorInfo.errorCount)
+        if (error is ServerPlaybackResolutionException) return C.TIME_UNSET
         if (error is WmaException || error is PlaybackUrlResolutionException || error is InvalidResponseCodeException &&
             isRecoverableLxHttpFailure(error.responseCode, error.dataSpec.key)
         ) return C.TIME_UNSET
         return super.getRetryDelayMsFor(loadErrorInfo)
     }
 }
+
+internal fun serverStreamRetryDelay(error: ServerStreamException, errorCount: Int): Long =
+    if (errorCount == 1 && error.canRetry) 0L else C.TIME_UNSET
 
 internal fun isExpiredLxLink(status: Int, mediaId: String?): Boolean =
     (status == 401 || status == 403 || status == 404 || status == 410) &&

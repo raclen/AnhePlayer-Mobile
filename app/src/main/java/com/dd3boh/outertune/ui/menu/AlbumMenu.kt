@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
-import androidx.compose.material.icons.rounded.LibraryAdd
-import androidx.compose.material.icons.rounded.LibraryAddCheck
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Icon
@@ -50,7 +48,6 @@ import com.dd3boh.outertune.ui.theme.SaltGroupedCard
 import com.dd3boh.outertune.utils.getDownloadState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import java.time.LocalDateTime
 
 @Composable
 fun AlbumMenu(
@@ -69,10 +66,6 @@ fun AlbumMenu(
     var songs by remember {
         mutableStateOf(emptyList<Song>())
     }
-    val allInLibrary = remember(songs) {
-        songs.all { it.song.inLibrary != null }
-    }
-
 //    TODO: for when local albums are a thing
 //    val allLocal by remember(songs) { // if only local songs in this selection
 //        mutableStateOf(songs.isNotEmpty() && songs.all { it.song.isLocal })
@@ -128,29 +121,6 @@ fun AlbumMenu(
             title = R.string.add_to_playlist
         ) {
             showChoosePlaylistDialog = true
-        }
-        if (allInLibrary) {
-            action(
-                icon = Icons.Rounded.LibraryAddCheck,
-                title = R.string.remove_all_from_library
-            ) {
-                database.transaction {
-                    songs.forEach {
-                        toggleInLibrary(it.id, null)
-                    }
-                }
-            }
-        } else {
-            action(
-                icon = Icons.Rounded.LibraryAdd,
-                title = R.string.add_all_to_library
-            ) {
-                database.transaction {
-                    songs.forEach {
-                        toggleInLibrary(it.id, LocalDateTime.now())
-                    }
-                }
-            }
         }
         if (songs.any { com.dd3boh.outertune.source.SourceCapabilities.canDownload(it.song.source, it.song.isLocal) }) {
             removeDownloadsAction(

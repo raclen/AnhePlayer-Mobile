@@ -27,8 +27,6 @@ import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Route
-import androidx.compose.material.icons.rounded.LibraryAdd
-import androidx.compose.material.icons.rounded.LibraryAddCheck
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MoreTime
@@ -374,32 +372,6 @@ fun PlayerMenu(
                     },
                     onRemoveDownload = { downloadUtil.delete(mediaMetadata.id) },
                 )
-            }
-        }
-        if (librarySong?.song?.inLibrary != null && !librarySong!!.song.isLocal) {
-            add { itemModifier ->
-                PlayerMenuAction(
-                    icon = Icons.Rounded.LibraryAddCheck,
-                    title = R.string.remove_from_library,
-                    modifier = itemModifier,
-                    compact = isWideLandscape,
-                ) {
-                    database.query { toggleInLibrary(mediaMetadata.id, null) }
-                }
-            }
-        } else if (!mediaMetadata.isLocal) {
-            add { itemModifier ->
-                PlayerMenuAction(
-                    icon = Icons.Rounded.LibraryAdd,
-                    title = R.string.add_to_library,
-                    modifier = itemModifier,
-                    compact = isWideLandscape,
-                ) {
-                    database.transaction {
-                        insert(mediaMetadata)
-                        toggleInLibrary(mediaMetadata.id, LocalDateTime.now())
-                    }
-                }
             }
         }
         if (browseArtists.isNotEmpty()) {

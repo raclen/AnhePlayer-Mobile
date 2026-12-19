@@ -204,7 +204,6 @@ import com.dd3boh.outertune.ui.screens.online.ToplistScreen
 import com.dd3boh.outertune.ui.screens.playlist.AutoPlaylistScreen
 import com.dd3boh.outertune.ui.screens.playlist.LocalPlaylistScreen
 import com.dd3boh.outertune.ui.screens.search.SearchScreen
-import com.dd3boh.outertune.ui.screens.subsonic.SubsonicLibraryScreen
 import com.dd3boh.outertune.ui.screens.settings.AboutScreen
 import com.dd3boh.outertune.ui.screens.settings.AppearanceSettings
 import com.dd3boh.outertune.ui.screens.settings.AttributionScreen
@@ -597,10 +596,6 @@ class MainActivity : ComponentActivity() {
                 val navController = rememberNavController()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
                 val subsonicServerStore = remember { SubsonicServerStore.get(this@MainActivity) }
-                val subsonicServers by subsonicServerStore.servers.collectAsState()
-                val subsonicServerEntries = remember(subsonicServers) {
-                    subsonicServers.map { it.id to it.name }
-                }
                 val showQqZone = rememberPreference(ShowQqZoneKey, StartupPage.QQ.visibleByDefault)
                 val showQishuiZone = StartupPage.QISHUI.isVisible(
                     rememberPreference(ShowQishuiZoneKey, StartupPage.QISHUI.visibleByDefault).value,
@@ -844,17 +839,6 @@ class MainActivity : ComponentActivity() {
                                     }
                                     composable(Screens.Download.route) {
                                         DownloadScreen(navController)
-                                    }
-                                    composable(
-                                        route = "music_server/{serverId}",
-                                        arguments = listOf(navArgument("serverId") { type = NavType.StringType }),
-                                    ) { entry ->
-                                        SubsonicLibraryScreen(
-                                            navController = navController,
-                                            scrollBehavior = scrollBehavior,
-                                            serverId = entry.arguments?.getString("serverId").orEmpty(),
-                                            serverStore = subsonicServerStore,
-                                        )
                                     }
                                     composable(Screens.Kugou.route) {
                                         com.dd3boh.outertune.ui.screens.kugou.KugouHomeScreen(navController, scrollBehavior)
@@ -1320,35 +1304,19 @@ class MainActivity : ComponentActivity() {
                                 drawerContent = {
                                     MainNavigationDrawer(
                                         currentRoute = navBackStackEntry?.destination?.route,
-                                        currentServerId = navBackStackEntry?.arguments?.getString("serverId"),
-                                        serverEntries = subsonicServerEntries,
                                         drawerState = drawerState,
                                         hasUnreadUpdate = appUpdateState.hasUnreadUpdate,
                                         onNavigate = { route ->
                                             if (playerBottomSheetState.isExpanded) {
                                                 playerBottomSheetState.collapseSoft()
                                             }
-                                            val isMusicServerRoute = route.startsWith("music_server/")
-                                            val currentRouteIsMusicServer = navBackStackEntry?.destination?.route == "music_server/{serverId}"
-                                            val isSameRoute = if (isMusicServerRoute) {
-                                                currentRouteIsMusicServer &&
-                                                    navBackStackEntry?.arguments?.getString("serverId") == route.removePrefix("music_server/")
-                                            } else {
-                                                navBackStackEntry?.destination?.route == route
-                                            }
-                                            if (isSameRoute) {
+                                            if (navBackStackEntry?.destination?.route == route) {
                                                 navBackStackEntry?.savedStateHandle?.set("scrollToTop", true)
                                             } else {
                                                 navController.navigate(route) {
-                                                    val root = navController.graph.startDestinationId
-                                                    if (runCatching { navController.getBackStackEntry(root) }.isSuccess) {
-                                                        // 参数化服务器路由共用同一个 destination，不能恢复上一台服务器的保存状态。
-                                                        popUpTo(root) { saveState = !currentRouteIsMusicServer }
-                                                    } else {
-                                                        popUpTo(Screens.Songs.route) { saveState = !currentRouteIsMusicServer }
-                                                    }
+                                                    popUpTo(navController.graph.startDestinationId) { saveState = true }
                                                     launchSingleTop = true
-                                                    restoreState = !isMusicServerRoute
+                                                    restoreState = true
                                                 }
                                             }
                                             haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
@@ -1373,8 +1341,6 @@ class MainActivity : ComponentActivity() {
                                     }
                                     MainNavigationTopBar(
                                         currentRoute = navBackStackEntry?.destination?.route,
-                                        currentServerTitle = navBackStackEntry?.arguments?.getString("serverId")
-                                            ?.let { id -> subsonicServers.firstOrNull { it.id == id }?.name },
                                         onOpenDrawer = {
                                             if (playerBottomSheetState.isExpanded) {
                                                 playerBottomSheetState.collapseSoft()

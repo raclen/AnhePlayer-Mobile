@@ -30,6 +30,7 @@ import com.dd3boh.outertune.lyrics.PlayerLyrics
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.Queue
+import com.dd3boh.outertune.source.SourceCapabilities
 import com.dd3boh.outertune.source.lx.LxTrackMatcher
 import com.dd3boh.outertune.utils.LocalArtworkHelper
 import com.dd3boh.outertune.utils.OfflineMediaAssetStore
@@ -580,9 +581,11 @@ class PlayerConnection(
     }
 
     override fun onPlayerErrorChanged(playbackError: PlaybackException?) {
-        if (playbackError != null) {
+        if (playbackError != null && !SourceCapabilities.isSubsonicMediaId(player.currentMediaItem?.mediaId) &&
+            !SourceCapabilities.isSubsonic(player.currentMetadata?.source)) {
             reportException(playbackError)
         }
+        // 音乐服务器由播放服务统一记录脱敏错误，避免多个界面连接重复上报底层堆栈。
         error.value = playbackError
     }
 
