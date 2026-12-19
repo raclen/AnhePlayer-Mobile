@@ -334,6 +334,13 @@ fun PlayerMenu(
     val isWideLandscape = configuration.screenWidthDp >= 600 &&
         configuration.screenWidthDp > configuration.screenHeightDp
 
+    // 音乐标签编辑仅适用于本地音乐，其他来源不在播放菜单展示。
+    val localTagEditorPath = if (mediaMetadata.isLocal) {
+        (librarySong?.song?.localPath ?: mediaMetadata.localPath)?.takeIf(String::isNotBlank)
+    } else {
+        null
+    }
+
     val actionEntries = buildList<@Composable (Modifier) -> Unit> {
         add { itemModifier ->
             PlayerMenuAction(
@@ -440,15 +447,16 @@ fun PlayerMenu(
                 showLyrics = !showLyrics
             }
         }
-        add { itemModifier ->
-            PlayerMenuAction(
-                icon = Icons.Rounded.LibraryMusic,
-                title = R.string.music_tag_editor,
-                modifier = itemModifier,
-                compact = isWideLandscape,
-            ) {
-                val tagPath = librarySong?.song?.localPath ?: mediaMetadata.localPath
-                menuState.openTagEditor(mediaMetadata.copy(localPath = tagPath))
+        if (localTagEditorPath != null) {
+            add { itemModifier ->
+                PlayerMenuAction(
+                    icon = Icons.Rounded.LibraryMusic,
+                    title = R.string.music_tag_editor,
+                    modifier = itemModifier,
+                    compact = isWideLandscape,
+                ) {
+                    menuState.openTagEditor(mediaMetadata.copy(localPath = localTagEditorPath))
+                }
             }
         }
         add { itemModifier ->

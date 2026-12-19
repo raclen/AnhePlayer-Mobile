@@ -49,6 +49,7 @@ import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.source.SourceCapabilities
 import com.dd3boh.outertune.source.subsonic.SubsonicAlbum
 import com.dd3boh.outertune.source.subsonic.SubsonicArtist
+import com.dd3boh.outertune.source.subsonic.SubsonicArtwork
 import com.dd3boh.outertune.source.subsonic.SubsonicClient
 import com.dd3boh.outertune.source.subsonic.SubsonicPlaylist
 import com.dd3boh.outertune.source.subsonic.SubsonicServerStore
@@ -253,12 +254,11 @@ fun SubsonicLibraryScreen(
                         Text("播放全部 · ${songs.size} 首")
                     }
                 }
-                itemsIndexed(songs, key = { _, song -> song.id }) { index, song ->
+                itemsIndexed(songs) { index, song ->
                     val downloaded by downloads.getDownload(song.id).collectAsState(initial = null)
                     val isFavorite = song.liked
                     MediaMetadataListItem(
-                        // 封面认证参数只在界面请求时临时生成，不进入歌曲、队列或数据库。
-                        mediaMetadata = song.copy(thumbnailUrl = client?.coverArtUrl(song.sourceId)),
+                        mediaMetadata = song,
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { play(songs, index, detailRequest?.title ?: "${server?.name.orEmpty()} · ${section.title}") },
@@ -301,7 +301,7 @@ fun SubsonicLibraryScreen(
                         title = album.title,
                         subtitle = listOfNotNull(album.artist, album.year?.toString(), album.songCount.takeIf { it > 0 }?.let { "$it 首" })
                             .joinToString(" · "),
-                        artwork = client?.coverArtUrl(album.coverArt),
+                        artwork = SubsonicArtwork.reference(serverId, album.coverArt),
                         onClick = { detailRequest = SubsonicDetailRequest("album", album.id, album.title) },
                     )
                 }
@@ -311,7 +311,7 @@ fun SubsonicLibraryScreen(
                     SubsonicBrowseRow(
                         title = artist.name,
                         subtitle = artist.albumCount.takeIf { it > 0 }?.let { "$it 张专辑" }.orEmpty(),
-                        artwork = client?.coverArtUrl(artist.coverArt),
+                        artwork = SubsonicArtwork.reference(serverId, artist.coverArt),
                         onClick = { detailRequest = SubsonicDetailRequest("artist", artist.id, artist.name) },
                     )
                 }
@@ -321,7 +321,7 @@ fun SubsonicLibraryScreen(
                     SubsonicBrowseRow(
                         title = playlist.name,
                         subtitle = playlist.songCount.takeIf { it > 0 }?.let { "$it 首" }.orEmpty(),
-                        artwork = client?.coverArtUrl(playlist.coverArt),
+                        artwork = SubsonicArtwork.reference(serverId, playlist.coverArt),
                         onClick = { detailRequest = SubsonicDetailRequest("playlist", playlist.id, playlist.name) },
                     )
                 }

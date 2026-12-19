@@ -24,6 +24,7 @@ import com.dd3boh.outertune.extensions.move
 import com.dd3boh.outertune.extensions.toMediaItem
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.models.MultiQueueObject
+import com.dd3boh.outertune.source.SourceCapabilities
 import com.dd3boh.outertune.utils.dataStore
 import com.dd3boh.outertune.utils.get
 import kotlinx.collections.immutable.toImmutableList
@@ -654,8 +655,12 @@ class QueueBoard(
          * current playing == jump target, do seamlessly
          */
         // 同一首歌出现多次时，仅凭歌曲 ID 无法确认播放器正在播的是选中的条目。
-        val seamlessSupported = current === selected ||
-            (current?.id == selected.id && mediaItems.none { it !== selected && it.id == selected.id })
+        // 按歌曲 ID 复用原生条目时，不能继续使用旧版条目中缺失的服务器封面或过时的来源参数。
+        val refreshedServerMetadata = SourceCapabilities.isSubsonic(selected.source) &&
+            (current?.source != selected.source || current?.sourceId != selected.sourceId ||
+                (selected.thumbnailUrl != null && current?.thumbnailUrl != selected.thumbnailUrl))
+        val seamlessSupported = !refreshedServerMetadata && (current === selected ||
+            (current?.id == selected.id && mediaItems.none { it !== selected && it.id == selected.id }))
         if (seamlessSupported) {
             Log.d(TAG, "Trying seamless queue switch. Is first song?: ${queuePos == 0}")
             val playerIndex = player.player.currentMediaItemIndex

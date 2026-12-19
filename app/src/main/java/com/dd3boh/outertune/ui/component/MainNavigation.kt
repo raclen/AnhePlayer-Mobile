@@ -623,13 +623,6 @@ fun MainNavigationDrawer(
                                 )
                             }
                         }
-                        DrawerNavRow(
-                            title = if (serverEntries.isEmpty()) "添加音乐服务器" else "管理音乐服务器",
-                            icon = Icons.Rounded.Dns,
-                            selected = currentRoute == "settings/subsonic",
-                            compact = compact,
-                            onClick = { onNavigate("settings/subsonic") },
-                        )
                     }
                 }
             }

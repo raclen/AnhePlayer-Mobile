@@ -16,9 +16,18 @@ object SourceResolver {
     suspend fun resolve(song: MediaMetadata): String = resolve(song, null)
 
     internal suspend fun resolve(song: MediaMetadata, sourceItem: LxSourceItem?): String = when {
+        SourceCapabilities.isSubsonicMediaId(song.id) || SourceCapabilities.isSubsonic(song.source) -> {
+            if (!SourceCapabilities.matchesSubsonicIdentity(song)) throw ServerPlaybackResolutionException("identity")
+            try {
+                subsonicClient(song).streamUrl(requireServerSongId(song))
+            } catch (_: IllegalArgumentException) {
+                throw ServerPlaybackResolutionException("address")
+            } catch (_: IllegalStateException) {
+                throw ServerPlaybackResolutionException("configuration")
+            }
+        }
         SourceCapabilities.isConcept(song.source) -> KugouConcept.resolveStream(song).urls.first()
         SourceCapabilities.isLx(song.source) -> resolveLxForPlayback(song, sourceItem)
-        SourceCapabilities.isSubsonic(song.source) -> subsonicClient(song).streamUrl(requireServerSongId(song))
         else -> error("歌曲没有可用的在线来源")
     }
 
@@ -67,6 +76,8 @@ object SourceResolver {
         else -> null
     }
 }
+
+internal class ServerPlaybackResolutionException(val reason: String) : IOException()
 
 internal class PlaybackUrlResolutionException(
     val timedOut: Boolean,

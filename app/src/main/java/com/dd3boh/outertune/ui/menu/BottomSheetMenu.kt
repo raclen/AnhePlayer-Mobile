@@ -68,6 +68,8 @@ class MenuState @OptIn(ExperimentalMaterial3Api::class) constructor(
         private set
 
     fun openTagEditor(metadata: MediaMetadata) {
+        // 音乐标签编辑仅适用于本地音乐，非本地来源直接忽略。
+        if (!metadata.isLocal || metadata.localPath.isNullOrBlank()) return
         tagEditorTarget = metadata
         dismiss()
     }
@@ -110,7 +112,7 @@ fun BottomSheetMenu(
 ) {
     val focusManager = LocalFocusManager.current
 
-    state.tagEditorTarget?.let { target ->
+    state.tagEditorTarget?.takeIf { it.isLocal && !it.localPath.isNullOrBlank() }?.let { target ->
         MusicTagEditorHost(
             mediaMetadata = target,
             onDismiss = state::closeTagEditor,

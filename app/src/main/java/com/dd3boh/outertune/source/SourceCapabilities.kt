@@ -13,6 +13,12 @@ object SourceCapabilities {
         source.removePrefix(SUBSONIC_SOURCE_PREFIX).isNotBlank()
     fun subsonicServerId(source: String?): String? =
         source?.takeIf(::isSubsonic)?.removePrefix(SUBSONIC_SOURCE_PREFIX)
+    internal fun isSubsonicMediaId(mediaId: String?): Boolean =
+        mediaId?.startsWith(SUBSONIC_SOURCE_PREFIX) == true
+
+    internal fun matchesSubsonicIdentity(song: MediaMetadata): Boolean =
+        isSubsonic(song.source) && !song.isLocal && !song.sourceId.isNullOrBlank() &&
+            song.id == "${song.source}:${song.sourceId}"
     fun canDownload(source: String?, isLocal: Boolean = false): Boolean =
         !isLocal && (isLx(source) || isSubsonic(source))
     fun canDownload(song: MediaMetadata): Boolean = !song.id.startsWith(KUGOU_CONCEPT_ID_PREFIX) && canDownload(song.source, song.isLocal)

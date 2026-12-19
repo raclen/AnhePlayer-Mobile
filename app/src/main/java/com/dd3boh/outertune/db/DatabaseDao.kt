@@ -33,6 +33,8 @@ import com.dd3boh.outertune.db.entities.SongGenreMap
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.models.MultiQueueObject
 import com.dd3boh.outertune.models.toMediaMetadata
+import com.dd3boh.outertune.source.SourceCapabilities
+import com.dd3boh.outertune.source.subsonic.SubsonicArtwork
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -114,9 +116,25 @@ interface DatabaseDao : SongsDao, AlbumsDao, ArtistsDao, PlaylistsDao, QueueDao 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     fun insert(map: RelatedSongMap)
 
+    @Query("""
+        UPDATE song SET thumbnailUrl = :reference
+        WHERE id = :id AND source = :source AND sourceId = :sourceId AND isLocal = 0
+            AND (thumbnailUrl IS NULL OR thumbnailUrl = '')
+    """)
+    fun fillMissingServerArtwork(id: String, source: String?, sourceId: String?, reference: String)
+
     @Transaction
     fun insert(mediaMetadata: MediaMetadata, block: (SongEntity) -> SongEntity = { it }) {
-        if (insert(mediaMetadata.toSongEntity().let(block)) == -1L) return
+        val entity = mediaMetadata.toSongEntity().let(block)
+        if (insert(entity) == -1L) {
+            // 重新打开曲库时补齐旧记录的封面，不覆盖已有封面、收藏或下载信息。
+            val reference = entity.thumbnailUrl ?: return
+            val serverId = SourceCapabilities.subsonicServerId(entity.source) ?: return
+            if (SubsonicArtwork.parse(reference)?.serverId == serverId && SourceCapabilities.matchesSubsonicIdentity(mediaMetadata)) {
+                fillMissingServerArtwork(entity.id, entity.source, entity.sourceId, reference)
+            }
+            return
+        }
         mediaMetadata.artists.forEachIndexed { index, artist ->
             val artistId = artist.id ?: artistByName(artist.name)?.id ?: ArtistEntity.generateArtistId()
             insert( // TODO: use upsert???

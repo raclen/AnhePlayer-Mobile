@@ -261,13 +261,18 @@ class SubsonicClient(val account: SubsonicServerAccount) {
         return authenticatedUrl("download", listOf("id" to safeId), includeJson = false)
     }
 
-    /** 生成带认证参数的封面地址；id 为空时返回 null。返回值不要写入日志。 */
-    fun coverArtUrl(id: String?): String? {
-        val safeId = id?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        if (safeId.startsWith("http://", ignoreCase = true) ||
-            safeId.startsWith("https://", ignoreCase = true)
-        ) return safeId
-        return authenticatedUrl("getCoverArt", listOf("id" to safeId), includeJson = false)
+    /** 只有真正加载图片时才生成认证地址，且不把它交给图片缓存或错误报告。 */
+    internal suspend fun coverArtBytes(id: String): ByteArray {
+        val request = Request.Builder()
+            .url(authenticatedUrl("getCoverArt", listOf("id" to id), includeJson = false))
+            .header("User-Agent", USER_AGENT)
+            .build()
+        return executeRequest(request) { response ->
+            if (!response.isSuccessful) throw IOException("音乐服务器封面请求失败（HTTP ${response.code}）")
+            val source = response.body.source()
+            if (source.request(MAX_COVER_BYTES + 1L)) throw IOException("音乐服务器封面过大")
+            source.readByteArray()
+        }
     }
 
     private suspend fun loadAlbums(type: String, size: Int, offset: Int): List<SubsonicAlbum> {
@@ -435,8 +440,7 @@ class SubsonicClient(val account: SubsonicServerAccount) {
             title = item.text("title")?.takeIf { it.isNotBlank() } ?: "未知歌曲",
             artists = artists,
             duration = item.int("duration")?.coerceAtLeast(0) ?: 0,
-            // 不把带认证参数的封面 URL 写入 MediaMetadata、队列或数据库；界面需要时按需生成。
-            thumbnailUrl = null,
+            thumbnailUrl = SubsonicArtwork.reference(account.id, coverArtId),
             trackNumber = item.int("track")?.takeIf { it > 0 },
             discNumber = item.int("discNumber")?.takeIf { it > 0 },
             album = album,
@@ -530,7 +534,16 @@ class SubsonicClient(val account: SubsonicServerAccount) {
             .header("User-Agent", USER_AGENT)
             .get()
             .build()
-        return parseEnvelope(executeRequest(request))
+        return parseEnvelope(executeRequest(request) { response ->
+            val source = response.body.source()
+            if (source.request(MAX_RESPONSE_BYTES + 1L)) throw IOException("音乐服务器响应过大")
+            val rawBody = source.readUtf8()
+            if (!response.isSuccessful) {
+                parseFailure(rawBody)?.let { throw it }
+                throw IOException("音乐服务器请求失败（HTTP ${response.code}）")
+            }
+            rawBody
+        })
     }
 
     private fun appendCommonParameters(builder: HttpUrl.Builder, includeJson: Boolean) {
@@ -610,7 +623,7 @@ class SubsonicClient(val account: SubsonicServerAccount) {
         }
     }
 
-    private suspend fun executeRequest(request: Request): String = suspendCancellableCoroutine { continuation ->
+    private suspend fun <T> executeRequest(request: Request, read: (Response) -> T): T = suspendCancellableCoroutine { continuation ->
         val call = HTTP_CLIENT.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
@@ -621,20 +634,7 @@ class SubsonicClient(val account: SubsonicServerAccount) {
             }
 
             override fun onResponse(call: Call, response: Response) {
-                val outcome = runCatching {
-                    response.use { res ->
-                        val source = res.body.source()
-                        if (source.request(MAX_RESPONSE_BYTES + 1L)) {
-                            throw IOException("音乐服务器响应过大")
-                        }
-                        val rawBody = source.readUtf8()
-                        if (!res.isSuccessful) {
-                            parseFailure(rawBody)?.let { throw it }
-                            throw IOException("音乐服务器请求失败（HTTP ${res.code}）")
-                        }
-                        rawBody
-                    }
-                }
+                val outcome = runCatching { response.use(read) }
                 if (!continuation.isActive) return
                 outcome.fold(
                     onSuccess = { continuation.resume(it) },
@@ -661,6 +661,7 @@ class SubsonicClient(val account: SubsonicServerAccount) {
         const val MAX_ALBUM_PAGE_SIZE = 500
         const val MAX_ARTIST_ALBUMS = 40
         const val MAX_RESPONSE_BYTES = 8L * 1024L * 1024L
+        const val MAX_COVER_BYTES = 8L * 1024L * 1024L
         val LEGACY_FALLBACK_CODES = setOf(0, 70)
 
         val HTTP_CLIENT: OkHttpClient = OkHttpClient.Builder()

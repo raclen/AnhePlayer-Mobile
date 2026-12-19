@@ -46,6 +46,7 @@ import androidx.media3.common.Player.STATE_IDLE
 import androidx.media3.common.Timeline
 import androidx.media3.common.audio.SonicAudioProcessor
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource.HttpDataSourceException
 import androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
@@ -122,6 +123,7 @@ import com.dd3boh.outertune.extensions.collectLatest
 import com.dd3boh.outertune.extensions.currentMetadata
 import com.dd3boh.outertune.extensions.findNextMediaItemById
 import com.dd3boh.outertune.extensions.metadata
+import com.dd3boh.outertune.extensions.playbackTraceNumber
 import com.dd3boh.outertune.extensions.toMediaItem
 import com.dd3boh.outertune.extensions.setOffloadEnabled
 import com.dd3boh.outertune.lyrics.LyricsHelper
@@ -142,6 +144,7 @@ import com.dd3boh.outertune.playback.wma.WmaPlaybackDataSource
 import com.dd3boh.outertune.playback.wma.authorizedWmaDocument
 import com.dd3boh.outertune.playback.wma.isWmaName
 import com.dd3boh.outertune.source.PlaybackUrlResolutionException
+import com.dd3boh.outertune.source.ServerPlaybackResolutionException
 import com.dd3boh.outertune.source.SourceCapabilities
 import com.dd3boh.outertune.source.SourceResolver
 import com.dd3boh.outertune.source.lx.LxPlaybackFallbackResult
@@ -393,6 +396,8 @@ class MusicService : MediaLibraryService(),
         val source = currentSong?.source
         val platformName = when {
             isLocal -> "本地音乐"
+            SourceCapabilities.isSubsonic(source) || SourceCapabilities.isSubsonicMediaId(player.currentMediaItem?.mediaId) ->
+                PlaybackPlatform.MUSIC_SERVER.displayName
             com.dd3boh.outertune.source.SourceCapabilities.isConcept(source) -> "酷狗概念版"
             source == "kg" -> "酷狗音乐"
             source == "wy" -> "网易云音乐"
@@ -876,6 +881,13 @@ class MusicService : MediaLibraryService(),
                     )
                     val startOrder = if (queue.startShuffled) QueueStartOrder.RANDOM else QueueStartOrder.SELECTED
                     queueBoard.value.loadQueue(q, shouldResume, startOrder)
+                    val requested = items.getOrNull(initialStatus.mediaItemIndex)
+                    if (SourceCapabilities.isSubsonic(requested?.source)) {
+                        val active = player.currentMediaItem
+                        val selected = PlaybackPlatform.fromSource(active?.metadata?.source, active?.metadata?.isLocal == true)
+                        AppLogManager.i(TAG, "playback window=${active?.localConfiguration?.uri.playbackTraceNumber()} " +
+                            "stage=queue requested=MUSIC_SERVER selected=${selected.name} sameTrack=${active?.mediaId == requested?.id}")
+                    }
                     if (queue.startShuffled) player.shuffleModeEnabled = true
                 }
 
@@ -1060,14 +1072,24 @@ class MusicService : MediaLibraryService(),
                 wmaPlaybackCache,
             )
         }
-        return ResolvingDataSource.Factory(routingFactory) { dataSpec ->
+        val resolvingFactory = ResolvingDataSource.Factory(routingFactory) { dataSpec ->
             val mediaId = dataSpec.key ?: error("No media id")
 
-            var song = queueBoard.value.getCurrentQueue()?.findSong(dataSpec.key ?: "")
-            if (song == null) { // in the case of resumption, queueBoard may not be ready yet
-                song = runBlocking { database.song(dataSpec.key).first()?.toMediaMetadata() }
+            val queuedSong = queueBoard.value.getCurrentQueue()?.findSong(mediaId)
+            // 恢复播放时，QueueBoard 可能还没完成初始化。
+            val song = queuedSong ?: runBlocking { database.song(mediaId).first()?.toMediaMetadata() }
+            val serverTrack = SourceCapabilities.isSubsonicMediaId(mediaId) || SourceCapabilities.isSubsonic(song?.source)
+            fun logServerRoute(route: String) {
+                if (!serverTrack || dataSpec.position != 0L) return
+                val lookup = when {
+                    queuedSong != null -> "queue"
+                    song != null -> "database"
+                    else -> "missing"
+                }
+                AppLogManager.i(TAG, "playback window=${dataSpec.uri.playbackTraceNumber()} source=MUSIC_SERVER " +
+                    "stage=route lookup=$lookup route=$route")
             }
-            if (com.dd3boh.outertune.source.SourceCapabilities.isConcept(song?.source)) {
+            if (!serverTrack && SourceCapabilities.isConcept(song?.source)) {
                 val conceptSong = checkNotNull(song)
                 check(mediaId.startsWith(com.dd3boh.outertune.source.kugou.KUGOU_CONCEPT_ID_PREFIX)) { "概念版歌曲标识不正确" }
                 runBlocking(Dispatchers.IO) { com.dd3boh.outertune.source.kugou.KugouConcept.awaitRestored() }
@@ -1102,18 +1124,25 @@ class MusicService : MediaLibraryService(),
                 return@Factory dataSpec.buildUpon().setUri(cached.stream.urls[cached.candidate])
                     .setHttpRequestHeaders(cached.stream.headers).build()
             }
-            fallbackPlaybackRoutes[dataSpec.uri]?.let { route ->
-                // 已建立的备用 MediaPeriod 固定使用这一份音频，下载完成也不改变其字节路由。
-                onlinePlaybackRoutes.put(dataSpec.uri, true)
-                reportPlaybackPathLoad(dataSpec.uri, PlaybackPlatform.fromSource(route.song.source), route.sourceItem)
-                return@Factory dataSpec.buildUpon().setUri(route.url.toUri())
-                    .setCustomData(EphemeralOnlinePlayback).build()
+            if (!serverTrack) {
+                fallbackPlaybackRoutes[dataSpec.uri]?.let { route ->
+                    // 已建立的备用 MediaPeriod 固定使用这一份音频，下载完成也不改变其字节路由。
+                    onlinePlaybackRoutes.put(dataSpec.uri, true)
+                    reportPlaybackPathLoad(dataSpec.uri, PlaybackPlatform.fromSource(route.song.source), route.sourceItem)
+                    return@Factory dataSpec.buildUpon().setUri(route.url.toUri())
+                        .setCustomData(EphemeralOnlinePlayback).build()
+                }
             }
             downloadUtil.localMgr.getFilePathIfExists(mediaId)?.let { downloadedFile ->
                 Log.d(TAG, "PLAYING: downloaded file")
-                if (SourceCapabilities.isLx(song?.source)) onlinePlaybackRoutes.put(dataSpec.uri, false)
+                if (!serverTrack && SourceCapabilities.isLx(song?.source)) onlinePlaybackRoutes.put(dataSpec.uri, false)
+                logServerRoute("downloaded")
                 reportPlaybackPathLoad(dataSpec.uri, PlaybackPlatform.DOWNLOADED)
                 return@Factory dataSpec.withUri(downloadedFile)
+            }
+            if (serverTrack && (song == null || !SourceCapabilities.matchesSubsonicIdentity(song))) {
+                logServerRoute("blocked")
+                throw ServerPlaybackResolutionException(if (song == null) "missing_metadata" else "identity")
             }
             // local song
             if (song?.localPath != null) {
@@ -1144,7 +1173,8 @@ class MusicService : MediaLibraryService(),
 
             if (SourceCapabilities.isLx(song?.source)) onlinePlaybackRoutes.put(dataSpec.uri, true)
             reportPlaybackPathLoad(dataSpec.uri, PlaybackPlatform.fromSource(song?.source))
-            val isCache = playerCache.isCached(mediaId, dataSpec.position, CHUNK_LENGTH)
+            // 缓存命中一个分片不保证整个请求命中。服务器曲目始终传入真实上游地址，避免读到缓存缺口时打开队列定位符。
+            val isCache = !serverTrack && playerCache.isCached(mediaId, dataSpec.position, CHUNK_LENGTH)
             if (isCache) {
                 Log.d(TAG, "PLAYING: remote song (cache = true)")
                 offloadScope.launch { recoverSong(mediaId) }
@@ -1160,6 +1190,7 @@ class MusicService : MediaLibraryService(),
                 it.sourceItem?.script == activeSourceItem?.script }?.let {
                 it.sourceItem?.let { item -> originalPlaybackSources[dataSpec.uri] = item }
                 Log.d(TAG, "PLAYING: remote song (temp cache)")
+                logServerRoute("address_cache")
                 offloadScope.launch { recoverSong(mediaId) }
                 return@Factory dataSpec.withUri(it.first.toUri())
             }
@@ -1167,6 +1198,7 @@ class MusicService : MediaLibraryService(),
             Log.d(TAG, "PLAYING: remote song (online fetch)")
 
             if (song?.source != null) {
+                logServerRoute("direct")
                 var resolvedItem: LxSourceItem? = null
                 val streamUrl = try {
                     // Media3 丢弃该加载时会中断加载线程，runBlocking 将取消传给当前取流任务。
@@ -1192,6 +1224,28 @@ class MusicService : MediaLibraryService(),
                 null,
                 PlaybackException.ERROR_CODE_DRM_UNSPECIFIED
             )
+        }
+        return DataSource.Factory {
+            val resolving = resolvingFactory.createDataSource()
+            object : DataSource by resolving {
+                override fun open(dataSpec: DataSpec): Long {
+                    val length = resolving.open(dataSpec)
+                    if (SourceCapabilities.isSubsonicMediaId(dataSpec.key) && dataSpec.position == 0L) {
+                        val headers = resolving.responseHeaders
+                        val contentType = headers.entries.firstOrNull { it.key.equals("Content-Type", true) }
+                            ?.value?.firstOrNull()?.substringBefore(';')?.trim()?.lowercase()
+                        val type = when {
+                            contentType == null -> "unspecified"
+                            contentType.startsWith("audio/") || contentType == "video/mp4" -> "media"
+                            contentType.contains("json") || contentType.contains("xml") || contentType.startsWith("text/") -> "text"
+                            else -> "other"
+                        }
+                        AppLogManager.i(TAG, "playback window=${dataSpec.uri.playbackTraceNumber()} source=MUSIC_SERVER " +
+                            "stage=open result=ok content=$type partial=${headers.keys.any { it.equals("Content-Range", true) }}")
+                    }
+                    return length
+                }
+            }
         }
     }
 
@@ -1307,8 +1361,13 @@ class MusicService : MediaLibraryService(),
     private fun MusicTarget.usesOnlineStream(): Boolean = locator?.let { onlinePlaybackRoutes.get(it) } == true
 
     private fun ensurePlaybackPath(target: MusicTarget) {
-        val song = player.currentMetadata ?: return
-        playbackPathTracker.begin(target, target.mediaId, PlaybackPlatform.fromSource(song.source, song.isLocal))
+        playbackPathTracker.begin(target, target.mediaId, originalPlaybackPlatform(target))
+    }
+
+    private fun originalPlaybackPlatform(target: MusicTarget): PlaybackPlatform {
+        if (SourceCapabilities.isSubsonicMediaId(target.mediaId)) return PlaybackPlatform.MUSIC_SERVER
+        val song = player.currentMetadata
+        return PlaybackPlatform.fromSource(song?.source, song?.isLocal == true)
     }
 
     /** 加载线程只发布平台类别，主线程核对当前窗口后接收；不发布地址或账号数据。 */
@@ -1332,7 +1391,7 @@ class MusicService : MediaLibraryService(),
         target.locator?.let { fallbackPlaybackRoutes[it]?.song?.source }?.let { PlaybackPlatform.fromSource(it) }
             ?: playbackPath.value.currentPlatform
             ?: playbackPath.value.steps.lastOrNull { it.status in setOf(PlaybackPathStatus.LOADING, PlaybackPathStatus.PAUSED) }?.platform
-            ?: PlaybackPlatform.fromSource(player.currentMetadata?.source, player.currentMetadata?.isLocal == true)
+            ?: originalPlaybackPlatform(target)
 
     private fun recordPlaybackPathFailure(target: MusicTarget, failure: PlaybackPathFailure) {
         ensurePlaybackPath(target)
@@ -1430,8 +1489,8 @@ class MusicService : MediaLibraryService(),
     private fun startSourceRecovery(target: MusicTarget, error: PlaybackException): Boolean {
         if (!autoSwitchSource) return false
         val song = player.currentMetadata ?: return false
-        if (song.isLocal || song.localPath != null || !SourceCapabilities.isLx(song.source) ||
-            !target.usesOnlineStream() || !player.playWhenReady || playbackHandoff.isRadioSelected ||
+        if (SourceCapabilities.isSubsonicMediaId(target.mediaId) || song.isLocal || song.localPath != null ||
+            !SourceCapabilities.isLx(song.source) || !target.usesOnlineStream() || !player.playWhenReady || playbackHandoff.isRadioSelected ||
             player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE ||
             !hasNetwork() || isShuttingDownForExit
         ) return false
@@ -1461,7 +1520,7 @@ class MusicService : MediaLibraryService(),
             cancelSourceRecovery(clearRoutes = true)
             return true
         }
-        AppLogManager.i(TAG, "在线播放失败，依次尝试平台与备用音源")
+        AppLogManager.i(TAG, "在线播放失败，依次尝试平台与备用音源 window=${target.locator.playbackTraceNumber()}")
         sourceRecoveryJob = scope.launch {
             val result = try {
                 withContext(Dispatchers.IO) {
@@ -1588,7 +1647,7 @@ class MusicService : MediaLibraryService(),
                     recovery.snapshot = LxSourceRuntime.sourceSnapshot()
                     recovery.promotedSourceId = item.id
                     playbackPathTracker.defaultSaved(recovery.token.target)
-                    AppLogManager.i(TAG, "已确认备用音源起播并保存默认音源")
+                    AppLogManager.i(TAG, "已确认备用音源起播并保存默认音源 window=${recovery.token.target.locator.playbackTraceNumber()}")
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -1758,19 +1817,28 @@ class MusicService : MediaLibraryService(),
         }
 
         val metadata = player.currentMetadata
-        recordPlaybackPathFailure(target, if (generateSequence(error.cause) { it.cause }
-                .any { it is PlaybackUrlResolutionException }) PlaybackPathFailure.RESOLVE else PlaybackPathFailure.MEDIA)
-        val wmaError = generateSequence(error.cause) { it.cause }.filterIsInstance<WmaException>().firstOrNull()
+        val causes = generateSequence<Throwable>(error) { it.cause }
+        val resolveError = causes.filterIsInstance<PlaybackUrlResolutionException>().firstOrNull()
+        val serverResolveError = causes.filterIsInstance<ServerPlaybackResolutionException>().firstOrNull()
+        val failureStage = if (resolveError != null || serverResolveError != null) PlaybackPathFailure.RESOLVE else PlaybackPathFailure.MEDIA
+        recordPlaybackPathFailure(target, failureStage)
+        val httpError = causes.filterIsInstance<HttpDataSourceException>().firstOrNull()
+        val invalidResponse = httpError as? InvalidResponseCodeException
+        val originalPlatform = originalPlaybackPlatform(target)
+        val serverTrack = originalPlatform == PlaybackPlatform.MUSIC_SERVER
+        AppLogManager.e(TAG, "播放器错误 window=${target.locator.playbackTraceNumber()} " +
+            "source=${originalPlatform.name} code=${error.errorCode} stage=${failureStage.name.lowercase()} " +
+            "http=${invalidResponse?.responseCode} reason=${serverResolveError?.reason} " +
+            "autoSwitch=$autoSwitchSource recovery=${if (serverTrack) "excluded" else "evaluate"}")
+        val wmaError = causes.filterIsInstance<WmaException>().firstOrNull()
         if (wmaError != null) {
             if (player.playWhenReady && wmaError.failure != WmaFailure.CANCELLED) {
                 handlePlaybackFailure(error, wmaError.failure.message)
             }
             return
         }
-        val conceptId = target.mediaId.takeIf { SourceCapabilities.isConcept(metadata?.source) }
-        val lxSong = metadata != null && !metadata.isLocal && SourceCapabilities.isLx(metadata.source)
-        val httpError = generateSequence(error.cause) { it.cause }.filterIsInstance<HttpDataSourceException>().firstOrNull()
-        val invalidResponse = httpError as? InvalidResponseCodeException
+        val conceptId = target.mediaId.takeIf { !serverTrack && SourceCapabilities.isConcept(metadata?.source) }
+        val lxSong = !serverTrack && metadata != null && !metadata.isLocal && SourceCapabilities.isLx(metadata.source)
         val expiredLink = invalidResponse?.takeIf {
             lxSong && it.dataSpec.key == target.mediaId && isExpiredLxLink(it.responseCode, target.mediaId)
         }
@@ -1802,7 +1870,6 @@ class MusicService : MediaLibraryService(),
             }
         }
 
-        val resolveError = generateSequence(error.cause) { it.cause }.filterIsInstance<PlaybackUrlResolutionException>().firstOrNull()
         val attempt = onlineAttempt?.takeIf { it.target == target }
         val usesOnlineStream = lxSong && (target.usesOnlineStream() || resolveError != null)
         val mediaTimedOut = usesOnlineStream && (error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT ||
@@ -1837,6 +1904,11 @@ class MusicService : MediaLibraryService(),
 
         if (conceptId != null) conceptStreams.remove(conceptId)
         val detail = when {
+            serverResolveError?.reason in setOf("missing_metadata", "identity") -> "请返回音乐服务器曲库重新选择这首歌。"
+            serverResolveError != null || (serverTrack && invalidResponse?.responseCode in setOf(401, 403)) ->
+                "请在设置中检查音乐服务器地址、账号和权限。"
+            serverTrack && invalidResponse?.responseCode == 404 -> "服务器上找不到这首歌，请刷新曲库后重试。"
+            serverTrack -> "请检查音乐服务器连接，或重新播放这首歌。"
             resolveError?.timedOut == true -> "音源取流超时，请稍后重试。"
             resolveError?.unsupportedSource == true -> "当前音源脚本不支持这个平台，请更换或更新音源后重试。"
             resolveError != null -> "无法获取有效的播放地址，请检查音源后重试。"
@@ -1844,7 +1916,6 @@ class MusicService : MediaLibraryService(),
             mediaTimedOut -> "歌曲起播超时，点击播放可重新取流。"
             else -> null
         }
-        AppLogManager.e(TAG, "播放器错误 code=${error.errorCode} stage=${if (resolveError != null) "resolve" else "media"}")
         if (usesOnlineStream && (resolveError != null || isPlaybackSourceFailure(error.errorCode))) {
             songUrlCache[target.mediaId]?.takeIf { httpError == null || it.first == httpError.dataSpec.uri.toString() }?.let {
                 songUrlCache.remove(target.mediaId, it)
@@ -1859,7 +1930,12 @@ class MusicService : MediaLibraryService(),
         if (pathTarget != null && !playbackHandoff.isRadioSelected) {
             ensurePlaybackPath(pathTarget)
             if (isPlaying && pathTarget.usesOnlineStream() != true) {
-                playbackPathTracker.step(pathTarget, playbackPlatform(pathTarget), PlaybackPathStatus.PLAYING)
+                val platform = playbackPlatform(pathTarget)
+                playbackPathTracker.step(pathTarget, platform, PlaybackPathStatus.PLAYING)
+                if (originalPlaybackPlatform(pathTarget) == PlaybackPlatform.MUSIC_SERVER) {
+                    AppLogManager.i(TAG, "playback window=${pathTarget.locator.playbackTraceNumber()} " +
+                        "source=${platform.name} stage=native_playing")
+                }
                 recordPlaybackStartedIfNeeded(pathTarget)
             } else if (!isPlaying) {
                 if (pathTarget.usesOnlineStream() == true) {

@@ -18,6 +18,7 @@ import coil3.request.allowHardware
 import coil3.request.crossfade
 import com.dd3boh.outertune.cache.AppCacheManager
 import com.dd3boh.outertune.source.lx.LxSourceRuntime
+import com.dd3boh.outertune.source.subsonic.SubsonicArtworkFetcher
 import com.dd3boh.outertune.utils.AppLogManager
 import com.dd3boh.outertune.utils.CoilBitmapLoader
 import com.dd3boh.outertune.utils.LocalArtworkPathKeyer
@@ -48,6 +49,7 @@ class App : Application(), SingletonImageLoader.Factory {
             .components {
                 add(CoilBitmapLoader.Factory(this@App))
                 add(LocalArtworkPathKeyer())
+                add(SubsonicArtworkFetcher.Factory())
             }
             .crossfade(true)
             .allowHardware(false)

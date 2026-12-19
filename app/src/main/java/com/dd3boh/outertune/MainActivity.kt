@@ -1328,18 +1328,27 @@ class MainActivity : ComponentActivity() {
                                             if (playerBottomSheetState.isExpanded) {
                                                 playerBottomSheetState.collapseSoft()
                                             }
-                                            if (navBackStackEntry?.destination?.route == route) {
+                                            val isMusicServerRoute = route.startsWith("music_server/")
+                                            val currentRouteIsMusicServer = navBackStackEntry?.destination?.route == "music_server/{serverId}"
+                                            val isSameRoute = if (isMusicServerRoute) {
+                                                currentRouteIsMusicServer &&
+                                                    navBackStackEntry?.arguments?.getString("serverId") == route.removePrefix("music_server/")
+                                            } else {
+                                                navBackStackEntry?.destination?.route == route
+                                            }
+                                            if (isSameRoute) {
                                                 navBackStackEntry?.savedStateHandle?.set("scrollToTop", true)
                                             } else {
                                                 navController.navigate(route) {
                                                     val root = navController.graph.startDestinationId
                                                     if (runCatching { navController.getBackStackEntry(root) }.isSuccess) {
-                                                        popUpTo(root) { saveState = true }
+                                                        // 参数化服务器路由共用同一个 destination，不能恢复上一台服务器的保存状态。
+                                                        popUpTo(root) { saveState = !currentRouteIsMusicServer }
                                                     } else {
-                                                        popUpTo(Screens.Songs.route) { saveState = true }
+                                                        popUpTo(Screens.Songs.route) { saveState = !currentRouteIsMusicServer }
                                                     }
                                                     launchSingleTop = true
-                                                    restoreState = true
+                                                    restoreState = !isMusicServerRoute
                                                 }
                                             }
                                             haptic.performHapticFeedback(HapticFeedbackType.ContextClick)

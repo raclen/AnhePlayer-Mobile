@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.dd3boh.outertune.models.PlaybackErrorDialogInfo
+import com.dd3boh.outertune.models.PlaybackPlatform
 
 /**
  * 播放失败弹窗，保留音源帮助入口，并允许用户关闭当日提醒。
@@ -128,7 +129,7 @@ fun PlaybackErrorDialog(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (!info.isLocal) {
+                    if (!info.isLocal && info.platformName != PlaybackPlatform.MUSIC_SERVER.displayName) {
                         Text(
                             text = "音源帮助",
                             style = MaterialTheme.typography.bodySmall,
