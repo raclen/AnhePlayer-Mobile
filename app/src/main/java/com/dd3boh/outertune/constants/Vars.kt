@@ -61,6 +61,11 @@ const val MAX_PLAYER_CONSECUTIVE_ERR = 3
 val DEFAULT_PLAYER_BACKGROUND =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PlayerBackgroundStyle.BLUR else PlayerBackgroundStyle.GRADIENT
 
+/** 自定义背景图的默认不透明度，过高会压低歌词与按钮的可读性。 */
+const val DEFAULT_CUSTOM_BACKGROUND_OPACITY = 0.35f
+const val MIN_CUSTOM_BACKGROUND_OPACITY = 0.2f
+const val MAX_CUSTOM_BACKGROUND_OPACITY = 0.8f
+
 val scannerWhitelistExts = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
     // WMA 在 SAF 里常被标成 application/octet-stream，靠扩展名补进扫描候选。
     listOf("wma", "dsf", "dff", "xm", "mod", "tta", "ape", "wv")

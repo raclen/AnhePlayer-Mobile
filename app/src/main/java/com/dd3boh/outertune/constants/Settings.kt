@@ -13,7 +13,7 @@ enum class DarkMode {
 }
 
 enum class PlayerBackgroundStyle {
-    FOLLOW_THEME, GRADIENT, BLUR
+    FOLLOW_THEME, GRADIENT, BLUR, CUSTOM_IMAGE
 }
 
 enum class LibraryViewType {

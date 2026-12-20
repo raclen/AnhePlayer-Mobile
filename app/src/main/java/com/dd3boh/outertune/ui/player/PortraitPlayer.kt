@@ -201,7 +201,10 @@ fun PortraitPlayer(
     val contentColor = if (darkSurface) Color.White else MaterialTheme.colorScheme.onSurface
 
     val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
-    val visualPalette by rememberCoverVisualPalette(mediaMetadata = mediaMetadata, enabled = immersiveLayout)
+    val visualPalette by rememberCoverVisualPalette(
+        mediaMetadata = mediaMetadata,
+        enabled = immersiveLayout && playerBackground != PlayerBackgroundStyle.CUSTOM_IMAGE,
+    )
     val sampledTopColor by animateColorAsState(
         targetValue = if (immersiveLayout) visualPalette.topColor else CoverVisualPalette.Default.topColor,
         animationSpec = tween(700),

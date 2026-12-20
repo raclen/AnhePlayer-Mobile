@@ -152,6 +152,7 @@ import coil3.toBitmap
 import com.dd3boh.outertune.LocalMenuState
 import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.R
+import com.dd3boh.outertune.constants.DEFAULT_CUSTOM_BACKGROUND_OPACITY
 import com.dd3boh.outertune.constants.DEFAULT_PLAYER_BACKGROUND
 import com.dd3boh.outertune.constants.DarkMode
 import com.dd3boh.outertune.constants.DarkModeKey
@@ -166,6 +167,8 @@ import com.dd3boh.outertune.constants.LyricsPosition
 import com.dd3boh.outertune.constants.LyricsTextPositionKey
 import com.dd3boh.outertune.constants.PlayerBackgroundStyle
 import com.dd3boh.outertune.constants.PlayerBackgroundStyleKey
+import com.dd3boh.outertune.constants.PlayerCustomBackgroundOpacityKey
+import com.dd3boh.outertune.constants.PlayerCustomBackgroundPathKey
 import com.dd3boh.outertune.constants.PlayerHorizontalPadding
 import com.dd3boh.outertune.constants.QueuePeekHeight
 import com.dd3boh.outertune.constants.SeekIncrement
@@ -231,6 +234,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyListState
 import kotlin.math.max
@@ -2255,13 +2259,28 @@ fun PlayerBackground(
 
     val context = LocalContext.current
     val immersivePlayer by rememberPreference(ImmersivePlayerKey, defaultValue = true)
+    val customBackgroundPath by rememberPreference(PlayerCustomBackgroundPathKey, defaultValue = "")
+    val customBackgroundOpacity by rememberPreference(
+        PlayerCustomBackgroundOpacityKey,
+        defaultValue = DEFAULT_CUSTOM_BACKGROUND_OPACITY,
+    )
+    val customBackground = remember(customBackgroundPath, playerBackground) {
+        if (playerBackground == PlayerBackgroundStyle.CUSTOM_IMAGE && customBackgroundPath.isNotBlank()) {
+            // 只持久化文件名，系统备份恢复后仍能定位到应用私有目录
+            File(context.filesDir, customBackgroundPath).takeIf { it.isFile }
+        } else {
+            null
+        }
+    }
     // 竖屏非跟随主题时使用深色背景（白色文字）；开启「沉浸式播放」时进一步启用封面边缘视觉采样
     val immersiveDark = immersive && playerBackground != PlayerBackgroundStyle.FOLLOW_THEME
-    val useVisualSampling = immersiveDark && immersivePlayer
+    // 自定义背景是静态图片，不再采样封面、叠模糊或做逐帧动画
+    val useVisualSampling = immersiveDark && immersivePlayer &&
+            playerBackground != PlayerBackgroundStyle.CUSTOM_IMAGE
     // 系统低于 Android 12 时 blur 无效，回退为渐变
     val useBlur = playerBackground == PlayerBackgroundStyle.BLUR &&
             (!immersiveDark || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-    val useLegacyGradient = !useVisualSampling && (
+    val useLegacyGradient = !useVisualSampling && playerBackground != PlayerBackgroundStyle.CUSTOM_IMAGE && (
             playerBackground == PlayerBackgroundStyle.GRADIENT ||
                     (immersiveDark && playerBackground == PlayerBackgroundStyle.BLUR && !useBlur)
             )
@@ -2293,6 +2312,7 @@ fun PlayerBackground(
         modifier = Modifier
             .background(
                 when {
+                    customBackground != null -> ImmersivePlayerBaseColor
                     useVisualSampling -> sampledBottom
                     immersiveDark -> ImmersivePlayerBaseColor
                     else -> MaterialTheme.colorScheme.surfaceColorAtElevation(NavigationBarDefaults.Elevation)
@@ -2300,7 +2320,23 @@ fun PlayerBackground(
             )
             .fillMaxSize()
     ) {
-        if (useVisualSampling) {
+        if (customBackground != null) {
+            // 静态图只解码一次，由 Coil 缓存；不做模糊与逐帧动画
+            AsyncImage(
+                model = customBackground,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(customBackgroundOpacity),
+            )
+            // 保留深色遮罩，保证歌词与按钮在低透明度下仍然可读
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = if (showLyrics) 0.24f else 0.16f))
+            )
+        } else if (useVisualSampling) {
             val bottomDeep = lerp(sampledBottom, Color.Black, 0.14f)
             Box(
                 modifier = Modifier

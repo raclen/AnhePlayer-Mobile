@@ -12,6 +12,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 val DynamicThemeKey = booleanPreferencesKey("dynamicTheme")
 val HighContrastKey = booleanPreferencesKey("highContrast")
 val PlayerBackgroundStyleKey = stringPreferencesKey("playerBackgroundStyle")
+val PlayerCustomBackgroundPathKey = stringPreferencesKey("playerCustomBackgroundPath")
+val PlayerCustomBackgroundOpacityKey = floatPreferencesKey("playerCustomBackgroundOpacity")
 val ImmersivePlayerKey = booleanPreferencesKey("immersivePlayer")
 val DarkModeKey = stringPreferencesKey("darkMode")
 val PureBlackKey = booleanPreferencesKey("pureBlack")
