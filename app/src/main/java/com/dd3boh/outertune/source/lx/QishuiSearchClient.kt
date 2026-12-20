@@ -1,5 +1,6 @@
 package com.dd3boh.outertune.source.lx
 
+import com.dd3boh.outertune.source.SearchArtist
 import com.dd3boh.outertune.source.qishui.QISHUI_CAR_PLAYLIST_PATH
 import com.dd3boh.outertune.source.qishui.QishuiDeviceIdentity
 import io.ktor.client.HttpClient
@@ -18,6 +19,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.io.readByteArray
@@ -54,11 +56,20 @@ object QishuiSearchClient {
 
     suspend fun search(query: String, limit: Int = 15): Result<List<LxMusicInfo>> = api.search(query, limit)
 
+    suspend fun searchArtists(query: String, page: Int = 1, limit: Int = 15): Result<LxPage<SearchArtist>> =
+        api.searchArtists(query, page, limit)
+
+    suspend fun artistTracks(artistId: String, page: Int = 1, limit: Int = 30): Result<LxPage<LxMusicInfo>> =
+        api.artistTracks(artistId, page, limit)
+
     internal suspend fun publicPlaylistDirectory(body: JsonObject, userId: String? = null): JsonObject =
         api.publicPlaylistDirectory(body, userId)
 
     internal fun parseResponse(body: String, limit: Int = 15): List<LxMusicInfo> =
         parseSearchResponse(checkedResponse(QishuiHttpResponse(200, body)), limit)
+
+    internal fun parseArtists(body: String, limit: Int = 15): LxPage<SearchArtist> =
+        parseArtistResponse(checkedResponse(QishuiHttpResponse(200, body)), limit)
 
     internal fun coverUrl(cover: JsonElement?): String? {
         if (cover is JsonPrimitive) return cover.contentOrNull?.takeIf { it.startsWith("http") }
@@ -85,6 +96,8 @@ internal class QishuiSearchApi(
 ) {
     private data class TokenEntry(val value: String, val expiresAt: Long)
     private data class CacheEntry(val createdAt: Long, val songs: List<LxMusicInfo>)
+    private data class ArtistCacheEntry(val createdAt: Long, val page: LxPage<SearchArtist>)
+    private data class ArtistTrackCacheEntry(val createdAt: Long, val page: LxPage<LxMusicInfo>)
 
     private val random = SecureRandom()
     private val fallbackDeviceId =
@@ -95,6 +108,12 @@ internal class QishuiSearchApi(
     private var tokenEntry: TokenEntry? = null
     private val cache = object : LinkedHashMap<String, CacheEntry>(20, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CacheEntry>?): Boolean = size > 20
+    }
+    private val artistCache = object : LinkedHashMap<String, ArtistCacheEntry>(20, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ArtistCacheEntry>?): Boolean = size > 20
+    }
+    private val artistTrackCache = object : LinkedHashMap<String, ArtistTrackCacheEntry>(20, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ArtistTrackCacheEntry>?): Boolean = size > 20
     }
 
     suspend fun search(query: String, limit: Int = 15): Result<List<LxMusicInfo>> = runCatching {
@@ -123,6 +142,73 @@ internal class QishuiSearchApi(
         )).toString()
         parseSearchResponse(directoryRequest("/search/", body), resultLimit).also { songs ->
             synchronized(cache) { cache[cacheKey] = CacheEntry(now(), songs) }
+        }
+    }.onFailure { if (it is CancellationException) throw it }
+
+    suspend fun searchArtists(query: String, page: Int = 1, limit: Int = 15): Result<LxPage<SearchArtist>> = runCatching {
+        val normalizedQuery = query.trim()
+        check(normalizedQuery.isNotEmpty()) { "搜索关键词不能为空" }
+        require(page >= 1) { "搜索页码无效" }
+        val resultLimit = limit.coerceIn(1, 15)
+        val cacheKey = "$normalizedQuery|$page|$resultLimit"
+        synchronized(artistCache) {
+            artistCache[cacheKey]?.takeIf { now() - it.createdAt in 0 until 300_000L }?.page
+        }?.let { return@runCatching it }
+        val searchId = UUID.randomUUID().toString()
+        // 上游按游标返回 20 条一组，用页首偏移作为游标；重复项由调用方去重。
+        val cursor = ((page - 1) * resultLimit).toString()
+        val body = JsonObject(mapOf(
+            "q" to JsonPrimitive(normalizedQuery),
+            "cursor" to JsonPrimitive(cursor),
+            "search_id" to JsonPrimitive(searchId),
+            "from_search_id" to JsonPrimitive(searchId),
+            "search_method" to JsonPrimitive("input"),
+            "search_type" to JsonPrimitive("artist"),
+            "search_scene" to JsonPrimitive("normal"),
+            "scene_name" to JsonPrimitive("search"),
+            "ab_param" to JsonPrimitive(""),
+            "last_viewed_media" to JsonObject(emptyMap()),
+            "common_params" to JsonObject(emptyMap()),
+        )).toString()
+        parseArtistResponse(directoryRequest("/search/", body), resultLimit).also { result ->
+            synchronized(artistCache) { artistCache[cacheKey] = ArtistCacheEntry(now(), result) }
+        }
+    }.onFailure { if (it is CancellationException) throw it }
+
+    suspend fun artistTracks(artistId: String, page: Int = 1, limit: Int = 30): Result<LxPage<LxMusicInfo>> = runCatching {
+        val normalizedId = artistId.trim()
+        check(normalizedId.isNotEmpty()) { "歌手编号无效" }
+        require(page >= 1) { "搜索页码无效" }
+        val pageSize = limit.coerceIn(1, 30)
+        val cacheKey = "$normalizedId|$page|$pageSize"
+        synchronized(artistTrackCache) {
+            artistTrackCache[cacheKey]?.takeIf { now() - it.createdAt in 0 until 300_000L }?.page
+        }?.let { return@runCatching it }
+        val cursor = ((page - 1) * pageSize).toString()
+        val body = JsonObject(mapOf(
+            "artist_id" to JsonPrimitive(normalizedId),
+            "cursor" to JsonPrimitive(cursor),
+            "count" to JsonPrimitive(pageSize),
+        )).toString()
+        val response = directoryRequest("/artist/tracks/", body)
+        val data = response["data"] as? JsonObject
+            ?: throw QishuiResponseException("汽水歌手曲目接口返回无效数据，请稍后重试")
+        val tracks = data["tracks"] as? JsonArray
+            ?: throw QishuiResponseException("汽水歌手曲目接口缺少曲目列表，请稍后重试")
+        val items = tracks.mapNotNull { entry ->
+            (entry as? JsonObject)?.let { track ->
+                try {
+                    qishuiSearchTrack(track)
+                } catch (_: IllegalStateException) {
+                    null
+                }
+            }
+        }.distinctBy { it.id }
+        val hasMore = (data["has_more"] as? JsonPrimitive)?.let { primitive ->
+            primitive.booleanOrNull ?: primitive.contentOrNull?.toBooleanStrictOrNull()
+        } == true && tracks.isNotEmpty()
+        LxPage(items, hasMore).also { result ->
+            synchronized(artistTrackCache) { artistTrackCache[cacheKey] = ArtistTrackCacheEntry(now(), result) }
         }
     }.onFailure { if (it is CancellationException) throw it }
 
@@ -261,6 +347,41 @@ private fun parseSearchResponse(root: JsonObject, limit: Int): List<LxMusicInfo>
             throw QishuiResponseException(error.message ?: "汽水搜索结果格式异常，请稍后重试")
         }
     }.distinctBy { it.id }.take(limit.coerceIn(1, 15))
+}
+
+private fun parseArtistResponse(root: JsonObject, limit: Int): LxPage<SearchArtist> {
+    val groups = (root["data"] as? JsonObject)?.get("result_groups") as? JsonArray
+        ?: throw QishuiResponseException("汽水歌手搜索接口缺少结果列表，请稍后重试")
+    val checkedGroups = groups.map { entry ->
+        val item = entry as? JsonObject
+            ?: throw QishuiResponseException("汽水歌手搜索结果分组格式异常，请稍后重试")
+        val id = (item["id"] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+        if (id.isNullOrBlank()) throw QishuiResponseException("汽水歌手搜索结果分组格式异常，请稍后重试")
+        item
+    }
+    val group = checkedGroups.firstOrNull { it.string("id") == "artists" } ?: return LxPage(emptyList(), false)
+    val entries = group["data"] as? JsonArray
+        ?: throw QishuiResponseException("汽水歌手搜索结果格式异常，请稍后重试")
+    val items = entries.mapNotNull { entry ->
+        val artist = ((entry as? JsonObject)?.get("entity") as? JsonObject)?.get("artist") as? JsonObject
+        val base = artist?.get("base_info") as? JsonObject ?: return@mapNotNull null
+        val id = base.qishuiText("id").takeIf(String::isNotBlank) ?: return@mapNotNull null
+        val name = qishuiCleanText(base.qishuiText("full_display_name").ifBlank { base.qishuiText("name") })
+            .takeIf(String::isNotBlank) ?: return@mapNotNull null
+        SearchArtist(
+            id = "qs_$id",
+            name = name,
+            routeSource = LxSearchSource.QISHUI.sourceId,
+            artistId = id,
+            thumbnailUrl = QishuiSearchClient.coverUrl(base["url_avatar"]),
+            songCount = base.qishuiText("count_tracks").toIntOrNull()?.takeIf { it > 0 },
+            albumCount = base.qishuiText("count_albums").toIntOrNull()?.takeIf { it > 0 },
+        )
+    }.distinctBy { it.id }.take(limit.coerceIn(1, 15))
+    val hasMore = (group["has_more"] as? JsonPrimitive)?.let { primitive ->
+        primitive.booleanOrNull ?: primitive.contentOrNull?.toBooleanStrictOrNull()
+    } == true && items.isNotEmpty()
+    return LxPage(items, hasMore)
 }
 
 private fun JsonObject.string(key: String): String =

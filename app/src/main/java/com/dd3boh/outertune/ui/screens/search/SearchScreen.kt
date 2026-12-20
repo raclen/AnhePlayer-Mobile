@@ -86,10 +86,12 @@ fun SearchScreen(navController: NavController, entry: NavBackStackEntry) {
         )
     }
     val platform = remember(platformId, platforms) {
-        platforms.firstOrNull { it.platformId == platformId } ?: SearchPlatform.KUWO
+        platforms.firstOrNull { it.platformId == platformId }
+            ?: platforms.firstOrNull()
+            ?: SearchPlatform.KUWO
     }
     var searchType by rememberSaveable {
-        mutableStateOf(if (routeType == "playlists") OnlineSearchType.PLAYLISTS else OnlineSearchType.SONGS)
+        mutableStateOf(OnlineSearchType.fromRoute(routeType))
     }
     var queryFieldFocused by remember { mutableStateOf(false) }
 
@@ -107,7 +109,7 @@ fun SearchScreen(navController: NavController, entry: NavBackStackEntry) {
         val keyword = value.trim()
         if (keyword.isEmpty()) return
         focusManager.clearFocus()
-        navController.navigate(songSearchRoute(keyword, platform.platformId, searchType == OnlineSearchType.PLAYLISTS)) {
+        navController.navigate(songSearchRoute(keyword, platform.platformId, searchType = searchType.routeValue)) {
             popUpTo("search") { inclusive = false }
             launchSingleTop = true
         }
@@ -138,7 +140,7 @@ fun SearchScreen(navController: NavController, entry: NavBackStackEntry) {
                 SearchPlatformTabBar(
                     platforms = platforms,
                     selectedPlatform = platform,
-                    playlistsMode = searchType == OnlineSearchType.PLAYLISTS,
+                    searchType = searchType,
                     onSelectPlatform = { platformId = it.platformId },
                 )
                 SearchTypePicker(searchType) { searchType = it }

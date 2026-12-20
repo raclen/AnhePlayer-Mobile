@@ -12,7 +12,14 @@ data class SearchPlatform(
     val subsonicServerId: String? = null,
 ) {
     val supportsPlaylists: Boolean
-        get() = lxSource?.let(LxPlaylistClient::supports) == true
+        get() = if (isMusicServer) true else lxSource?.let(LxPlaylistClient::supports) == true
+
+    val supportsArtists: Boolean
+        get() = isMusicServer || lxSource != null
+
+    /** 收藏搜索仅对已配置的音乐服务器开放。 */
+    val supportsFavorites: Boolean
+        get() = isMusicServer
 
     val isMusicServer: Boolean
         get() = platformId == "music_server" || subsonicServerId != null
@@ -25,7 +32,6 @@ data class SearchPlatform(
         val QISHUI = SearchPlatform("qs", "汽水", LxSearchSource.QISHUI)
 
         private val lxPlatforms = listOf(KUGOU, NETEASE, QQ, KUWO, QISHUI)
-        private val unconfiguredMusicServer = SearchPlatform("music_server", "音乐服务器")
 
         fun musicServer(account: SubsonicServerAccount): SearchPlatform = SearchPlatform(
             platformId = "music_server:${account.id}",
@@ -33,13 +39,14 @@ data class SearchPlatform(
             subsonicServerId = account.id,
         )
 
+        // 仅展示已配置的服务器，未配置时不占用搜索平台栏。
         fun entries(servers: List<SubsonicServerAccount>): List<SearchPlatform> =
-            (if (servers.isEmpty()) listOf(unconfiguredMusicServer) else servers.map(::musicServer)) + lxPlatforms
+            servers.map(::musicServer) + lxPlatforms
 
         fun fromId(id: String?, servers: List<SubsonicServerAccount> = emptyList()): SearchPlatform? =
             id?.takeIf(String::isNotBlank)?.let { value ->
                 when {
-                    value == "music_server" -> servers.firstOrNull()?.let(::musicServer) ?: unconfiguredMusicServer
+                    value == "music_server" -> servers.firstOrNull()?.let(::musicServer)
                     value.startsWith("music_server:") -> servers.firstOrNull { "music_server:${it.id}" == value }?.let(::musicServer)
                     else -> lxPlatforms.firstOrNull { it.platformId == value }
                 }

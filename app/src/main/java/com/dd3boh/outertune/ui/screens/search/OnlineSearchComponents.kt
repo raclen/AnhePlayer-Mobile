@@ -1,8 +1,6 @@
 package com.dd3boh.outertune.ui.screens.search
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,8 +39,6 @@ import com.dd3boh.outertune.constants.ThumbnailCornerRadius
 import com.dd3boh.outertune.extensions.toMediaItem
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.source.SearchPlatform
-import com.dd3boh.outertune.ui.component.BatchSelectionTriggerIconButton
-import com.dd3boh.outertune.ui.component.CircleSelectionIndicator
 import com.dd3boh.outertune.ui.component.SwipeToQueueBox
 import com.dd3boh.outertune.ui.component.items.ItemThumbnail
 import com.dd3boh.outertune.ui.component.items.ListItem
@@ -56,7 +52,7 @@ import com.dd3boh.outertune.viewmodels.OnlineSearchType
 internal fun SearchPlatformTabBar(
     platforms: List<SearchPlatform>,
     selectedPlatform: SearchPlatform,
-    playlistsMode: Boolean,
+    searchType: OnlineSearchType,
     onSelectPlatform: (SearchPlatform) -> Unit,
 ) {
     Row(
@@ -67,9 +63,14 @@ internal fun SearchPlatformTabBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         platforms.forEach { platform ->
-            val unsupportedPlaylist = playlistsMode && !platform.supportsPlaylists
+            val unsupported = when (searchType) {
+                OnlineSearchType.PLAYLISTS -> !platform.supportsPlaylists
+                OnlineSearchType.ARTISTS -> !platform.supportsArtists
+                OnlineSearchType.FAVORITES -> !platform.supportsFavorites
+                OnlineSearchType.SONGS -> false
+            }
             SaltZonePillChip(
-                text = if (unsupportedPlaylist) "${platform.displayName} · 不支持歌单" else platform.displayName,
+                text = if (unsupported) "${platform.displayName} · 不支持${searchType.displayName}" else platform.displayName,
                 selected = platform == selectedPlatform,
                 onClick = { onSelectPlatform(platform) },
             )
@@ -81,11 +82,8 @@ internal fun SearchPlatformTabBar(
 internal fun SearchTypeStatusBar(
     state: LxSearchViewState,
     onSelectType: (OnlineSearchType) -> Unit,
-    canSelectSongs: Boolean = false,
-    onEnterSelectMode: (() -> Unit)? = null,
 ) {
-    val playlistSupported = state.platform.supportsPlaylists
-    val statusText = buildSearchStatusText(state, playlistSupported)
+    val statusText = buildSearchStatusText(state)
 
     Column(
         modifier = Modifier
@@ -119,13 +117,6 @@ internal fun SearchTypeStatusBar(
                 )
             }
 
-            if (canSelectSongs && state.type == OnlineSearchType.SONGS && onEnterSelectMode != null) {
-                BatchSelectionTriggerIconButton(
-                    onClick = onEnterSelectMode,
-                    modifier = Modifier.size(40.dp),
-                )
-            }
-
             Surface(
                 shape = RoundedCornerShape(999.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -136,7 +127,7 @@ internal fun SearchTypeStatusBar(
                 ) {
                     OnlineSearchType.entries.forEach { type ->
                         val selected = state.type == type
-                        val muted = type == OnlineSearchType.PLAYLISTS && !playlistSupported && !selected
+                        val muted = !type.supportedBy(state.platform) && !selected
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
@@ -185,18 +176,44 @@ internal fun LocalSourceTag(
     }
 }
 
-private fun buildSearchStatusText(state: LxSearchViewState, playlistSupported: Boolean): String {
+private fun OnlineSearchType.supportedBy(platform: SearchPlatform): Boolean = when (this) {
+    OnlineSearchType.SONGS -> true
+    OnlineSearchType.PLAYLISTS -> platform.supportsPlaylists
+    OnlineSearchType.ARTISTS -> platform.supportsArtists
+    OnlineSearchType.FAVORITES -> platform.supportsFavorites
+}
+
+private fun buildSearchStatusText(state: LxSearchViewState): String {
     val sourceName = state.platform.displayName
-    if (state.type == OnlineSearchType.PLAYLISTS && !playlistSupported) {
-        return "${sourceName}暂不支持歌单搜索"
+    if (!state.type.supportedBy(state.platform)) {
+        return "${sourceName}暂不支持${state.type.displayName}搜索"
     }
-    val localCount = if (state.type == OnlineSearchType.SONGS) state.localSongs.size else state.localPlaylists.size
-    val onlineCount = if (state.type == OnlineSearchType.SONGS) state.items.size else state.playlists.size
-    val unit = if (state.type == OnlineSearchType.SONGS) "首歌曲" else "个歌单"
+    val localCount = when (state.type) {
+        OnlineSearchType.SONGS -> state.localSongs.size
+        OnlineSearchType.PLAYLISTS -> state.localPlaylists.size
+        OnlineSearchType.ARTISTS -> state.localArtists.size
+        OnlineSearchType.FAVORITES -> 0
+    }
+    val onlineCount = when (state.type) {
+        OnlineSearchType.SONGS, OnlineSearchType.FAVORITES -> state.items.size
+        OnlineSearchType.PLAYLISTS -> state.playlists.size
+        OnlineSearchType.ARTISTS -> state.artists.size
+    }
+    val unit = when (state.type) {
+        OnlineSearchType.SONGS -> "首歌曲"
+        OnlineSearchType.PLAYLISTS -> "个歌单"
+        OnlineSearchType.ARTISTS -> "位歌手"
+        OnlineSearchType.FAVORITES -> "首收藏歌曲"
+    }
+    val shortUnit = when (state.type) {
+        OnlineSearchType.SONGS, OnlineSearchType.FAVORITES -> "首"
+        OnlineSearchType.PLAYLISTS -> "个"
+        OnlineSearchType.ARTISTS -> "位"
+    }
     return when {
         state.isLoading && onlineCount == 0 -> "$sourceName · 正在搜索…"
         state.error != null && onlineCount == 0 -> "$sourceName · 加载失败"
-        localCount > 0 && onlineCount > 0 -> "$sourceName · 本地 $localCount + 在线 $onlineCount ${if (state.type == OnlineSearchType.SONGS) "首" else "个"}"
+        localCount > 0 && onlineCount > 0 -> "$sourceName · 本地 $localCount + 在线 $onlineCount $shortUnit"
         onlineCount > 0 -> "$sourceName · $onlineCount $unit"
         localCount > 0 -> "$sourceName · 仅命中 $localCount 个本地结果"
         else -> "$sourceName · 暂无匹配"
@@ -212,7 +229,6 @@ private fun sourceAccentColor(platform: SearchPlatform): Color = when {
     else -> Color(0xFF0891B2)
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun OnlineSongRow(
     item: MediaMetadata,
@@ -221,9 +237,6 @@ internal fun OnlineSongRow(
     swipeEnabled: Boolean,
     snackbarHostState: SnackbarHostState,
     index: Int? = null,
-    inSelectMode: Boolean = false,
-    isSelected: Boolean = false,
-    onSelectedChange: (Boolean) -> Unit = {},
     onPlay: () -> Unit,
 ) {
     SwipeToQueueBox(item = item.toMediaItem(), swipeEnabled = swipeEnabled, snackbarHostState = snackbarHostState) {
@@ -262,26 +275,10 @@ internal fun OnlineSongRow(
                         modifier = Modifier.size(ListThumbnailSize),
                     )
                 },
-                trailingContent = {
-                    if (inSelectMode) {
-                        CircleSelectionIndicator(
-                            isSelected = isSelected,
-                            onToggle = { onSelectedChange(!isSelected) },
-                        )
-                    }
-                },
-                isSelected = inSelectMode && isSelected,
                 isActive = activeId == item.id,
                 modifier = Modifier
                     .weight(1f)
-                    .combinedClickable(
-                        onClick = {
-                            if (inSelectMode) onSelectedChange(!isSelected) else onPlay()
-                        },
-                        onLongClick = {
-                            if (!inSelectMode) onSelectedChange(true)
-                        },
-                    ),
+                    .clickable(onClick = onPlay),
             )
         }
     }

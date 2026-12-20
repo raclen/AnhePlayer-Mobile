@@ -1,6 +1,5 @@
 package com.dd3boh.outertune.ui.screens.search
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Box
@@ -20,8 +19,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.SnackbarHost
@@ -31,23 +28,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.toMutableStateList
-import androidx.compose.runtime.saveable.listSaver
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
-import com.dd3boh.outertune.LocalDatabase
 import com.dd3boh.outertune.LocalPlayerAwareWindowInsets
 import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.LocalSnackbarHostState
@@ -57,21 +49,19 @@ import com.dd3boh.outertune.constants.ThumbnailCornerRadius
 import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.models.toMediaMetadata
 import com.dd3boh.outertune.playback.queues.ListQueue
+import com.dd3boh.outertune.source.SearchArtist
 import com.dd3boh.outertune.source.SearchPlatform
-import com.dd3boh.outertune.ui.component.BatchSelectionAction
-import com.dd3boh.outertune.ui.component.BatchSelectionBottomBar
-import com.dd3boh.outertune.ui.component.BatchSelectionTopBar
+import com.dd3boh.outertune.source.SearchPlaylist
 import com.dd3boh.outertune.ui.component.EmptyPlaceholder
 import com.dd3boh.outertune.ui.component.LazyColumnScrollbar
 import com.dd3boh.outertune.ui.component.items.ItemThumbnail
 import com.dd3boh.outertune.ui.component.items.ListItem
 import com.dd3boh.outertune.ui.component.items.PlaylistListItem
 import com.dd3boh.outertune.ui.component.items.SongListItem
-import com.dd3boh.outertune.ui.dialog.AddToPlaylistDialog
-import com.dd3boh.outertune.ui.theme.LocalMainBackdrop
 import com.dd3boh.outertune.ui.utils.LoadMoreOnScroll
 import com.dd3boh.outertune.ui.utils.adaptiveListColumns
 import com.dd3boh.outertune.ui.utils.itemsInGridRows
+import com.dd3boh.outertune.ui.utils.onlineArtistRoute
 import com.dd3boh.outertune.ui.utils.onlinePlaylistRoute
 import com.dd3boh.outertune.utils.joinByBullet
 import com.dd3boh.outertune.utils.rememberPreference
@@ -91,53 +81,14 @@ fun OnlineSearchResult(
 ) {
     val density = LocalDensity.current
     val playerConnection = LocalPlayerConnection.current ?: return
-    val database = LocalDatabase.current
     val state by viewModel.viewState.collectAsState()
     val activeMetadata by playerConnection.mediaMetadata.collectAsState()
     val isPlaying by playerConnection.isPlaying.collectAsState()
     val swipeEnabled by rememberPreference(SwipeToQueueKey, true)
     val snackbarHostState = LocalSnackbarHostState.current
-    val mainBackdrop = LocalMainBackdrop.current
     val scope = rememberCoroutineScope()
     val sources = platforms
 
-    var inSelectMode by rememberSaveable { mutableStateOf(false) }
-    val selection = rememberSaveable(
-        saver = listSaver<MutableList<String>, String>(
-            save = { it.toList() },
-            restore = { it.toMutableStateList() },
-        ),
-    ) { mutableStateListOf() }
-    val onExitSelectionMode = {
-        inSelectMode = false
-        selection.clear()
-    }
-    if (inSelectMode) {
-        BackHandler(onBack = onExitSelectionMode)
-    }
-    val selectedItems = selection.mapNotNull { id -> state.items.firstOrNull { it.id == id } }
-    val selectedItemIds = remember(selection.toList()) { selection.toSet() }
-    val onToggleItem: (String, Boolean) -> Unit = { itemId, selected ->
-        inSelectMode = true
-        if (selected) {
-            if (!selection.contains(itemId)) selection.add(itemId)
-        } else {
-            selection.remove(itemId)
-        }
-    }
-    var showChoosePlaylistDialog by rememberSaveable { mutableStateOf(false) }
-
-    LaunchedEffect(state.platform, state.type) {
-        onExitSelectionMode()
-    }
-    LaunchedEffect(state.items) {
-        val validIds = state.items.asSequence().map { it.id }.toSet()
-        selection.removeAll { it !in validIds }
-        if (selection.isEmpty() && inSelectMode && state.items.isEmpty()) {
-            inSelectMode = false
-        }
-    }
-    val searchingSongs = state.type == OnlineSearchType.SONGS
     val pagerState = rememberPagerState(
         initialPage = sources.indexOf(state.platform).coerceAtLeast(0),
         pageCount = { sources.size },
@@ -185,7 +136,7 @@ fun OnlineSearchResult(
     val listContentPadding = insets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal).asPaddingValues()
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // 方案 B：一级平台 TabBar + 轻状态行内置「歌曲｜歌单」切换，整体吸顶固定。
+        // 方案 B：一级平台 TabBar + 轻状态行内置「歌曲｜歌单｜歌手｜收藏」切换，整体吸顶固定。
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -194,7 +145,7 @@ fun OnlineSearchResult(
             SearchPlatformTabBar(
                 platforms = sources,
                 selectedPlatform = state.platform,
-                playlistsMode = !searchingSongs,
+                searchType = state.type,
                 onSelectPlatform = { platform ->
                     viewModel.selectPlatform(platform)
                     val targetPage = sources.indexOf(platform)
@@ -206,20 +157,13 @@ fun OnlineSearchResult(
             SearchTypeStatusBar(
                 state = state,
                 onSelectType = viewModel::selectType,
-                canSelectSongs = state.items.isNotEmpty() && !inSelectMode,
-                onEnterSelectMode = { inSelectMode = true },
             )
         }
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             HorizontalPager(
                 state = pagerState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(
-                        top = if (inSelectMode) 54.dp else 0.dp,
-                        bottom = if (inSelectMode) 92.dp else 0.dp,
-                    ),
+                modifier = Modifier.fillMaxSize(),
             ) { page ->
                 val pageSource = sources[page]
                 if (pageSource != state.platform) {
@@ -239,8 +183,17 @@ fun OnlineSearchResult(
                     )
                 }
                 val playlistSupported = state.platform.supportsPlaylists
-                val hasLocalResults = if (searchingSongs) state.localSongs.isNotEmpty() else state.localPlaylists.isNotEmpty()
-                val hasOnlineResults = if (searchingSongs) state.items.isNotEmpty() else state.playlists.isNotEmpty()
+                val hasLocalResults = when (state.type) {
+                    OnlineSearchType.SONGS -> state.localSongs.isNotEmpty()
+                    OnlineSearchType.PLAYLISTS -> state.localPlaylists.isNotEmpty()
+                    OnlineSearchType.ARTISTS -> state.localArtists.isNotEmpty()
+                    OnlineSearchType.FAVORITES -> false
+                }
+                val hasOnlineResults = when (state.type) {
+                    OnlineSearchType.SONGS, OnlineSearchType.FAVORITES -> state.items.isNotEmpty()
+                    OnlineSearchType.PLAYLISTS -> state.playlists.isNotEmpty()
+                    OnlineSearchType.ARTISTS -> state.artists.isNotEmpty()
+                }
                 var hasUserScrolled by remember(pageSource, state.type) { mutableStateOf(savedScroll.userScrolled) }
                 var previousHasLocalResults by remember(pageSource, state.type) { mutableStateOf(hasLocalResults) }
                 val currentHasLocalResults by rememberUpdatedState(hasLocalResults)
@@ -309,7 +262,7 @@ fun OnlineSearchResult(
                     val columns = adaptiveListColumns()
                     LazyColumn(state = listState, contentPadding = listContentPadding) {
                         // 本地结果固定置顶，直接用内联标签区分，不再占用独立标题行。
-                        if (searchingSongs && state.localSongs.isNotEmpty()) {
+                        if (state.type == OnlineSearchType.SONGS && state.localSongs.isNotEmpty()) {
                             val thumbnailSize = (ListThumbnailSize.value * density.density).roundToInt()
                             itemsInGridRows(
                                 items = state.localSongs,
@@ -340,7 +293,7 @@ fun OnlineSearchResult(
                                     },
                                 )
                             }
-                        } else if (!searchingSongs && state.localPlaylists.isNotEmpty()) {
+                        } else if (state.type == OnlineSearchType.PLAYLISTS && state.localPlaylists.isNotEmpty()) {
                             itemsInGridRows(
                                 items = state.localPlaylists,
                                 columns = columns,
@@ -352,71 +305,112 @@ fun OnlineSearchResult(
                                     modifier = Modifier.clickable { navController.navigate("local_playlist/${playlist.id}") },
                                 )
                             }
-                        }
-
-                        if (searchingSongs) {
+                        } else if (state.type == OnlineSearchType.ARTISTS && state.localArtists.isNotEmpty()) {
                             itemsInGridRows(
-                                items = state.items,
+                                items = state.localArtists,
                                 columns = columns,
-                                key = { _, item -> item.id },
-                            ) { _, item ->
-                                OnlineSongRow(
-                                    item = item,
-                                    activeId = activeMetadata?.id,
-                                    isPlaying = isPlaying,
-                                    swipeEnabled = swipeEnabled,
-                                    snackbarHostState = snackbarHostState,
-                                    inSelectMode = inSelectMode,
-                                    isSelected = item.id in selectedItemIds,
-                                    onSelectedChange = { selected -> onToggleItem(item.id, selected) },
-                                ) {
-                                    if (activeMetadata?.id == item.id) playerConnection.player.togglePlayPause()
-                                    else scope.launch {
-                                        val playbackItems = viewModel.preparePlaybackQueue(item.id)
-                                        playerConnection.playQueue(
-                                            ListQueue(
-                                                title = "${state.platform.displayName}搜索：${viewModel.query}",
-                                                items = playbackItems,
-                                                startIndex = playbackItems.indexOfFirst { it.id == item.id },
-                                            ),
-                                            replace = true,
-                                        )
-                                    }
-                                }
-                            }
-                        } else {
-                            itemsInGridRows(
-                                items = state.playlists,
-                                columns = columns,
-                                key = { _, playlist -> "playlist_${playlist.source.sourceId}_${playlist.id}" },
-                            ) { _, playlist ->
+                                key = { _, artist -> "local_artist_${artist.id}" },
+                            ) { _, artist ->
                                 ListItem(
-                                    title = playlist.name,
-                                    subtitle = joinByBullet(playlist.creator.takeIf { it.isNotBlank() }, playlist.songCount?.let { "$it 首" }),
+                                    title = artist.artist.name,
+                                    subtitle = joinByBullet(
+                                        artist.songCount.takeIf { it > 0 }?.let { "$it 首" },
+                                        artist.artist.isLocal.takeIf { it }?.let { "本地歌手" },
+                                    ),
                                     thumbnailContent = {
                                         ItemThumbnail(
-                                            thumbnailUrl = playlist.thumbnailUrl,
+                                            thumbnailUrl = artist.artist.thumbnailUrl,
                                             isActive = false,
                                             isPlaying = false,
                                             shape = RoundedCornerShape(ThumbnailCornerRadius),
                                             modifier = Modifier.size(ListThumbnailSize),
                                         )
                                     },
-                                    modifier = Modifier.clickable { navController.navigate(onlinePlaylistRoute(playlist)) },
+                                    trailingContent = { LocalSourceTag("本地歌手") },
+                                    modifier = Modifier.clickable { navController.navigate("artist/${artist.id}") },
                                 )
                             }
                         }
 
-                        if (!searchingSongs && !playlistSupported) {
+                        when (state.type) {
+                            OnlineSearchType.SONGS, OnlineSearchType.FAVORITES -> {
+                                itemsInGridRows(
+                                    items = state.items,
+                                    columns = columns,
+                                    key = { _, item -> item.id },
+                                ) { _, item ->
+                                    OnlineSongRow(
+                                        item = item,
+                                        activeId = activeMetadata?.id,
+                                        isPlaying = isPlaying,
+                                        swipeEnabled = swipeEnabled,
+                                        snackbarHostState = snackbarHostState,
+                                    ) {
+                                        if (activeMetadata?.id == item.id) playerConnection.player.togglePlayPause()
+                                        else scope.launch {
+                                            val playbackItems = viewModel.preparePlaybackQueue(item.id)
+                                            playerConnection.playQueue(
+                                                ListQueue(
+                                                    title = "${state.platform.displayName}搜索：${viewModel.query}",
+                                                    items = playbackItems,
+                                                    startIndex = playbackItems.indexOfFirst { it.id == item.id },
+                                                ),
+                                                replace = true,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            OnlineSearchType.PLAYLISTS -> {
+                                itemsInGridRows(
+                                    items = state.playlists,
+                                    columns = columns,
+                                    key = { _, playlist -> "playlist_${playlist.id}" },
+                                ) { _, playlist ->
+                                    PlaylistResultRow(
+                                        playlist = playlist,
+                                        onClick = { navController.navigate(onlinePlaylistRoute(playlist)) },
+                                    )
+                                }
+                            }
+                            OnlineSearchType.ARTISTS -> {
+                                itemsInGridRows(
+                                    items = state.artists,
+                                    columns = columns,
+                                    key = { _, artist -> "artist_${artist.id}" },
+                                ) { _, artist ->
+                                    ArtistResultRow(
+                                        artist = artist,
+                                        onClick = {
+                                            navController.navigate(onlineArtistRoute(artist))
+                                        },
+                                    )
+                                }
+                            }
+                        }
+
+                        val unsupported = when (state.type) {
+                            OnlineSearchType.PLAYLISTS -> !state.platform.supportsPlaylists
+                            OnlineSearchType.ARTISTS -> !state.platform.supportsArtists
+                            OnlineSearchType.FAVORITES -> !state.platform.supportsFavorites
+                            OnlineSearchType.SONGS -> false
+                        }
+                        if (unsupported) {
                             item(key = "unsupported") {
                                 EmptyPlaceholder(
                                     icon = Icons.Rounded.Search,
-                                    text = "${state.platform.displayName}暂不支持歌单搜索，请切换其他平台",
+                                    text = "${state.platform.displayName}暂不支持${state.type.displayName}搜索，请切换其他平台",
                                 )
                             }
                         } else {
-                            val empty = if (searchingSongs) state.items.isEmpty() && state.localSongs.isEmpty()
-                                else state.playlists.isEmpty() && state.localPlaylists.isEmpty()
+                            val empty = when (state.type) {
+                                OnlineSearchType.SONGS, OnlineSearchType.FAVORITES ->
+                                    state.items.isEmpty() && (state.type != OnlineSearchType.SONGS || state.localSongs.isEmpty())
+                                OnlineSearchType.PLAYLISTS ->
+                                    state.playlists.isEmpty() && state.localPlaylists.isEmpty()
+                                OnlineSearchType.ARTISTS ->
+                                    state.artists.isEmpty() && state.localArtists.isEmpty()
+                            }
                             if (!state.isLoading && state.error == null && empty) {
                                 item(key = "empty") {
                                     EmptyPlaceholder(
@@ -435,66 +429,6 @@ fun OnlineSearchResult(
                 }
             }
 
-            BatchSelectionTopBar(
-                visible = inSelectMode,
-                selectedCount = selection.size,
-                totalCount = state.items.size,
-                onToggleSelectAll = {
-                    if (selection.size >= state.items.size && state.items.isNotEmpty()) {
-                        selection.clear()
-                    } else {
-                        selection.clear()
-                        selection.addAll(state.items.map { it.id })
-                    }
-                },
-                onDismiss = onExitSelectionMode,
-                backdrop = mainBackdrop,
-            )
-            BatchSelectionBottomBar(
-                visible = inSelectMode,
-                backdrop = mainBackdrop,
-                actions = listOf(
-                    BatchSelectionAction(
-                        icon = Icons.Rounded.Add,
-                        label = "添加到歌单",
-                        enabled = selectedItems.isNotEmpty(),
-                        onClick = { showChoosePlaylistDialog = true },
-                    ),
-                    BatchSelectionAction(
-                        icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                        label = "播放选中队列",
-                        enabled = selectedItems.isNotEmpty(),
-                        onClick = {
-                            if (selectedItems.isNotEmpty()) {
-                                playerConnection.playQueue(
-                                    ListQueue(
-                                        title = "${state.platform.displayName}搜索（已选）",
-                                        items = selectedItems,
-                                    ),
-                                )
-                                onExitSelectionMode()
-                            }
-                        },
-                    ),
-                ),
-            )
-            if (showChoosePlaylistDialog) {
-                val songIds = selectedItems.map { it.id }
-                if (songIds.isEmpty()) {
-                    showChoosePlaylistDialog = false
-                } else {
-                    AddToPlaylistDialog(
-                        navController = navController,
-                        songIds = songIds,
-                        onPreAdd = {
-                            selectedItems.forEach { database.insert(it) }
-                            emptyList()
-                        },
-                        onDismiss = { showChoosePlaylistDialog = false },
-                    )
-                }
-            }
-
             SnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier
@@ -503,4 +437,46 @@ fun OnlineSearchResult(
             )
         }
     }
+}
+
+@Composable
+private fun PlaylistResultRow(playlist: SearchPlaylist, onClick: () -> Unit) {
+    ListItem(
+        title = playlist.name,
+        subtitle = joinByBullet(
+            playlist.creator.takeIf { it.isNotBlank() },
+            playlist.songCount?.let { "$it 首" },
+        ),
+        thumbnailContent = {
+            ItemThumbnail(
+                thumbnailUrl = playlist.thumbnailUrl,
+                isActive = false,
+                isPlaying = false,
+                shape = RoundedCornerShape(ThumbnailCornerRadius),
+                modifier = Modifier.size(ListThumbnailSize),
+            )
+        },
+        modifier = Modifier.clickable(onClick = onClick),
+    )
+}
+
+@Composable
+private fun ArtistResultRow(artist: SearchArtist, onClick: () -> Unit) {
+    ListItem(
+        title = artist.name,
+        subtitle = joinByBullet(
+            artist.songCount?.let { "$it 首歌曲" },
+            artist.albumCount?.let { "$it 张专辑" },
+        ),
+        thumbnailContent = {
+            ItemThumbnail(
+                thumbnailUrl = artist.thumbnailUrl,
+                isActive = false,
+                isPlaying = false,
+                shape = RoundedCornerShape(ThumbnailCornerRadius),
+                modifier = Modifier.size(ListThumbnailSize),
+            )
+        },
+        modifier = Modifier.clickable(onClick = onClick),
+    )
 }

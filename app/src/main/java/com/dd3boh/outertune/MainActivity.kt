@@ -1007,6 +1007,16 @@ class MainActivity : ComponentActivity() {
                                         AlbumScreen(navController, scrollBehavior)
                                     }
                                     composable(
+                                        route = "artist_search/{source}/{id}?name={name}",
+                                        arguments = listOf(
+                                            navArgument("source") { type = NavType.StringType },
+                                            navArgument("id") { type = NavType.StringType },
+                                            navArgument("name") { type = NavType.StringType; defaultValue = "" },
+                                        ),
+                                    ) {
+                                        com.dd3boh.outertune.ui.screens.search.OnlineArtistScreen(navController, scrollBehavior)
+                                    }
+                                    composable(
                                         route = "artist/{artistId}",
                                         arguments = listOf(
                                             navArgument("artistId") {

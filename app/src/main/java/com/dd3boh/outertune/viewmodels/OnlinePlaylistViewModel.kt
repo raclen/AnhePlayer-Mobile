@@ -21,6 +21,8 @@ import com.dd3boh.outertune.source.playlist.OnlinePlaylistFavorites
 import com.dd3boh.outertune.source.qq.QqAccountApi
 import com.dd3boh.outertune.source.qq.QqAccountStore
 import com.dd3boh.outertune.source.qq.QqLoginExpired
+import com.dd3boh.outertune.source.subsonic.SubsonicClient
+import com.dd3boh.outertune.source.subsonic.SubsonicServerStore
 import com.dd3boh.outertune.source.qishui.QishuiAccountApi
 import com.dd3boh.outertune.source.qishui.QishuiAccountStore
 import com.dd3boh.outertune.source.qishui.QishuiLoginExpired
@@ -44,7 +46,10 @@ import javax.inject.Inject
 @HiltViewModel
 class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHandle, application: Application) : ViewModel() {
     private val appContext = application
-    private val source = LxSearchSource.entries.firstOrNull { it.sourceId == savedStateHandle.get<String>("source") }
+    private val routeSource = savedStateHandle.get<String>("source").orEmpty()
+    private val subsonicServerId = routeSource.takeIf { it.startsWith("subsonic:") }?.removePrefix("subsonic:")
+    private val isSubsonicPlaylist = subsonicServerId != null
+    private val source = if (isSubsonicPlaylist) null else LxSearchSource.entries.firstOrNull { it.sourceId == routeSource }
     private val playlistId = savedStateHandle.get<String>("id").orEmpty()
     val isToplist = savedStateHandle.get<String>("kind") == "toplist"
     val isAccountPlaylist = savedStateHandle.get<String>("kind") == "account"
@@ -59,12 +64,17 @@ class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHa
     private var accountReady = !isAccountPlaylist
     val title = if (isAccountPlaylist) "我的歌单" else savedStateHandle.get<String>("title").orEmpty()
         .ifBlank { if (isToplist) "在线排行榜" else "在线歌单" }
-    val sourceName = source?.displayName.orEmpty()
+    private val subsonicServerName = subsonicServerId?.let { id ->
+        SubsonicServerStore.get(application).getServer(id)?.name?.ifBlank { "音乐服务器" }
+    }.orEmpty()
+    val sourceName = if (isSubsonicPlaylist) subsonicServerName else source?.displayName.orEmpty()
     val sourceLabel = if (isToplist) "${sourceName}排行榜" else "${sourceName}歌单"
-    val coverUrl = savedStateHandle.get<String>("cover")?.takeIf { it.startsWith("https://") }
+    val coverUrl = savedStateHandle.get<String>("cover")?.let { cover ->
+        if (cover.startsWith("https://") || cover.startsWith("subsonic-cover:")) cover else null
+    }
     val subtitle = savedStateHandle.get<String>("subtitle").orEmpty()
     val description = savedStateHandle.get<String>("description").orEmpty()
-    val canFavorite: Boolean = !isToplist && !isAccountPlaylist && source != null &&
+    val canFavorite: Boolean = !isToplist && !isAccountPlaylist && !isSubsonicPlaylist && source != null &&
         LxPlaylistClient.supports(source) && playlistId.isNotBlank()
     val isFavorite: StateFlow<Boolean> = if (canFavorite && source != null) {
         application.dataStore.data
@@ -81,16 +91,26 @@ class OnlinePlaylistViewModel @Inject constructor(savedStateHandle: SavedStateHa
         state = mutableState,
         failureMessage = if (isToplist) "排行榜加载失败" else "歌单加载失败",
     ) { page, forceRefresh ->
-        val selectedSource = source
-        require(selectedSource != null && playlistId.isNotBlank()) {
-            if (isToplist) "排行榜参数无效" else "歌单参数无效"
-        }
-        val result = if (isToplist) {
-            LxDiscoverClient.topListSongs(playlistId, selectedSource, page, forceRefresh = forceRefresh)
+        if (isSubsonicPlaylist) {
+            val serverId = subsonicServerId ?: error("歌单参数无效")
+            require(playlistId.isNotBlank()) { "歌单参数无效" }
+            val account = SubsonicServerStore.get(appContext).getServer(serverId)
+                ?: error("该音乐服务器已不可用，请重新选择平台")
+            // Subsonic 歌单详情一次返回全部曲目，不分页；后续页直接结束。
+            val songs = if (page == 1) SubsonicClient(account).playlistSongs(playlistId) else emptyList()
+            LxPage(songs, false)
         } else {
-            LxPlaylistClient.songs(playlistId, selectedSource, page, forceRefresh = forceRefresh)
-        }.getOrThrow()
-        LxPage(result.items.map { it.toMediaMetadata() }, result.hasMore)
+            val selectedSource = source
+            require(selectedSource != null && playlistId.isNotBlank()) {
+                if (isToplist) "排行榜参数无效" else "歌单参数无效"
+            }
+            val result = if (isToplist) {
+                LxDiscoverClient.topListSongs(playlistId, selectedSource, page, forceRefresh = forceRefresh)
+            } else {
+                LxPlaylistClient.songs(playlistId, selectedSource, page, forceRefresh = forceRefresh)
+            }.getOrThrow()
+            LxPage(result.items.map { it.toMediaMetadata() }, result.hasMore)
+        }
     } else null
 
     init {

@@ -2,6 +2,8 @@ package com.dd3boh.outertune.ui.utils
 
 import androidx.navigation.NavController
 import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.source.SearchArtist
+import com.dd3boh.outertune.source.SearchPlaylist
 import com.dd3boh.outertune.source.kugou.KUGOU_CONCEPT_SOURCE
 import com.dd3boh.outertune.source.lx.LxPlaylistInfo
 import com.dd3boh.outertune.source.lx.toplistRouteSummary
@@ -15,18 +17,32 @@ fun NavController.backToMain() {
     do { navigateUp() } while (canNavigateUp)
 }
 
-fun songSearchRoute(query: String, source: String? = null, playlists: Boolean = false): String {
+fun songSearchRoute(
+    query: String,
+    source: String? = null,
+    playlists: Boolean = false,
+    searchType: String? = null,
+): String {
     val keyword = query.urlEncode()
     if (source == KUGOU_CONCEPT_SOURCE) return "kugou/search?query=$keyword"
+    val typeValue = searchType?.takeIf { it.isNotBlank() } ?: if (playlists) "playlists" else null
     return buildString {
         append("search/$keyword")
         val arguments = buildList {
             source?.takeIf { it.isNotBlank() }?.let { add("source=${it.urlEncode()}") }
-            if (playlists) add("type=playlists")
+            typeValue?.takeIf { it != "songs" }?.let { add("type=$it") }
         }
         if (arguments.isNotEmpty()) append("?").append(arguments.joinToString("&"))
     }
 }
+
+fun onlinePlaylistRoute(playlist: SearchPlaylist): String = buildOnlinePlaylistRoute(
+    sourceId = playlist.routeSource,
+    playlistId = playlist.playlistId,
+    title = playlist.name,
+    cover = playlist.thumbnailUrl,
+    subtitle = playlist.creator.takeIf { it.isNotBlank() }?.let { "创建者：$it" },
+)
 
 fun onlinePlaylistRoute(playlist: LxPlaylistInfo): String = buildOnlinePlaylistRoute(
     sourceId = playlist.source.sourceId,
@@ -35,6 +51,9 @@ fun onlinePlaylistRoute(playlist: LxPlaylistInfo): String = buildOnlinePlaylistR
     cover = playlist.thumbnailUrl,
     subtitle = playlist.creator.takeIf { it.isNotBlank() }?.let { "创建者：$it" },
 )
+
+fun onlineArtistRoute(artist: SearchArtist): String =
+    "artist_search/${artist.routeSource.urlEncode()}/${artist.artistId.urlEncode()}?name=${artist.name.urlEncode()}"
 
 fun favoriteOnlinePlaylistRoute(playlist: FavoriteOnlinePlaylist): String = buildOnlinePlaylistRoute(
     sourceId = playlist.sourceId,

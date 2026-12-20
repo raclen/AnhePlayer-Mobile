@@ -100,6 +100,59 @@ class SubsonicClient(val account: SubsonicServerAccount) {
         return parseSongs(payload.objects("song")).songs
     }
 
+    /** 仅按艺人维度搜索并支持偏移分页，供统一搜索列表翻页使用。 */
+    suspend fun searchArtists(
+        query: String,
+        artistCount: Int = DEFAULT_SEARCH_ARTIST_COUNT,
+        artistOffset: Int = 0,
+    ): List<SubsonicArtist> {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) return emptyList()
+        val params = listOf(
+            "query" to keyword,
+            "songCount" to "0",
+            "albumCount" to "0",
+            "artistCount" to artistCount.coerceIn(1, MAX_SEARCH_ARTIST_COUNT).toString(),
+            "artistOffset" to artistOffset.coerceAtLeast(0).toString(),
+        )
+        val payload = searchResultPayload(params)
+        return payload.objects("artist").mapNotNull(::parseArtist).distinctBy { it.id }
+    }
+
+    /**
+     * 在服务器歌单目录中按名称搜索并支持偏移分页。
+     * Subsonic 没有服务端歌单搜索接口，这里读取目录后在本机过滤。
+     */
+    suspend fun searchPlaylists(
+        query: String,
+        playlistCount: Int = DEFAULT_SEARCH_PLAYLIST_COUNT,
+        playlistOffset: Int = 0,
+    ): List<SubsonicPlaylist> {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) return emptyList()
+        return playlists()
+            .filter { it.name.contains(keyword, ignoreCase = true) }
+            .drop(playlistOffset.coerceAtLeast(0))
+            .take(playlistCount.coerceIn(1, MAX_SEARCH_PLAYLIST_COUNT))
+    }
+
+    /** 在服务器收藏歌曲中按歌名或歌手过滤并支持偏移分页，不重复拉取目录。 */
+    suspend fun searchFavorites(
+        query: String,
+        songCount: Int = DEFAULT_SEARCH_SONG_COUNT,
+        songOffset: Int = 0,
+    ): List<MediaMetadata> {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) return emptyList()
+        return starred()
+            .filter { song ->
+                song.title.contains(keyword, ignoreCase = true) ||
+                    song.artists.any { it.name.contains(keyword, ignoreCase = true) }
+            }
+            .drop(songOffset.coerceAtLeast(0))
+            .take(songCount.coerceIn(1, MAX_SEARCH_SONG_COUNT))
+    }
+
     /** 获取有限数量的专辑列表，默认按名称排序。 */
     suspend fun albums(): List<SubsonicAlbum> =
         loadAlbums(type = "alphabeticalByName", size = DEFAULT_ALBUM_LIMIT, offset = 0)
@@ -678,6 +731,9 @@ class SubsonicClient(val account: SubsonicServerAccount) {
         const val MAX_SEARCH_SONG_COUNT = 100
         const val DEFAULT_SEARCH_ALBUM_COUNT = 20
         const val DEFAULT_SEARCH_ARTIST_COUNT = 20
+        const val MAX_SEARCH_ARTIST_COUNT = 100
+        const val DEFAULT_SEARCH_PLAYLIST_COUNT = 15
+        const val MAX_SEARCH_PLAYLIST_COUNT = 100
         const val DEFAULT_ALBUM_LIMIT = 200
         const val MAX_ALBUM_PAGE_SIZE = 500
         const val MAX_ARTIST_ALBUMS = 40

@@ -5,11 +5,15 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dd3boh.outertune.db.MusicDatabase
+import com.dd3boh.outertune.db.entities.Artist
 import com.dd3boh.outertune.db.entities.Playlist
 import com.dd3boh.outertune.db.entities.Song
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.models.toMediaMetadata
+import com.dd3boh.outertune.source.SearchArtist
 import com.dd3boh.outertune.source.SearchPlatform
+import com.dd3boh.outertune.source.SearchPlaylist
+import com.dd3boh.outertune.source.lx.LxArtistClient
 import com.dd3boh.outertune.source.lx.LxMusicInfo
 import com.dd3boh.outertune.source.lx.LxPage
 import com.dd3boh.outertune.source.lx.LxPlaylistClient
@@ -27,7 +31,6 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -46,11 +49,9 @@ class OnlineSearchViewModel @Inject constructor(
             ?: savedStateHandle.get<String>("source"),
         configuredServers,
     ) ?: SearchPlatform.entries(configuredServers).firstOrNull() ?: SearchPlatform.KUWO
-    private val initialType = if ((savedStateHandle.get<String>(KEY_SELECTED_TYPE) ?: savedStateHandle.get<String>("type")) == "playlists") {
-        OnlineSearchType.PLAYLISTS
-    } else {
-        OnlineSearchType.SONGS
-    }
+    private val initialType = OnlineSearchType.fromRoute(
+        savedStateHandle.get<String>(KEY_SELECTED_TYPE) ?: savedStateHandle.get<String>("type"),
+    )
     private val remoteViewState = MutableStateFlow(LxSearchViewState(platform = initialPlatform, type = initialType))
     private var searchJob: Job? = null
     private var generation = 0
@@ -69,8 +70,15 @@ class OnlineSearchViewModel @Inject constructor(
     ) { titleMatches, artistMatches, albumMatches, hiddenState ->
         hiddenState.filterVisible((titleMatches + artistMatches + albumMatches).distinctBy { it.id })
     }
-    val viewState = combine(remoteViewState, localSongs, database.searchPlaylists(query)) { remote, songs, playlists ->
-        remote.copy(localSongs = songs, localPlaylists = playlists)
+    private val localPlaylists = database.searchPlaylists(query)
+    private val localArtists = database.searchArtists(query)
+    val viewState = combine(
+        remoteViewState,
+        localSongs,
+        localPlaylists,
+        localArtists,
+    ) { remote, songs, playlists, artists ->
+        remote.copy(localSongs = songs, localPlaylists = playlists, localArtists = artists)
     }.stateIn(
         viewModelScope, SharingStarted.WhileSubscribed(5_000),
         LxSearchViewState(platform = initialPlatform, type = initialType, isLoading = true),
@@ -93,7 +101,7 @@ class OnlineSearchViewModel @Inject constructor(
         searchJob?.cancel()
         savedStateHandle[KEY_SELECTED_PLATFORM] = platform.platformId
         savedStateHandle[KEY_SELECTED_SOURCE] = platform.lxSource?.sourceId ?: platform.platformId
-        savedStateHandle[KEY_SELECTED_TYPE] = if (type == OnlineSearchType.PLAYLISTS) "playlists" else "songs"
+        savedStateHandle[KEY_SELECTED_TYPE] = type.routeValue
         scrollState = SearchScrollState(platform = platform, type = type)
         savedStateHandle[KEY_SCROLL_INDEX] = 0
         savedStateHandle[KEY_SCROLL_OFFSET] = 0
@@ -119,10 +127,17 @@ class OnlineSearchViewModel @Inject constructor(
         savedStateHandle[KEY_SCROLL_OFFSET] = offset
     }
 
+    private fun OnlineSearchType.supportedBy(platform: SearchPlatform): Boolean = when (this) {
+        OnlineSearchType.SONGS -> true
+        OnlineSearchType.PLAYLISTS -> platform.supportsPlaylists
+        OnlineSearchType.ARTISTS -> platform.supportsArtists
+        OnlineSearchType.FAVORITES -> platform.supportsFavorites
+    }
+
     fun loadMore() {
         val previous = remoteViewState.value
         if (previous.isLoading || (!previous.hasMore && previous.page > 0)) return
-        if (previous.type == OnlineSearchType.PLAYLISTS && !previous.platform.supportsPlaylists) return
+        if (!previous.type.supportedBy(previous.platform)) return
         val requestGeneration = generation
         val nextPage = previous.page + 1
         remoteViewState.update { it.copy(isLoading = true, error = null) }
@@ -152,14 +167,62 @@ class OnlineSearchViewModel @Inject constructor(
                             )
                         }
                     }
+                    OnlineSearchType.FAVORITES -> {
+                        val serverId = previous.platform.subsonicServerId
+                        val page = if (serverId == null) {
+                            SubsonicSearch.searchFavorites(query, nextPage)
+                        } else {
+                            SubsonicSearch.searchFavorites(query, nextPage, serverId)
+                        }
+                        if (requestGeneration != generation) return@launch
+                        remoteViewState.update { current ->
+                            current.copy(
+                                items = (current.items + page.items).distinctBy { it.id },
+                                page = nextPage, hasMore = page.hasMore, isLoading = false, error = null,
+                            )
+                        }
+                    }
                     OnlineSearchType.PLAYLISTS -> {
-                        val lxSource = previous.platform.lxSource
-                            ?: error("${previous.platform.displayName}暂不支持歌单搜索")
-                        val result = LxPlaylistClient.search(query, lxSource, nextPage).getOrThrow()
+                        val result: LxPage<SearchPlaylist> = if (previous.platform.isMusicServer) {
+                            val serverId = previous.platform.subsonicServerId
+                            val page = if (serverId == null) {
+                                SubsonicSearch.searchPlaylists(query, nextPage)
+                            } else {
+                                SubsonicSearch.searchPlaylists(query, nextPage, serverId)
+                            }
+                            LxPage(page.items, page.hasMore)
+                        } else {
+                            val lxSource = previous.platform.lxSource
+                                ?: error("${previous.platform.displayName}暂不支持歌单搜索")
+                            val page = LxPlaylistClient.search(query, lxSource, nextPage).getOrThrow()
+                            LxPage(page.items.map { it.toSearchPlaylist() }, page.hasMore)
+                        }
                         if (requestGeneration != generation) return@launch
                         remoteViewState.update { current ->
                             current.copy(
                                 playlists = (current.playlists + result.items).distinctBy { it.id },
+                                page = nextPage, hasMore = result.hasMore, isLoading = false, error = null,
+                            )
+                        }
+                    }
+                    OnlineSearchType.ARTISTS -> {
+                        val result: LxPage<SearchArtist> = if (previous.platform.isMusicServer) {
+                            val serverId = previous.platform.subsonicServerId
+                            val page = if (serverId == null) {
+                                SubsonicSearch.searchArtists(query, nextPage)
+                            } else {
+                                SubsonicSearch.searchArtists(query, nextPage, serverId)
+                            }
+                            LxPage(page.items, page.hasMore)
+                        } else {
+                            val lxSource = previous.platform.lxSource
+                                ?: error("${previous.platform.displayName}暂不支持歌手搜索")
+                            LxArtistClient.search(query, lxSource, nextPage).getOrThrow()
+                        }
+                        if (requestGeneration != generation) return@launch
+                        remoteViewState.update { current ->
+                            current.copy(
+                                artists = (current.artists + result.items).distinctBy { it.id },
                                 page = nextPage, hasMore = result.hasMore, isLoading = false, error = null,
                             )
                         }
@@ -196,6 +259,16 @@ class OnlineSearchViewModel @Inject constructor(
         return LxSearchClient.loadCover(musicInfo)?.let { item.copy(thumbnailUrl = it) } ?: item
     }
 
+    private fun LxPlaylistInfo.toSearchPlaylist() = SearchPlaylist(
+        id = "${source.sourceId}:$id",
+        name = name,
+        creator = creator,
+        songCount = songCount,
+        thumbnailUrl = thumbnailUrl,
+        routeSource = source.sourceId,
+        playlistId = id,
+    )
+
     private companion object {
         const val KEY_SELECTED_PLATFORM = "selected_platform"
         const val KEY_SELECTED_SOURCE = "selected_source"
@@ -214,15 +287,25 @@ data class SearchScrollState(
     val userScrolled: Boolean = false,
 )
 
-enum class OnlineSearchType(val displayName: String) {
-    SONGS("歌曲"), PLAYLISTS("歌单"),
+enum class OnlineSearchType(val displayName: String, val routeValue: String) {
+    SONGS("歌曲", "songs"),
+    PLAYLISTS("歌单", "playlists"),
+    ARTISTS("歌手", "artists"),
+    FAVORITES("收藏", "favorites");
+
+    companion object {
+        fun fromRoute(value: String?): OnlineSearchType =
+            entries.firstOrNull { it.routeValue == value } ?: SONGS
+    }
 }
 
 data class LxSearchViewState(
     val localSongs: List<Song> = emptyList(),
     val localPlaylists: List<Playlist> = emptyList(),
+    val localArtists: List<Artist> = emptyList(),
     val items: List<MediaMetadata> = emptyList(),
-    val playlists: List<LxPlaylistInfo> = emptyList(),
+    val playlists: List<SearchPlaylist> = emptyList(),
+    val artists: List<SearchArtist> = emptyList(),
     val platform: SearchPlatform = SearchPlatform.KUWO,
     val type: OnlineSearchType = OnlineSearchType.SONGS,
     val page: Int = 0,
