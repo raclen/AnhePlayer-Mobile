@@ -2,6 +2,11 @@ package com.dd3boh.outertune.playback.downloadManager
 
 import android.net.Uri
 import com.dd3boh.outertune.playback.DownloadMetadataWarning
+import com.dd3boh.outertune.playback.qmc.QmcDownloadDecryptor
+import com.dd3boh.outertune.playback.qmc.QmcFormatDetector
+import com.dd3boh.outertune.playback.qmc.QmcKeyException
+import com.dd3boh.outertune.playback.qmc.QmcMemoryKeyStore
+import com.dd3boh.outertune.playback.qmc.QmcStreamCipher
 import com.dd3boh.outertune.utils.reportException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -73,9 +78,10 @@ class DownloadManagerOt(
         abort: Boolean = false,
         fileExtension: String = ".mka",
         requestId: String = UUID.randomUUID().toString(),
+        qmcCipher: QmcStreamCipher? = null,
     ) {
         launch(mediaId, requestId) { task ->
-            runUrlDownload(task, url, displayName, abort, fileExtension)
+            runUrlDownload(task, url, displayName, abort, fileExtension, qmcCipher)
         }
     }
 
@@ -131,6 +137,7 @@ class DownloadManagerOt(
         displayName: String?,
         abort: Boolean,
         fileExtension: String,
+        qmcCipher: QmcStreamCipher? = null,
     ) {
         local.ensureWritable()
         ensureTaskActive(task)
@@ -146,11 +153,18 @@ class DownloadManagerOt(
             .header("Accept", "*/*")
             .build()
         val urlPath = request.url.encodedPath.lowercase(java.util.Locale.ROOT)
-        if (ENCRYPTED_EXTENSIONS.any { urlPath.endsWith(it) }) {
+        val resolvedCipher = qmcCipher ?: QmcMemoryKeyStore.default.findCipher(url)
+        val isQmcV2 = QmcFormatDetector.isQmcV2Path(urlPath)
+        val isQmcV1 = QmcFormatDetector.isQmcV1Path(urlPath)
+        if (ENCRYPTED_EXTENSIONS.any { urlPath.endsWith(it) } && !isQmcV2 && !isQmcV1) {
             throw DownloadInvalidContentException("音源返回加密格式，已拒绝下载")
+        }
+        if (isQmcV2 && resolvedCipher == null) {
+            throw DownloadInvalidContentException("音源返回加密格式且缺少解密密钥，已拒绝下载")
         }
 
         var rawTempFile: File? = null
+        var decryptedTempFile: File? = null
         var stagedFile: File? = null
         var taggedFile: File? = null
         try {
@@ -182,7 +196,42 @@ class DownloadManagerOt(
             }
 
             ensureTaskActive(task)
-            val tempFile = rawTempFile ?: throw IOException("Missing temporary download file")
+            val downloadedFile = rawTempFile ?: throw IOException("Missing temporary download file")
+            if (downloadedFile.length() < 4L) throw DownloadInvalidContentException("下载文件为空或过短")
+
+            var tempFile = downloadedFile
+            val needsQmcCheck = isQmcV2 || isQmcV1 || resolvedCipher != null || QmcFormatDetector.isQmcPath(finalUrl)
+            if (needsQmcCheck) {
+                val candidateDecrypted = File.createTempFile("dl_dec_", ".tmp", stagingDir)
+                val didDecrypt = try {
+                    QmcDownloadDecryptor.decryptFileIfNeeded(
+                        encryptedFile = downloadedFile,
+                        outputFile = candidateDecrypted,
+                        requestUrl = if (QmcFormatDetector.isQmcPath(finalUrl)) finalUrl else url,
+                        contentType = contentType,
+                        explicitCipher = resolvedCipher,
+                        checkCancelled = {
+                            task.ensureActive()
+                            if (!tasks.isCurrent(task)) throw CancellationException("下载任务已替换")
+                        },
+                    )
+                } catch (error: QmcKeyException) {
+                    runCatching { candidateDecrypted.delete() }
+                    throw DownloadInvalidContentException(error.message ?: "加密音频解密失败")
+                } catch (error: Throwable) {
+                    runCatching { candidateDecrypted.delete() }
+                    throw error
+                }
+                if (didDecrypt) {
+                    decryptedTempFile = candidateDecrypted
+                    tempFile = candidateDecrypted
+                    runCatching { downloadedFile.delete() }
+                } else {
+                    runCatching { candidateDecrypted.delete() }
+                }
+            }
+
+            ensureTaskActive(task)
             if (tempFile.length() < 4L) throw DownloadInvalidContentException("下载文件为空或过短")
             val header = tempFile.inputStream().use { input ->
                 ensureTaskActive(task)
@@ -194,11 +243,14 @@ class DownloadManagerOt(
             if (!AudioFormatDetector.hasAudioMagic(header, contentType)) {
                 throw DownloadInvalidContentException("下载内容不是有效音频（可能是加密格式或错误页）")
             }
+            val fallbackExt = QmcFormatDetector.decryptedFallbackExtension(finalUrl)
+                ?: QmcFormatDetector.decryptedFallbackExtension(url)
+                ?: fileExtension
             val realExtension = AudioFormatDetector.detectExtension(
                 headerBytes = header,
                 contentType = contentType,
                 requestUrl = finalUrl,
-                fallbackExtension = fileExtension,
+                fallbackExtension = fallbackExt,
             )
             ensureTaskActive(task)
             val preparedFile = File(stagingDir, "${tempFile.nameWithoutExtension}$realExtension")
@@ -238,6 +290,7 @@ class DownloadManagerOt(
             publishSuccess(task, saved, metadataWarning)
         } finally {
             runCatching { rawTempFile?.delete() }
+            runCatching { decryptedTempFile?.delete() }
             runCatching { stagedFile?.delete() }
             runCatching { taggedFile?.delete() }
         }
@@ -292,10 +345,11 @@ class DownloadManagerOt(
         private const val DOWNLOAD_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
 
-        /** 平台加密容器扩展名：即使服务器忽略请求直接返回，也拒绝写入用户目录 */
+        /** 平台加密容器扩展名：无可用解密能力时拒绝写入用户目录 */
         private val ENCRYPTED_EXTENSIONS = listOf(
-            ".mflac", ".mflac0", ".mgg", ".mgg1", ".mggl", ".mmp4",
-            ".qmcflac", ".qmcogg", ".qmc0", ".qmc2", ".qmc3", ".ncm", ".kwm",
+            ".mflac", ".mflac0", ".mgg", ".mgg0", ".mgg1", ".mggl", ".mmp4", ".mmp3",
+            ".qmcflac", ".qmcogg", ".qmc0", ".qmc2", ".qmc3", ".qmc4", ".qmc6", ".qmc8",
+            ".ncm", ".kwm",
         )
     }
 }

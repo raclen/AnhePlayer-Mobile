@@ -177,6 +177,35 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
     local: ['musicUrl', 'lyric', 'pic'],
   }
 
+  const verifyMusicUrlResponse = (response, fallbackType) => {
+    if (typeof response == 'string') {
+      if (!response || response.length > 4096 || !/^https?:/.test(response)) throw new Error('failed')
+      return {
+        type: fallbackType,
+        url: response,
+      }
+    }
+    if (!response || typeof response != 'object') throw new Error('failed')
+    const payload = (typeof response.url != 'string' && response.data && typeof response.data == 'object')
+      ? response.data
+      : response
+    const url = payload.url
+    if (typeof url != 'string' || !url || url.length > 4096 || !/^https?:/.test(url)) throw new Error('failed')
+    const rawType = typeof payload.type == 'string' && payload.type.length > 0 && payload.type.length <= 32
+      ? payload.type
+      : fallbackType
+    const rawEkey = payload.ekey ?? payload.key ?? payload.ek
+    const data = {
+      type: rawType,
+      url,
+    }
+    if (rawEkey != null && rawEkey !== '') {
+      if (typeof rawEkey != 'string' || rawEkey.length > 4096) throw new Error('failed')
+      data.ekey = rawEkey
+    }
+    return data
+  }
+
   const verifyLyricInfo = (info) => {
     if (typeof info != 'object' || typeof info.lyric != 'string') throw new Error('failed')
     if (info.lyric.length > 51200) throw new Error('failed')
@@ -302,14 +331,10 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
         let result
         switch (data.action) {
           case 'musicUrl':
-            if (typeof response != 'string' || response.length > 2048 || !/^https?:/.test(response)) throw new Error('failed')
             result = {
               source: data.source,
               action: data.action,
-              data: {
-                type: info.type,
-                url: response,
-              },
+              data: verifyMusicUrlResponse(response, info.type),
             }
             break
           case 'lyric':

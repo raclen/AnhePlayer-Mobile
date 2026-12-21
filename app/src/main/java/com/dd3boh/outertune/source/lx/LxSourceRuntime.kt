@@ -17,6 +17,8 @@ import com.dd3boh.outertune.constants.LxSourceQualityKey
 import com.dd3boh.outertune.constants.LxSourceScriptKey
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.playback.hasExplicitQualityMetadata
+import com.dd3boh.outertune.playback.qmc.QmcFormatDetector
+import com.dd3boh.outertune.playback.qmc.QmcMemoryKeyStore
 import com.dd3boh.outertune.playback.withoutQualityRestrictions
 import com.dd3boh.outertune.utils.dataStore
 import com.whl.quickjs.android.QuickJSLoader
@@ -404,7 +406,11 @@ object LxSourceRuntime {
         return runCatching { lxJson.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
     }
 
-    internal data class ResolvedAudio(val url: String, val quality: String)
+    internal data class ResolvedAudio(
+        val url: String,
+        val quality: String,
+        val ekey: String? = null,
+    )
 
     suspend fun resolve(metadata: MediaMetadata, qualityOverride: String? = null): String =
         resolveAudio(metadata, qualityOverride).url
@@ -445,8 +451,18 @@ object LxSourceRuntime {
             result["errorMessage"]?.jsonPrimitive?.contentOrNull ?: "洛雪音源解析失败"
         }
         val audio = result["result"]?.jsonObject?.get("data")?.jsonObject ?: error("洛雪音源没有返回播放地址")
-        val url = audio["url"]?.jsonPrimitive?.contentOrNull ?: error("洛雪音源没有返回播放地址")
-        ResolvedAudio(url, audio["type"]?.jsonPrimitive?.contentOrNull ?: quality)
+        val rawUrl = audio["url"]?.jsonPrimitive?.contentOrNull ?: error("洛雪音源没有返回播放地址")
+        val rawEkey = (audio["ekey"] ?: audio["key"] ?: audio["ek"])?.jsonPrimitive?.contentOrNull
+        val extracted = QmcFormatDetector.extractStreamMetadata(rawUrl, rawEkey)
+        // 解密密钥仅派生后保存在本机进程内存，不写入任何持久化介质或日志。
+        if (extracted.ekey != null) {
+            QmcMemoryKeyStore.default.register(extracted.url, extracted.ekey)
+        }
+        ResolvedAudio(
+            url = extracted.url,
+            quality = audio["type"]?.jsonPrimitive?.contentOrNull ?: quality,
+            ekey = extracted.ekey,
+        )
     }
 
     /**

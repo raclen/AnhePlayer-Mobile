@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.util.fastForEachIndexed
 import androidx.media3.common.C
 import androidx.media3.common.Player
@@ -57,6 +58,15 @@ class QueueBoard(
     val masterQueues = mutableStateListOf<MultiQueueObject>()
     private val TAG = QueueBoard::class.simpleName.toString()
 
+    // QueueBoard 可能在 IO/offload 线程构造并修改，直接写全局 Compose 快照会让主线程组合读到
+    // 失效记录并抛出 IllegalStateException；所有快照状态写入统一串行放进可变快照事务。
+    private val snapshotWriteLock = Any()
+
+    private inline fun <T> mutateSnapshotState(block: () -> T): T =
+        synchronized(snapshotWriteLock) {
+            Snapshot.withMutableSnapshot(block = block)
+        }
+
     private var masterIndex: Int // current queue index
     var detachedHead = false
     var queueRevision: Long = 0L
@@ -70,7 +80,9 @@ class QueueBoard(
             maxQueues = 1
         }
         if (!queues.isEmpty()) {
-            masterQueues.addAll(queues.subList((queues.size - maxQueues).coerceAtLeast(0), queues.size))
+            mutateSnapshotState {
+                masterQueues.addAll(queues.subList((queues.size - maxQueues).coerceAtLeast(0), queues.size))
+            }
         }
         masterIndex = masterQueues.size - 1
     }
@@ -107,9 +119,11 @@ class QueueBoard(
             return
         }
 
-        val item = masterQueues[index]
-        masterQueues.remove(item)
-        masterQueues.add(item)
+        mutateSnapshotState {
+            val item = masterQueues[index]
+            masterQueues.remove(item)
+            masterQueues.add(item)
+        }
         masterIndex = masterQueues.size - 1
 
         regenerateIndexes()
@@ -259,7 +273,7 @@ class QueueBoard(
                 masterQueues.size,
                 continuationEndpoint
             )
-            masterQueues.add(newQueue)
+            mutateSnapshotState { masterQueues.add(newQueue) }
             queueRevision++
 
             if (saveToDb) saveQueueSongs(newQueue)
@@ -391,14 +405,14 @@ class QueueBoard(
         }
 
         saveQueueSongs(item)
-        removalRevision++
+        mutateSnapshotState { removalRevision++ }
         return true
     }
 
     fun removeSongs(item: MultiQueueObject, indices: Set<Int>): Boolean {
         if (!item.removeSongsAtDisplayIndices(indices)) return false
         saveQueueSongs(item)
-        removalRevision++
+        mutateSnapshotState { removalRevision++ }
         return true
     }
 
@@ -413,7 +427,7 @@ class QueueBoard(
 
         val match = masterQueues.firstOrNull { it.title == item.title }
         if (match != null) {
-            masterQueues.remove(match)
+            mutateSnapshotState { masterQueues.remove(match) }
             queueRevision++
             if (masterQueues.isNotEmpty()) {
                 masterIndex -= 1
@@ -458,7 +472,7 @@ class QueueBoard(
             }
         }
 
-        masterQueues.move(fromIndex, toIndex)
+        mutateSnapshotState { masterQueues.move(fromIndex, toIndex) }
         regenerateIndexes()
         saveAllQueues(masterQueues)
     }
@@ -549,8 +563,10 @@ class QueueBoard(
         val found = masterQueues.any { it == queue }
         if (found) {
             val oldIndex = masterQueues.indexOf(queue)
-            val q = masterQueues.removeAt(oldIndex)
-            masterQueues.add(oldIndex, q.copy(title = newName))
+            mutateSnapshotState {
+                val q = masterQueues.removeAt(oldIndex)
+                masterQueues.add(oldIndex, q.copy(title = newName))
+            }
 
             if (QUEUE_DEBUG)
                 Log.d(TAG, "Renamed queue from \"${queue.title}\" to \"$newName\"")

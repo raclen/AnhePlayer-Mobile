@@ -127,14 +127,16 @@ internal fun SearchTypeStatusBar(
                 ) {
                     OnlineSearchType.entries.forEach { type ->
                         val selected = state.type == type
-                        val muted = !type.supportedBy(state.platform) && !selected
+                        // 平台不支持的类型已置灰，直接禁用点击，避免切到不可搜索的空页面。
+                        val supported = type.supportedBy(state.platform)
+                        val muted = !supported && !selected
                         Surface(
                             shape = RoundedCornerShape(999.dp),
                             color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
                             shadowElevation = if (selected) 1.dp else 0.dp,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .clickable { onSelectType(type) },
+                                .clickable(enabled = supported) { onSelectType(type) },
                         ) {
                             Text(
                                 text = type.displayName,
