@@ -16,6 +16,7 @@ internal data class DownloadedAudioDetails(
     val bitrate: Int?,
     val sampleRate: Int?,
     val sizeBytes: Long?,
+    val bitsPerSample: Int? = null,
 )
 
 /** 只从实际音频取值，不使用音质设置或旧的在线播放格式缓存。调用方负责切到 IO。 */
@@ -84,8 +85,12 @@ internal fun readDownloadedAudioDetails(context: Context, uri: Uri): DownloadedA
             "audio/alac" -> "ALAC"
             else -> null
         }
+    // 只对无损或 PCM 文件采用原文件轨道的位深，不把有损解码输出当作音频采样深度。
+    val bitsPerSample = if (track?.getString(MediaFormat.KEY_MIME) in setOf("audio/raw", "audio/flac", "audio/alac")) {
+        track?.positiveInt(MediaFormat.KEY_PCM_ENCODING)?.let(::pcmBitDepth)
+    } else null
     if (mimeType == null && codec == null && bitrate == null && sampleRate == null && sizeBytes == null) return null
-    return DownloadedAudioDetails(mimeType, codec, bitrate, sampleRate, sizeBytes)
+    return DownloadedAudioDetails(mimeType, codec, bitrate, sampleRate, sizeBytes, bitsPerSample)
 }
 
 private fun MediaFormat.positiveInt(key: String): Int? =

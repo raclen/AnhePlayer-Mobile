@@ -56,6 +56,7 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -67,6 +68,8 @@ import androidx.media3.exoplayer.audio.DefaultAudioOffloadSupportProvider
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.SilenceSkippingAudioProcessor
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.LoadEventInfo
+import androidx.media3.exoplayer.source.MediaLoadData
 import androidx.media3.exoplayer.source.ShuffleOrder
 import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.CommandButton
@@ -278,6 +281,10 @@ class MusicService : MediaLibraryService(),
 
     // Player vars
     val currentMediaMetadata = MutableStateFlow<MediaMetadata?>(null)
+    private val audioDetailsTracker = PlaybackAudioDetailsTracker<MusicTarget>()
+    internal val currentAudioDetails = audioDetailsTracker.state
+    private class AudioDetailsTarget(val target: MusicTarget)
+    @Volatile private var audioDetailsTarget: AudioDetailsTarget? = null
 
     private val currentSong = currentMediaMetadata.flatMapLatest { mediaMetadata ->
         database.song(mediaMetadata?.id)
@@ -495,6 +502,32 @@ class MusicService : MediaLibraryService(),
                 // listeners
                 addListener(this@MusicService)
                 addAnalyticsListener(PlaybackStatsListener(false, this@MusicService))
+                addAnalyticsListener(object : AnalyticsListener {
+                    override fun onAudioInputFormatChanged(
+                        eventTime: AnalyticsListener.EventTime,
+                        format: Format,
+                        decoderReuseEvaluation: DecoderReuseEvaluation?,
+                    ) {
+                        val target = audioDetailsEventTarget(eventTime) ?: return
+                        beginAudioDetails(target)
+                        audioDetailsTracker.format(target, format.toAudioStreamDetails())
+                    }
+
+                    override fun onLoadCompleted(
+                        eventTime: AnalyticsListener.EventTime,
+                        loadEventInfo: LoadEventInfo,
+                        mediaLoadData: MediaLoadData,
+                    ) {
+                        if (mediaLoadData.dataType != C.DATA_TYPE_MEDIA) return
+                        val target = audioDetailsEventTarget(eventTime) ?: return
+                        // 唯一 locator 的资源大小已在 open 时上报，不能让旧加载完成事件覆盖换源后的值。
+                        if (target.locator.playbackTraceNumber() != null) return
+                        beginAudioDetails(target)
+                        val spec = loadEventInfo.dataSpec
+                        val size = audioResourceSize(loadEventInfo.responseHeaders, spec.position, spec.length, C.LENGTH_UNSET.toLong())
+                        if (size != null) audioDetailsTracker.size(target, size)
+                    }
+                })
 
                 // misc
                 setOffloadEnabled(dataStore.get(AudioOffloadKey, false))
@@ -1333,6 +1366,10 @@ class MusicService : MediaLibraryService(),
             val resolving = resolvingFactory.createDataSource()
             object : DataSource by resolving {
                 override fun open(dataSpec: DataSpec): Long {
+                    // 加载线程只读取窗口快照，不访问 Player；唯一 locator 防止下一首预加载串入当前曲目。
+                    val detailsTarget = audioDetailsTarget?.takeIf {
+                        it.target.mediaId == dataSpec.key && it.target.locator == dataSpec.uri && it.target.locator.playbackTraceNumber() != null
+                    }
                     val length = try {
                         resolving.open(dataSpec)
                     } catch (error: IOException) {
@@ -1355,6 +1392,15 @@ class MusicService : MediaLibraryService(),
                         }
                         AppLogManager.i(TAG, "playback window=${dataSpec.uri.playbackTraceNumber()} source=MUSIC_SERVER " +
                             "stage=open result=ok content=$type partial=${headers.keys.any { it.equals("Content-Range", true) }}")
+                    }
+                    if (detailsTarget != null) {
+                        val size = audioResourceSize(resolving.responseHeaders, dataSpec.position, dataSpec.length, length)
+                        scope.launch {
+                            if (!isShuttingDownForExit && !playbackHandoff.isRadioSelected && player.playbackState != STATE_IDLE &&
+                                audioDetailsTarget === detailsTarget && currentMusicTarget() == detailsTarget.target) {
+                                if (size != null || dataSpec.position == 0L) audioDetailsTracker.size(detailsTarget.target, size)
+                            }
+                        }
                     }
                     return length
                 }
@@ -1665,6 +1711,38 @@ class MusicService : MediaLibraryService(),
         val index = player.currentMediaItemIndex
         if (index !in 0 until timeline.windowCount) return null
         return MusicTarget(timeline.getWindow(index, Timeline.Window()).uid, item.mediaId, item.localConfiguration?.uri)
+    }
+
+    private fun beginAudioDetails(target: MusicTarget) {
+        // 停播后即使重用同一窗口，也产生新快照，拒绝上一轮 open 的迟到结果。
+        if (audioDetailsTarget?.target != target) audioDetailsTarget = AudioDetailsTarget(target)
+        audioDetailsTracker.begin(target, target.mediaId)
+    }
+
+    private fun audioDetailsEventTarget(eventTime: AnalyticsListener.EventTime): MusicTarget? {
+        if (!::player.isInitialized || isShuttingDownForExit || playbackHandoff.isRadioSelected || player.playbackState == STATE_IDLE) return null
+        val target = currentMusicTarget() ?: return null
+        if (eventTime.windowIndex !in 0 until eventTime.timeline.windowCount) return null
+        val window = eventTime.timeline.getWindow(eventTime.windowIndex, Timeline.Window())
+        return target.takeIf { window.uid == it.windowUid && window.mediaItem.mediaId == it.mediaId }
+    }
+
+    private fun refreshAudioDetails(readTrackFormat: Boolean) {
+        if (!::player.isInitialized) return
+        val target = currentMusicTarget()
+        if (target == null || isShuttingDownForExit || playbackHandoff.isRadioSelected || player.playbackState == STATE_IDLE) {
+            audioDetailsTarget = null
+            audioDetailsTracker.clear()
+            return
+        }
+        // 状态变化和普通 seek 不应以轨道快照覆盖更新、更完整的输入格式。
+        if (!readTrackFormat && audioDetailsTarget?.target == target) return
+        beginAudioDetails(target)
+        val group = exoPlayer.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
+        val format = group?.let { audio ->
+            (0 until audio.length).firstOrNull(audio::isTrackSelected)?.let(audio::getTrackFormat)
+        }
+        audioDetailsTracker.format(target, format?.toAudioStreamDetails() ?: AudioStreamDetails())
     }
 
     private fun MusicTarget.usesOnlineStream(): Boolean = locator?.let { onlinePlaybackRoutes.get(it) } == true
@@ -2525,6 +2603,10 @@ class MusicService : MediaLibraryService(),
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
+        if (events.containsAny(Player.EVENT_TRACKS_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION,
+                EVENT_TIMELINE_CHANGED, EVENT_POSITION_DISCONTINUITY, Player.EVENT_PLAYBACK_STATE_CHANGED)) {
+            refreshAudioDetails(events.containsAny(Player.EVENT_TRACKS_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION))
+        }
         currentMusicTarget()?.let(::ensurePlaybackPath)
         if (sourceRecovery?.token?.target?.let { it != currentMusicTarget() } == true) {
             cancelSourceRecovery(clearRoutes = true)
@@ -2778,6 +2860,8 @@ class MusicService : MediaLibraryService(),
             exoPlayer.release()
         }
         playbackHistoryTracker.clear()
+        audioDetailsTarget = null
+        audioDetailsTracker.clear()
         releaseSelfController()
         super.onDestroy()
         Log.i(TAG, "Terminated MusicService.")

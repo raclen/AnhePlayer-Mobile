@@ -218,6 +218,7 @@ import com.dd3boh.outertune.ui.screens.settings.RadioSettingsScreen
 import com.dd3boh.outertune.ui.screens.settings.SettingsScreen
 import com.dd3boh.outertune.ui.screens.settings.StorageSettings
 import com.dd3boh.outertune.ui.screens.settings.SubsonicServersSettingsScreen
+import com.dd3boh.outertune.ui.theme.CustomAppBackground
 import com.dd3boh.outertune.ui.theme.LocalLiquidGlassEnabled
 import com.dd3boh.outertune.ui.theme.LocalMainBackdrop
 import com.dd3boh.outertune.ui.theme.AnhePlayerTheme
@@ -659,9 +660,7 @@ class MainActivity : ComponentActivity() {
                 }
 
                 BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.surface)
+                    modifier = Modifier.fillMaxSize()
                 ) {
                     val maxW = maxWidth
                     Log.v(MAIN_TAG, "RC-2.2")
@@ -1345,8 +1344,9 @@ class MainActivity : ComponentActivity() {
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .liquidGlassBackdrop(mainBackdrop, enabled = liquidGlassEnabled)
-                                            .background(MaterialTheme.colorScheme.surface)
                                     ) {
+                                        // 全局背景必须位于 NavHost 之前，列表、搜索和设置页才能透出图片。
+                                        CustomAppBackground(modifier = Modifier.fillMaxSize())
                                         navHost()
                                     }
                                     MainNavigationTopBar(

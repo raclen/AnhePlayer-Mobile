@@ -81,6 +81,7 @@ class PlayerConnection(
     val waitingForNetworkConnection: StateFlow<Boolean> = service.waitingForNetworkConnection.asStateFlow()
     val playbackErrorDialogInfo = service.playbackErrorDialogInfo.asStateFlow()
     val playbackPath = service.playbackPath
+    internal val currentAudioDetails = service.currentAudioDetails
     private val actualPlaying = MutableStateFlow(player.isPlaying)
     val isActuallyPlaying = actualPlaying.asStateFlow()
 
