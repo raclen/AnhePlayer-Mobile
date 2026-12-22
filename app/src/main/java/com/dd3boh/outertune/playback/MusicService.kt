@@ -934,6 +934,56 @@ class MusicService : MediaLibraryService(),
     }
 
     /**
+     * 将单曲插播到当前队列并立即播放；若当前没有可用队列，则新建仅含该曲的队列。
+     * 用于搜索结果点歌等场景，避免把整页搜索结果全部写入播放队列。
+     */
+    fun playSingleInCurrentQueue(
+        item: MediaMetadata,
+        playWhenReady: Boolean = true,
+        fallbackTitle: String? = null,
+    ) {
+        rememberQueuePosition()
+        if (playWhenReady) playbackHandoff.selectMusic()
+        queueLoadJob?.cancel()
+        kugouRadioAutoLoadJob?.cancel()
+        kugouRadioActiveLoadKey = null
+        kugouRadioLastAttempt = null
+        if (!qbInit.value) {
+            runBlocking(Dispatchers.IO) {
+                initQueue()
+            }
+        }
+
+        val currentQueue = queueBoard.value.getCurrentQueue()?.takeIf { it.queue.isNotEmpty() }
+        if (currentQueue == null) {
+            playQueue(
+                queue = ListQueue(
+                    title = fallbackTitle ?: item.title,
+                    items = listOf(item),
+                    startIndex = 0,
+                ),
+                playWhenReady = playWhenReady,
+                replace = true,
+            )
+            return
+        }
+
+        queuePlaylistId = currentQueue.playlistId
+        val result = queueBoard.value.playSingleInCurrentQueue(item) ?: return
+        if (SourceCapabilities.isSubsonic(item.source)) {
+            val active = player.currentMediaItem
+            val selected = PlaybackPlatform.fromSource(active?.metadata?.source, active?.metadata?.isLocal == true)
+            AppLogManager.i(
+                TAG,
+                "playback window=${active?.localConfiguration?.uri.playbackTraceNumber()} " +
+                    "stage=queue requested=MUSIC_SERVER selected=${selected.name} sameTrack=${active?.mediaId == result.entry.id}",
+            )
+        }
+        player.prepare()
+        player.playWhenReady = playWhenReady
+    }
+
+    /**
      * Add items to queue, right after current playing item
      */
     fun enqueueNext(items: List<MediaItem>) {

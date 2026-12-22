@@ -125,6 +125,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.util.IdentityHashMap
 
 internal data class QueueSongRow(val key: String, val song: MediaMetadata, val windowIndex: Int = -1)
 
@@ -145,6 +146,27 @@ internal class QueueWindowRows {
         return rows
     }
 }
+
+/** 为尚未加载进播放器的持久化队列条目生成稳定 key，重复歌曲按各自条目区分。 */
+internal class QueueSnapshotRows {
+    private var queueId: Long? = null
+    private val keys = IdentityHashMap<MediaMetadata, String>()
+    private var nextKey = 0L
+
+    fun update(queueId: Long, songs: List<MediaMetadata>): List<QueueSongRow> {
+        if (this.queueId != queueId) {
+            this.queueId = queueId
+            keys.clear()
+            nextKey = 0L
+        }
+        return songs.map { song ->
+            val key = keys[song] ?: "${QueueRowKind.SNAPSHOT.prefix}${queueId}:${nextKey++}"
+                .also { keys[song] = it }
+            QueueSongRow(key, song)
+        }
+    }
+}
+
 internal fun BottomSheetState.openPlaybackQueue(entry: QueueOpenEntry, connection: PlayerConnection?) {
     // 在展开之前记录，即使第一次测量列表就失败，也能区分点击和已完成渲染。
     AppLogManager.crashTrail.openQueue(
@@ -288,6 +310,7 @@ fun BoxScope.QueueContent(
 
     val mutableSongs = remember { mutableStateListOf<QueueSongRow>() }
     val windowRows = remember { QueueWindowRows() }
+    val snapshotRows = remember { QueueSnapshotRows() }
     val lazySongsListState = rememberLazyListState()
     var dragInfo by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var dragOriginalRows by remember { mutableStateOf<List<QueueSongRow>?>(null) }
@@ -335,9 +358,7 @@ fun BoxScope.QueueContent(
         if (fallbackQueue != null && queueWindows.isEmpty()) {
             mutableSongs.apply {
                 clear()
-                addAll(fallbackQueue.getCurrentQueueShuffled().mapIndexed { index, song ->
-                    QueueSongRow("${QueueRowKind.SNAPSHOT.prefix}${fallbackQueue.id}:$index", song)
-                })
+                addAll(snapshotRows.update(fallbackQueue.id, fallbackQueue.getCurrentQueueShuffled()))
             }
         }
     }
@@ -543,8 +564,12 @@ fun BoxScope.QueueContent(
                             contentType = { CONTENT_TYPE_SONG },
                         ) { row ->
                             val isCurrent = row.key == activeKey
-                            val canReorder = !lockQueue && !isSnapshotMode &&
+                            // 多选状态与排序互斥，避免长按多选时误拖动改变队列顺序。
+                            val canReorder = selectedRowKeys.isEmpty() && !lockQueue && if (isSnapshotMode) {
+                                fallbackQueue != null && mutableSongs.size == fallbackQueue.getSize()
+                            } else {
                                 mutableSongs.size == queueWindows.size
+                            }
                             ReorderableItem(
                                 state = reorderableState,
                                 key = row.key,
@@ -846,15 +871,17 @@ internal fun QueueTrackRow(
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 2.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else if (isActive) activeBg else Color.Transparent)
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick,
-            )
-            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
+            .background(if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else if (isActive) activeBg else Color.Transparent),
     ) {
         Column(
-            modifier = Modifier.weight(1f),
+            // 点击与长按只作用于歌曲文字区域，拖动手柄和移除按钮不参与多选。
+            modifier = Modifier
+                .weight(1f)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                )
+                .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
@@ -879,21 +906,28 @@ internal fun QueueTrackRow(
         }
 
         if (dragHandleModifier != null) {
-            Icon(
-                imageVector = Icons.Rounded.DragHandle,
-                contentDescription = stringResource(R.string.queue_reorder_handle),
-                tint = contentColor.copy(alpha = 0.52f),
+            Box(
                 modifier = Modifier
-                    .padding(start = 4.dp, end = 2.dp)
-                    .size(28.dp)
+                    .padding(start = 2.dp)
+                    .size(40.dp)
+                    .clip(CircleShape)
                     .then(dragHandleModifier),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DragHandle,
+                    contentDescription = stringResource(R.string.queue_reorder_handle),
+                    tint = contentColor.copy(alpha = 0.52f),
+                    modifier = Modifier.size(24.dp),
+                )
+            }
         }
 
         if (onRemove != null) {
             Spacer(Modifier.width(4.dp))
             Box(
                 modifier = Modifier
+                    .padding(end = 6.dp)
                     .size(36.dp)
                     .clip(CircleShape)
                     .clickable(onClick = onRemove),

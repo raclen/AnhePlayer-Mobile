@@ -48,7 +48,6 @@ import com.dd3boh.outertune.constants.SwipeToQueueKey
 import com.dd3boh.outertune.constants.ThumbnailCornerRadius
 import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.models.toMediaMetadata
-import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.source.SearchArtist
 import com.dd3boh.outertune.source.SearchPlatform
 import com.dd3boh.outertune.source.SearchPlaylist
@@ -67,6 +66,7 @@ import com.dd3boh.outertune.utils.joinByBullet
 import com.dd3boh.outertune.utils.rememberPreference
 import com.dd3boh.outertune.viewmodels.OnlineSearchType
 import com.dd3boh.outertune.viewmodels.OnlineSearchViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -87,7 +87,12 @@ fun OnlineSearchResult(
     val swipeEnabled by rememberPreference(SwipeToQueueKey, true)
     val snackbarHostState = LocalSnackbarHostState.current
     val scope = rememberCoroutineScope()
+    var pendingPlayJob by remember { mutableStateOf<Job?>(null) }
     val sources = platforms
+
+    DisposableEffect(Unit) {
+        onDispose { pendingPlayJob?.cancel() }
+    }
 
     val pagerState = rememberPagerState(
         initialPage = sources.indexOf(state.platform).coerceAtLeast(0),
@@ -283,13 +288,8 @@ fun OnlineSearchResult(
                                     thumbnailSize = thumbnailSize,
                                     trailingBadge = { LocalSourceTag("本地歌曲") },
                                     onPlay = {
-                                        playerConnection.playQueue(
-                                            ListQueue(
-                                                title = "本地搜索：${viewModel.query}",
-                                                items = state.localSongs.map { it.toMediaMetadata() },
-                                                startIndex = index,
-                                            ),
-                                        )
+                                        pendingPlayJob?.cancel()
+                                        playerConnection.playSingleInCurrentQueue(song.toMediaMetadata())
                                     },
                                 )
                             }
@@ -346,17 +346,15 @@ fun OnlineSearchResult(
                                         swipeEnabled = swipeEnabled,
                                         snackbarHostState = snackbarHostState,
                                     ) {
-                                        if (activeMetadata?.id == item.id) playerConnection.player.togglePlayPause()
-                                        else scope.launch {
-                                            val playbackItems = viewModel.preparePlaybackQueue(item.id)
-                                            playerConnection.playQueue(
-                                                ListQueue(
-                                                    title = "${state.platform.displayName}搜索：${viewModel.query}",
-                                                    items = playbackItems,
-                                                    startIndex = playbackItems.indexOfFirst { it.id == item.id },
-                                                ),
-                                                replace = true,
-                                            )
+                                        if (activeMetadata?.id == item.id) {
+                                            pendingPlayJob?.cancel()
+                                            playerConnection.player.togglePlayPause()
+                                        } else {
+                                            pendingPlayJob?.cancel()
+                                            pendingPlayJob = scope.launch {
+                                                val selected = viewModel.prepareSinglePlayback(item.id) ?: item
+                                                playerConnection.playSingleInCurrentQueue(selected)
+                                            }
                                         }
                                     }
                                 }

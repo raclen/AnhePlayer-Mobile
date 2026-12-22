@@ -13,6 +13,86 @@ internal enum class QueueStartOrder {
     RANDOM,
 }
 
+internal data class SingleQueueInsertResult(
+    val targetDisplayIndex: Int,
+    val inserted: Boolean,
+    val updatedExisting: Boolean,
+    val entry: MediaMetadata,
+)
+
+/**
+ * 将单曲插播到当前队列中，保留队列原有顺序与随机状态：
+ * - 若队列中已存在同一首歌（按歌曲 ID 匹配），直接选中该条目（必要时补全封面等最新元数据），不重复插入；
+ * - 否则插入到当前播放位置的下一位（currentDisplayIndex + 1），并同步维护随机索引与当前位置。
+ */
+internal fun MultiQueueObject.insertOrSelectSingleSong(
+    song: MediaMetadata,
+    currentDisplayIndex: Int,
+): SingleQueueInsertResult {
+    if (shuffled && !hasValidShuffleIndices()) {
+        val repaired = getCurrentQueueShuffled()
+        repaired.forEachIndexed { index, item -> item.shuffleIndex = index }
+    }
+    val displayed = getCurrentQueueShuffled()
+    val existingDisplayIndex = displayed.indexOfFirst { it.id == song.id }
+    if (existingDisplayIndex >= 0) {
+        val existing = displayed[existingDisplayIndex]
+        val originalIndex = queue.indexOfFirst { it === existing }.takeIf { it >= 0 }
+            ?: queue.indexOfFirst { it.id == existing.id }
+        val merged = song.copy(
+            thumbnailUrl = song.thumbnailUrl ?: existing.thumbnailUrl,
+            composeUidWorkaround = existing.composeUidWorkaround,
+            shuffleIndex = existing.shuffleIndex,
+        )
+        val updated = originalIndex in queue.indices && merged != existing
+        if (updated) {
+            queue[originalIndex] = merged
+        }
+        queuePos = originalIndex.coerceIn(queue.indices)
+        lastSongPos = C.TIME_UNSET
+        return SingleQueueInsertResult(
+            targetDisplayIndex = existingDisplayIndex,
+            inserted = false,
+            updatedExisting = updated,
+            entry = if (updated) merged else existing,
+        )
+    }
+
+    val insertPos = if (currentDisplayIndex in displayed.indices) {
+        currentDisplayIndex + 1
+    } else {
+        displayed.size
+    }
+
+    if (shuffled) {
+        for (i in insertPos until displayed.size) {
+            displayed[i].shuffleIndex += 1
+        }
+        val entry = song.copy(shuffleIndex = insertPos)
+        queue.add(entry)
+        queuePos = queue.lastIndex
+        lastSongPos = C.TIME_UNSET
+        return SingleQueueInsertResult(
+            targetDisplayIndex = insertPos,
+            inserted = true,
+            updatedExisting = false,
+            entry = entry,
+        )
+    } else {
+        val entry = song.copy(shuffleIndex = insertPos)
+        queue.add(insertPos, entry)
+        queue.forEachIndexed { index, item -> item.shuffleIndex = index }
+        queuePos = insertPos
+        lastSongPos = C.TIME_UNSET
+        return SingleQueueInsertResult(
+            targetDisplayIndex = insertPos,
+            inserted = true,
+            updatedExisting = false,
+            entry = entry,
+        )
+    }
+}
+
 internal fun MultiQueueObject.applyPlaybackOrder(
     shuffleEnabled: Boolean,
     startOrder: QueueStartOrder = QueueStartOrder.RESTORE,

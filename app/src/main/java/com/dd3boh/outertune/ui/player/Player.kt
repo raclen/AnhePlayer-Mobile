@@ -990,6 +990,7 @@ private fun LandscapeRightPane(
 
     val queueListState = rememberLazyListState()
     val queueWindowRows = remember { QueueWindowRows() }
+    val queueSnapshotRows = remember { QueueSnapshotRows() }
     val fallbackQueue = if (queueWindows.isEmpty()) queueBoard.getCurrentQueue() else null
     val queueCount = if (queueWindows.isNotEmpty()) queueWindows.size else fallbackQueue?.getSize() ?: 0
     val activeIndex = if (queueWindows.isNotEmpty()) currentWindowIndex else fallbackQueue?.getQueuePosShuffled() ?: -1
@@ -1189,11 +1190,9 @@ private fun LandscapeRightPane(
                     if (queueWindows.isNotEmpty()) {
                         queueItems.addAll(queueWindowRows.update(queueWindows))
                     } else {
-                        queueItems.addAll(
-                            fallbackQueue?.getCurrentQueueShuffled().orEmpty().mapIndexed { index, song ->
-                                QueueSongRow("snapshot_${fallbackQueue?.id}:$index", song, index)
-                            }
-                        )
+                        fallbackQueue?.let { queue ->
+                            queueItems.addAll(queueSnapshotRows.update(queue.id, queue.getCurrentQueueShuffled()))
+                        }
                     }
                 }
                 val reorderableState = rememberReorderableLazyListState(
@@ -1230,8 +1229,13 @@ private fun LandscapeRightPane(
                     }
                 }
                 val queuePlayMode = PlayMode.from(shuffleModeEnabled, repeatMode)
-                val activeQueueKey = dragOriginalRows?.getOrNull(activeIndex)?.key
-                    ?: queueItems.firstOrNull { it.windowIndex == activeIndex }?.key
+                val activeQueueKey = if (dragInfo != null) {
+                    dragOriginalRows?.getOrNull(activeIndex)?.key
+                } else if (fallbackQueue != null) {
+                    queueItems.getOrNull(activeIndex)?.key
+                } else {
+                    queueItems.firstOrNull { it.windowIndex == activeIndex }?.key
+                } ?: queueItems.getOrNull(activeIndex)?.key
                 val activeQueueDisplayIndex = activeQueueKey?.let { key -> queueItems.indexOfFirst { it.key == key } }
                     ?.takeIf { it in queueItems.indices } ?: activeIndex
 
@@ -1323,8 +1327,11 @@ private fun LandscapeRightPane(
                                     key = { _, row -> row.key }
                                 ) { _, row ->
                                     val isCurrent = row.key == activeQueueKey
-                                    val canReorder = !lockQueue && fallbackQueue == null &&
+                                    val canReorder = !lockQueue && if (fallbackQueue != null) {
+                                        queueItems.size == fallbackQueue.getSize()
+                                    } else {
                                         queueItems.size == queueWindows.size
+                                    }
                                     ReorderableItem(
                                         state = reorderableState,
                                         key = row.key,
@@ -1336,7 +1343,12 @@ private fun LandscapeRightPane(
                                             darkSurface = useDarkTheme,
                                             contentColor = onBackgroundColor,
                                             onClick = {
-                                                val queueIndex = row.windowIndex
+                                                val queueIndex = if (queueWindows.isNotEmpty()) {
+                                                    row.windowIndex
+                                                } else {
+                                                    queueItems.indexOfFirst { it.key == row.key }
+                                                }
+                                                if (queueIndex !in queueItems.indices) return@QueueTrackRow
                                                 if (queueWindows.isNotEmpty()) {
                                                     if (isCurrent) {
                                                         playerConnection.player.togglePlayPause()
@@ -1352,7 +1364,12 @@ private fun LandscapeRightPane(
                                                 }
                                             },
                                             onRemove = {
-                                                val queueIndex = row.windowIndex
+                                                val queueIndex = if (queueWindows.isNotEmpty()) {
+                                                    row.windowIndex
+                                                } else {
+                                                    queueItems.indexOfFirst { it.key == row.key }
+                                                }
+                                                if (queueIndex !in queueItems.indices) return@QueueTrackRow
                                                 if (queueWindows.isNotEmpty()) {
                                                     if (queueBoard.removeCurrentQueueSong(queueIndex)) {
                                                         playerConnection.player.removeMediaItem(queueIndex)

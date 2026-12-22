@@ -534,44 +534,77 @@ internal fun rememberKugouPlayback(navController: NavController): KugouPlayback 
     val snackbar = LocalSnackbarHostState.current
     val scope = rememberCoroutineScope()
     val preparation = remember { KugouPlaybackPreparation() }
-    return KugouPlayback(cancel = { preparation.job?.cancel() }) { songs, index, title, playlistId, canPlay ->
-        preparation.job?.cancel()
-        preparation.job = scope.launch {
-            try {
-                if (songs.isNotEmpty() && canPlay()) {
-                    if (songs.any { it.source == KUGOU_CONCEPT_SOURCE } && KugouConcept.accountState.value.status != KugouAccountStatus.SIGNED_IN) {
-                        if (snackbar.showSnackbar("酷狗账号需要登录，请前往设置", actionLabel = "前往设置", withDismissAction = true) == SnackbarResult.ActionPerformed) {
-                            navController.navigate("settings/kugou")
-                        }
-                    } else if (player == null) {
-                        snackbar.showSnackbar("播放器尚未连接，请稍后重试")
-                    } else {
-                        val session = KugouConcept.sessionVersion.value
-                        val needsAccount = songs.any { it.source == KUGOU_CONCEPT_SOURCE }
-                        withContext(Dispatchers.IO) { songs.forEach { database.insert(it) } }
-                        // 频道切换准备期间，用户可能暂停或改播其他内容；落队列前再次核对。
-                        if ((!needsAccount || session == KugouConcept.sessionVersion.value) && canPlay()) {
-                            player.playQueue(ListQueue(playlistId = playlistId, title = title, items = songs, startIndex = index.coerceIn(songs.indices)))
+    return KugouPlayback(
+        cancel = { preparation.job?.cancel() },
+        play = { songs, index, title, playlistId, canPlay ->
+            preparation.job?.cancel()
+            preparation.job = scope.launch {
+                try {
+                    if (songs.isNotEmpty() && canPlay()) {
+                        if (songs.any { it.source == KUGOU_CONCEPT_SOURCE } && KugouConcept.accountState.value.status != KugouAccountStatus.SIGNED_IN) {
+                            if (snackbar.showSnackbar("酷狗账号需要登录，请前往设置", actionLabel = "前往设置", withDismissAction = true) == SnackbarResult.ActionPerformed) {
+                                navController.navigate("settings/kugou")
+                            }
+                        } else if (player == null) {
+                            snackbar.showSnackbar("播放器尚未连接，请稍后重试")
+                        } else {
+                            val session = KugouConcept.sessionVersion.value
+                            val needsAccount = songs.any { it.source == KUGOU_CONCEPT_SOURCE }
+                            withContext(Dispatchers.IO) { songs.forEach { database.insert(it) } }
+                            // 频道切换准备期间，用户可能暂停或改播其他内容；落队列前再次核对。
+                            if ((!needsAccount || session == KugouConcept.sessionVersion.value) && canPlay()) {
+                                player.playQueue(ListQueue(playlistId = playlistId, title = title, items = songs, startIndex = index.coerceIn(songs.indices)))
+                            }
                         }
                     }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    snackbar.showSnackbar(error.message ?: "播放准备失败，请重试")
                 }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                snackbar.showSnackbar(error.message ?: "播放准备失败，请重试")
             }
-        }
-    }
+        },
+        playSingleTrack = { song, canPlay ->
+            preparation.job?.cancel()
+            preparation.job = scope.launch {
+                try {
+                    if (canPlay()) {
+                        val needsAccount = song.source == KUGOU_CONCEPT_SOURCE
+                        if (needsAccount && KugouConcept.accountState.value.status != KugouAccountStatus.SIGNED_IN) {
+                            if (snackbar.showSnackbar("酷狗账号需要登录，请前往设置", actionLabel = "前往设置", withDismissAction = true) == SnackbarResult.ActionPerformed) {
+                                navController.navigate("settings/kugou")
+                            }
+                        } else if (player == null) {
+                            snackbar.showSnackbar("播放器尚未连接，请稍后重试")
+                        } else {
+                            val session = KugouConcept.sessionVersion.value
+                            withContext(Dispatchers.IO) { database.insert(song) }
+                            if ((!needsAccount || session == KugouConcept.sessionVersion.value) && canPlay()) {
+                                player.playSingleInCurrentQueue(song)
+                            }
+                        }
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    snackbar.showSnackbar(error.message ?: "播放准备失败，请重试")
+                }
+            }
+        },
+    )
 }
 
 internal class KugouPlayback(
     val cancel: () -> Unit,
     private val play: (List<MediaMetadata>, Int, String, String?, () -> Boolean) -> Unit,
+    private val playSingleTrack: (MediaMetadata, () -> Boolean) -> Unit,
 ) {
     operator fun invoke(
         songs: List<MediaMetadata>, index: Int, title: String,
         playlistId: String? = null, canPlay: () -> Boolean = { true },
     ) = play(songs, index, title, playlistId, canPlay)
+
+    fun playSingle(song: MediaMetadata, canPlay: () -> Boolean = { true }) = playSingleTrack(song, canPlay)
 }
 
 private class KugouPlaybackPreparation(var job: Job? = null)

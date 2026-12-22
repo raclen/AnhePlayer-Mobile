@@ -402,6 +402,21 @@ class PlayerConnection(
     }
 
     /**
+     * 将单曲插播到当前队列并立即播放；当前无队列时自动新建单曲队列。
+     */
+    fun playSingleInCurrentQueue(
+        item: MediaMetadata,
+        playWhenReady: Boolean = true,
+        fallbackTitle: String? = null,
+    ) {
+        service.playSingleInCurrentQueue(
+            item = item,
+            playWhenReady = playWhenReady,
+            fallbackTitle = fallbackTitle,
+        )
+    }
+
+    /**
      * Add item to queue, right after current playing item
      */
     fun enqueueNext(item: MediaItem) = enqueueNext(listOf(item))

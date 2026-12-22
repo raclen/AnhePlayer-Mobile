@@ -329,6 +329,98 @@ class QueuePlaybackOrderTest {
         assertEquals(C.TIME_UNSET, q.lastSongPos)
     }
 
+    @Test fun `insertOrSelectSingleSong inserts right after current song in sequential queue`() {
+        val q = queue(song("a"), song("b"), song("c"), start = 0)
+        q.lastSongPos = 21_000L
+
+        val result = q.insertOrSelectSingleSong(song("search_1"), currentDisplayIndex = 0)
+
+        assertTrue(result.inserted)
+        assertFalse(result.updatedExisting)
+        assertEquals(1, result.targetDisplayIndex)
+        assertEquals(listOf("a", "search_1", "b", "c"), q.getCurrentQueueShuffled().map { it.id })
+        assertEquals("search_1", q.getCurrentSong()?.id)
+        assertEquals(1, q.getQueuePosShuffled())
+        assertEquals(C.TIME_UNSET, q.lastSongPos)
+        assertEquals((0..3).toList(), q.queue.map { it.shuffleIndex })
+
+        // 当前位于队尾时应插入到末尾并选中。
+        val tailResult = q.insertOrSelectSingleSong(song("search_2"), currentDisplayIndex = 3)
+        assertTrue(tailResult.inserted)
+        assertEquals(4, tailResult.targetDisplayIndex)
+        assertEquals(listOf("a", "search_1", "b", "c", "search_2"), q.getCurrentQueueShuffled().map { it.id })
+        assertEquals("search_2", q.getCurrentSong()?.id)
+    }
+
+    @Test fun `insertOrSelectSingleSong preserves shuffle order and stays on inserted song when unshuffled`() {
+        val q = queue(song("a"), song("b"), song("c"), song("d"), start = 1)
+        q.applyPlaybackOrder(true, QueueStartOrder.SELECTED, Random(8))
+        val beforeShuffled = q.getCurrentQueueShuffled().map { it.id }
+
+        val result = q.insertOrSelectSingleSong(song("search_x"), currentDisplayIndex = 0)
+
+        assertTrue(result.inserted)
+        assertEquals(1, result.targetDisplayIndex)
+        assertEquals(
+            listOf(beforeShuffled[0], "search_x") + beforeShuffled.drop(1),
+            q.getCurrentQueueShuffled().map { it.id },
+        )
+        assertEquals("search_x", q.getCurrentSong()?.id)
+        assertEquals(1, q.getQueuePosShuffled())
+        assertEquals((0..4).toList(), q.queue.map { it.shuffleIndex }.sorted())
+
+        // 关闭随机播放后仍停留在刚插播的歌曲，不会跳到其他曲目。
+        assertTrue(q.applyPlaybackOrder(false))
+        assertEquals("search_x", q.getCurrentSong()?.id)
+        assertEquals(4, q.getQueuePosShuffled())
+    }
+
+    @Test fun `insertOrSelectSingleSong jumps to existing track without duplicating and refreshes missing cover`() {
+        val q = queue(
+            song("a").copy(thumbnailUrl = "https://existing/a.jpg"),
+            song("b"),
+            song("c"),
+            start = 0,
+        )
+        q.applyPlaybackOrder(true, QueueStartOrder.SELECTED, Random(8))
+        val beforeShuffled = q.getCurrentQueueShuffled().map { it.id }
+        val targetIndex = beforeShuffled.indexOf("b")
+        val targetShuffleIndex = q.getCurrentQueueShuffled()[targetIndex].shuffleIndex
+
+        val jumpResult = q.insertOrSelectSingleSong(
+            song("b").copy(thumbnailUrl = "https://new/b.jpg"),
+            currentDisplayIndex = 0,
+        )
+
+        assertFalse(jumpResult.inserted)
+        assertTrue(jumpResult.updatedExisting)
+        assertEquals(targetIndex, jumpResult.targetDisplayIndex)
+        assertEquals(beforeShuffled, q.getCurrentQueueShuffled().map { it.id })
+        assertEquals("b", q.getCurrentSong()?.id)
+        assertEquals("https://new/b.jpg", q.getCurrentSong()?.thumbnailUrl)
+        assertEquals(targetShuffleIndex, q.getCurrentSong()?.shuffleIndex)
+        assertEquals(C.TIME_UNSET, q.lastSongPos)
+
+        // 搜索结果缺少封面时不覆盖队列中已有封面。
+        val keepCoverResult = q.insertOrSelectSingleSong(song("a"), currentDisplayIndex = targetIndex)
+        assertFalse(keepCoverResult.inserted)
+        assertFalse(keepCoverResult.updatedExisting)
+        assertEquals("https://existing/a.jpg", q.getCurrentSong()?.thumbnailUrl)
+    }
+
+    @Test fun `insertOrSelectSingleSong repairs broken shuffle indices before inserting`() {
+        val q = queue(song("a"), song("b"), song("c"), start = 1)
+        q.shuffled = true
+        q.queue.forEach { it.shuffleIndex = 0 }
+
+        val result = q.insertOrSelectSingleSong(song("search_fix"), currentDisplayIndex = 1)
+
+        assertTrue(result.inserted)
+        assertEquals(2, result.targetDisplayIndex)
+        assertEquals("search_fix", q.getCurrentSong()?.id)
+        assertEquals((0..3).toList(), q.queue.map { it.shuffleIndex }.sorted())
+    }
+
     private fun song(id: String) = MediaMetadata(id, id, emptyList(), 180, genre = null)
 
     private fun queue(vararg items: MediaMetadata, start: Int) =

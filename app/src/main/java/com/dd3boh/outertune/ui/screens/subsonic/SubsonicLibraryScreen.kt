@@ -43,6 +43,7 @@ import androidx.navigation.NavController
 import coil3.compose.AsyncImage
 import com.dd3boh.outertune.LocalDownloadUtil
 import com.dd3boh.outertune.LocalPlayerConnection
+import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.models.artistDisplayText
 import com.dd3boh.outertune.playback.queues.ListQueue
@@ -257,11 +258,22 @@ fun SubsonicLibraryScreen(
                 itemsIndexed(songs) { index, song ->
                     val downloaded by downloads.getDownload(song.id).collectAsState(initial = null)
                     val isFavorite = song.liked
+                    val isSearchSongResult = detailRequest == null && submittedQuery.isNotBlank()
                     MediaMetadataListItem(
                         mediaMetadata = song,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { play(songs, index, detailRequest?.title ?: "${server?.name.orEmpty()} · ${section.title}") },
+                            .clickable {
+                                if (isSearchSongResult) {
+                                    if (player != null && currentMedia?.id == song.id) {
+                                        player.player.togglePlayPause()
+                                    } else {
+                                        player?.playSingleInCurrentQueue(song)
+                                    }
+                                } else {
+                                    play(songs, index, detailRequest?.title ?: "${server?.name.orEmpty()} · ${section.title}")
+                                }
+                            },
                         isActive = currentMedia?.id == song.id,
                         isPlaying = isPlaying,
                         showLikedIcon = false,

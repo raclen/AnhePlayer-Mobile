@@ -44,6 +44,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.navigation.NavController
+import com.dd3boh.outertune.LocalPlayerConnection
+import com.dd3boh.outertune.extensions.togglePlayPause
+import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.source.kugou.KugouAccountStatus
 import com.dd3boh.outertune.source.kugou.KugouConcept
 import com.dd3boh.outertune.source.kugou.KugouSearchType
@@ -59,9 +62,19 @@ fun KugouSearchScreen(
 ) {
     val state by viewModel.state.collectAsState()
     val history by viewModel.history.collectAsState()
+    val playerConnection = LocalPlayerConnection.current
+    val activeMetadata = playerConnection?.mediaMetadata?.collectAsState()?.value
     val playback = rememberKugouPlayback(navController)
     val focus = LocalFocusManager.current
     val account by KugouConcept.accountState.collectAsState()
+    fun playSearchResult(song: MediaMetadata) {
+        if (playerConnection != null && activeMetadata?.id == song.id) {
+            playback.cancel()
+            playerConnection.player.togglePlayPause()
+        } else {
+            playback.playSingle(song)
+        }
+    }
     val listState = rememberLazyListState()
     val canLoadMore = if (state.type == KugouSearchType.SONG) {
         state.songs.isNotEmpty() && state.songsHasMore && !state.songsLoading && state.songsError == null
@@ -134,8 +147,8 @@ fun KugouSearchScreen(
                         Text("${state.localSongs.size} 首本地歌曲", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                     }
-                    itemsIndexed(state.localSongs, key = { _, song -> "local_${song.id}" }) { index, song ->
-                        KugouSongRow(song, navController, onPlay = { playback(state.localSongs, index, "本地搜索：${state.query.trim()}") }, sourceLabel = "本地音乐")
+                    itemsIndexed(state.localSongs, key = { _, song -> "local_${song.id}" }) { _, song ->
+                        KugouSongRow(song, navController, onPlay = { playSearchResult(song) }, sourceLabel = "本地音乐")
                     }
                 }
                 item("online_title") {
@@ -158,8 +171,8 @@ fun KugouSearchScreen(
                     }
                 }
                 if (state.type == KugouSearchType.SONG) {
-                    itemsIndexed(state.songs, key = { _, song -> "online_${song.id}" }) { index, song ->
-                        KugouSongRow(song, navController, onPlay = { playback(state.songs, index, "酷狗搜索：${state.query.trim()}（已加载结果）") })
+                    itemsIndexed(state.songs, key = { _, song -> "online_${song.id}" }) { _, song ->
+                        KugouSongRow(song, navController, onPlay = { playSearchResult(song) })
                     }
                     if (state.songPage > 0 && state.songs.isEmpty() && !state.songsLoading && currentError == null) item("songs_empty") { KugouMessage("没有找到匹配歌曲，试试其他关键词。") }
                     if (!authRequired) item("songs_footer") {

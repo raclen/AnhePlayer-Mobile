@@ -316,6 +316,56 @@ class QueueBoard(
     }
 
     /**
+     * 将单曲插播到当前非空队列并同步播放器定位到该条目（不重建整个队列或历史队列）。
+     * 若当前队列为空则返回 null，由调用方新建单曲队列。
+     */
+    internal fun playSingleInCurrentQueue(
+        item: MediaMetadata,
+        saveToDb: Boolean = true,
+    ): SingleQueueInsertResult? {
+        val current = getCurrentQueue()?.takeIf { it.queue.isNotEmpty() } ?: return null
+        val oldSize = current.getSize()
+        val oldPlayerIndex = player.player.currentMediaItemIndex
+        val timelineMatches = player.player.mediaItemCount == oldSize &&
+            oldPlayerIndex in 0 until oldSize &&
+            current.shuffled == player.player.shuffleModeEnabled
+
+        if (!timelineMatches) {
+            // 播放器尚未装载快照队列或随机模式已变化时，先对齐播放顺序再插播。
+            current.applyPlaybackOrder(player.player.shuffleModeEnabled, QueueStartOrder.RESTORE)
+        }
+        val currentDisplayIndex = if (timelineMatches) oldPlayerIndex else current.getQueuePosShuffled()
+        val result = current.insertOrSelectSingleSong(item, currentDisplayIndex)
+
+        if (timelineMatches) {
+            when {
+                result.inserted -> {
+                    player.player.addMediaItem(result.targetDisplayIndex, result.entry.toMediaItem())
+                    player.player.seekToDefaultPosition(result.targetDisplayIndex)
+                }
+                result.updatedExisting -> {
+                    player.player.replaceMediaItem(result.targetDisplayIndex, result.entry.toMediaItem())
+                    player.player.seekToDefaultPosition(result.targetDisplayIndex)
+                }
+                result.targetDisplayIndex != oldPlayerIndex || player.player.playbackState == Player.STATE_ENDED -> {
+                    player.player.seekToDefaultPosition(result.targetDisplayIndex)
+                }
+            }
+        } else {
+            loadQueue(current, shouldResume = false, QueueStartOrder.RESTORE)
+        }
+
+        if (saveToDb) {
+            if (result.inserted || result.updatedExisting || !timelineMatches) {
+                saveQueueSongs(current)
+            } else {
+                saveQueue(current)
+            }
+        }
+        return result
+    }
+
+    /**
      * Add songs to end of CURRENT QUEUE & update it in the player
      */
     fun enqueueEnd(mediaList: List<MediaMetadata>) {

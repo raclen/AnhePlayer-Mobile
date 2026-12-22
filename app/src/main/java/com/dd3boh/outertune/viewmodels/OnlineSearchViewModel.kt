@@ -240,16 +240,14 @@ class OnlineSearchViewModel @Inject constructor(
         }
     }
 
-    suspend fun preparePlaybackQueue(selectedId: String): List<MediaMetadata> {
-        val items = remoteViewState.value.items
-        val selectedIndex = items.indexOfFirst { it.id == selectedId }
-        if (selectedIndex == -1) return items
+    suspend fun prepareSinglePlayback(selectedId: String): MediaMetadata? {
+        val selectedItem = remoteViewState.value.items.firstOrNull { it.id == selectedId } ?: return null
         // 音乐服务器封面为本地可解析引用，无需逐首请求。
-        if (remoteViewState.value.platform.isMusicServer) return items
-        val selected = ensureCover(items[selectedIndex])
+        if (remoteViewState.value.platform.isMusicServer) return selectedItem
+        val selected = ensureCover(selectedItem)
         // 补封面的等待期间可能已经加载下一页，不能用旧快照覆盖新增结果。
         remoteViewState.update { state -> state.copy(items = state.items.map { if (it.id == selectedId) selected else it }) }
-        return items.toMutableList().apply { this[selectedIndex] = selected }
+        return selected
     }
 
     private suspend fun ensureCover(item: MediaMetadata): MediaMetadata {
