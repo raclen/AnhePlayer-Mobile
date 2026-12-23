@@ -1,7 +1,6 @@
 package com.dd3boh.outertune.ui.screens.search
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,7 +11,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
@@ -22,6 +23,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -55,14 +57,26 @@ internal fun SearchPlatformTabBar(
     searchType: OnlineSearchType,
     onSelectPlatform: (SearchPlatform) -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
+    val listState = rememberLazyListState()
+    val selectedIndex = platforms.indexOfFirst { it.platformId == selectedPlatform.platformId }
+    LaunchedEffect(selectedIndex, platforms.size) {
+        if (selectedIndex !in platforms.indices) return@LaunchedEffect
+        val layoutInfo = listState.layoutInfo
+        val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == selectedIndex }
+        val fullyVisible = itemInfo != null &&
+            itemInfo.offset >= layoutInfo.viewportStartOffset &&
+            itemInfo.offset + itemInfo.size <= layoutInfo.viewportEndOffset
+        if (!fullyVisible) {
+            listState.animateScrollToItem(selectedIndex)
+        }
+    }
+    LazyRow(
+        state = listState,
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        platforms.forEach { platform ->
+        items(platforms, key = { it.platformId }) { platform ->
             val unsupported = when (searchType) {
                 OnlineSearchType.PLAYLISTS -> !platform.supportsPlaylists
                 OnlineSearchType.ARTISTS -> !platform.supportsArtists

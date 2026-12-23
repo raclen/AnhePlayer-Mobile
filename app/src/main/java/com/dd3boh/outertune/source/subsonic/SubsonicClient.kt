@@ -2,7 +2,14 @@ package com.dd3boh.outertune.source.subsonic
 
 import com.dd3boh.outertune.models.MediaMetadata
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -14,6 +21,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -23,6 +31,7 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -40,6 +49,10 @@ class SubsonicClient(val account: SubsonicServerAccount) {
 
     private val apiVersion: String
         get() = account.apiVersion.trim().ifBlank { DEFAULT_API_VERSION }
+
+    /** 仅用于进程内目录缓存和协议能力记忆的脱敏键，不包含任何凭据。 */
+    private val cacheScopeKey: String
+        get() = "${account.id}|${account.baseUrl}|${account.username}|${account.authMode.name}|$apiVersion"
 
     /**
      * 测试连接并探测服务器能力。
@@ -74,11 +87,13 @@ class SubsonicClient(val account: SubsonicServerAccount) {
             "artistOffset" to "0",
         )
         val payload = searchResultPayload(params)
-        return SubsonicSearchResult(
-            songs = parseSongs(payload.objects("song")).songs,
-            albums = payload.objects("album").mapNotNull { parseAlbum(it) },
-            artists = payload.objects("artist").mapNotNull { parseArtist(it) },
-        )
+        return withContext(Dispatchers.Default) {
+            SubsonicSearchResult(
+                songs = parseSongs(payload.objects("song")).songs,
+                albums = payload.objects("album").mapNotNull { parseAlbum(it) },
+                artists = payload.objects("artist").mapNotNull { parseArtist(it) },
+            )
+        }
     }
 
     /** 仅按歌曲维度搜索并支持偏移分页，供统一搜索列表翻页使用。 */
@@ -97,7 +112,30 @@ class SubsonicClient(val account: SubsonicServerAccount) {
             "artistCount" to "0",
         )
         val payload = searchResultPayload(params)
-        return parseSongs(payload.objects("song")).songs
+        return withContext(Dispatchers.Default) {
+            parseSongs(payload.objects("song")).songs
+        }
+    }
+
+    /** 仅按专辑维度搜索并支持偏移分页，避免附带查询歌曲和艺人。 */
+    suspend fun searchAlbums(
+        query: String,
+        albumCount: Int = DEFAULT_SEARCH_ALBUM_COUNT,
+        albumOffset: Int = 0,
+    ): List<SubsonicAlbum> {
+        val keyword = query.trim()
+        if (keyword.isEmpty()) return emptyList()
+        val params = listOf(
+            "query" to keyword,
+            "songCount" to "0",
+            "albumCount" to albumCount.coerceIn(1, MAX_SEARCH_ALBUM_COUNT).toString(),
+            "albumOffset" to albumOffset.coerceAtLeast(0).toString(),
+            "artistCount" to "0",
+        )
+        val payload = searchResultPayload(params)
+        return withContext(Dispatchers.Default) {
+            payload.objects("album").mapNotNull(::parseAlbum).distinctBy { it.id }
+        }
     }
 
     /** 仅按艺人维度搜索并支持偏移分页，供统一搜索列表翻页使用。 */
@@ -116,12 +154,14 @@ class SubsonicClient(val account: SubsonicServerAccount) {
             "artistOffset" to artistOffset.coerceAtLeast(0).toString(),
         )
         val payload = searchResultPayload(params)
-        return payload.objects("artist").mapNotNull(::parseArtist).distinctBy { it.id }
+        return withContext(Dispatchers.Default) {
+            payload.objects("artist").mapNotNull(::parseArtist).distinctBy { it.id }
+        }
     }
 
     /**
      * 在服务器歌单目录中按名称搜索并支持偏移分页。
-     * Subsonic 没有服务端歌单搜索接口，这里读取目录后在本机过滤。
+     * Subsonic 没有服务端歌单搜索接口，这里复用短时目录缓存并在后台线程过滤。
      */
     suspend fun searchPlaylists(
         query: String,
@@ -130,13 +170,16 @@ class SubsonicClient(val account: SubsonicServerAccount) {
     ): List<SubsonicPlaylist> {
         val keyword = query.trim()
         if (keyword.isEmpty()) return emptyList()
-        return playlists()
-            .filter { it.name.contains(keyword, ignoreCase = true) }
-            .drop(playlistOffset.coerceAtLeast(0))
-            .take(playlistCount.coerceIn(1, MAX_SEARCH_PLAYLIST_COUNT))
+        val allPlaylists = playlists()
+        return withContext(Dispatchers.Default) {
+            allPlaylists
+                .filter { it.name.contains(keyword, ignoreCase = true) }
+                .drop(playlistOffset.coerceAtLeast(0))
+                .take(playlistCount.coerceIn(1, MAX_SEARCH_PLAYLIST_COUNT))
+        }
     }
 
-    /** 在服务器收藏歌曲中按歌名或歌手过滤并支持偏移分页，不重复拉取目录。 */
+    /** 在服务器收藏歌曲中按歌名或歌手过滤并支持偏移分页，复用短时收藏缓存避免翻页重拉全量目录。 */
     suspend fun searchFavorites(
         query: String,
         songCount: Int = DEFAULT_SEARCH_SONG_COUNT,
@@ -144,13 +187,16 @@ class SubsonicClient(val account: SubsonicServerAccount) {
     ): List<MediaMetadata> {
         val keyword = query.trim()
         if (keyword.isEmpty()) return emptyList()
-        return starred()
-            .filter { song ->
-                song.title.contains(keyword, ignoreCase = true) ||
-                    song.artists.any { it.name.contains(keyword, ignoreCase = true) }
-            }
-            .drop(songOffset.coerceAtLeast(0))
-            .take(songCount.coerceIn(1, MAX_SEARCH_SONG_COUNT))
+        val allStarred = starred()
+        return withContext(Dispatchers.Default) {
+            allStarred
+                .filter { song ->
+                    song.title.contains(keyword, ignoreCase = true) ||
+                        song.artists.any { it.name.contains(keyword, ignoreCase = true) }
+                }
+                .drop(songOffset.coerceAtLeast(0))
+                .take(songCount.coerceIn(1, MAX_SEARCH_SONG_COUNT))
+        }
     }
 
     /** 获取有限数量的专辑列表，默认按名称排序。 */
@@ -161,33 +207,60 @@ class SubsonicClient(val account: SubsonicServerAccount) {
     suspend fun artists(): List<SubsonicArtist> {
         val envelope = requestEnvelope("getArtists")
         val container = envelope.obj("artists") ?: return emptyList()
-        val indexed = container.objects("index").flatMap { it.objects("artist") }
-        return (indexed + container.objects("artist"))
-            .mapNotNull { parseArtist(it) }
-            .distinctBy { it.id }
+        return withContext(Dispatchers.Default) {
+            val indexed = container.objects("index").flatMap { it.objects("artist") }
+            (indexed + container.objects("artist"))
+                .mapNotNull { parseArtist(it) }
+                .distinctBy { it.id }
+        }
     }
 
-    /** 获取服务器账号可见的歌单。 */
-    suspend fun playlists(): List<SubsonicPlaylist> {
+    /** 获取服务器账号可见的歌单，短时间内复用进程内缓存避免翻页和换词重复全量拉取。 */
+    suspend fun playlists(forceRefresh: Boolean = false): List<SubsonicPlaylist> {
+        val scopeKey = cacheScopeKey
+        if (!forceRefresh) {
+            PLAYLISTS_CACHE.get(scopeKey)?.let { return it }
+        }
         val envelope = requestEnvelope("getPlaylists")
-        val container = envelope.obj("playlists") ?: return emptyList()
-        return container.objects("playlist")
-            .mapNotNull { parsePlaylist(it) }
-            .distinctBy { it.id }
+        val parsed = withContext(Dispatchers.Default) {
+            val container = envelope.obj("playlists") ?: return@withContext emptyList()
+            container.objects("playlist")
+                .mapNotNull { parsePlaylist(it) }
+                .distinctBy { it.id }
+        }
+        PLAYLISTS_CACHE.put(scopeKey, parsed)
+        return parsed
     }
 
-    /** 获取当前账号收藏的歌曲；老服务器自动回退 getStarred。 */
-    suspend fun starred(): List<MediaMetadata> {
-        val primaryEnvelope = try {
-            requestEnvelope("getStarred2")
-        } catch (error: SubsonicException) {
-            if (error.code !in LEGACY_FALLBACK_CODES) throw error
-            null
+    /** 获取当前账号收藏的歌曲；老服务器自动回退 getStarred 并记住能力，短时间内复用进程内缓存。 */
+    suspend fun starred(forceRefresh: Boolean = false): List<MediaMetadata> {
+        val scopeKey = cacheScopeKey
+        if (!forceRefresh) {
+            STARRED_CACHE.get(scopeKey)?.let { return it }
         }
-        primaryEnvelope?.obj("starred2")?.let {
-            return parseSongs(it.objects("song"), defaultStarred = true).songs
+        val parsed = if (scopeKey in LEGACY_STARRED_SERVERS) {
+            fetchLegacyStarred()
+        } else {
+            val primaryEnvelope = try {
+                requestEnvelope("getStarred2")
+            } catch (error: SubsonicException) {
+                if (error.code !in LEGACY_FALLBACK_CODES) throw error
+                null
+            }
+            val primaryPayload = primaryEnvelope?.obj("starred2")
+            if (primaryPayload != null) {
+                withContext(Dispatchers.Default) {
+                    parseSongs(primaryPayload.objects("song"), defaultStarred = true).songs
+                }
+            } else {
+                fetchLegacyStarred().also { LEGACY_STARRED_SERVERS.add(scopeKey) }
+            }
         }
+        STARRED_CACHE.put(scopeKey, parsed)
+        return parsed
+    }
 
+    private suspend fun fetchLegacyStarred(): List<MediaMetadata> {
         val fallbackEnvelope = try {
             requestEnvelope("getStarred")
         } catch (error: SubsonicException) {
@@ -197,7 +270,9 @@ class SubsonicClient(val account: SubsonicServerAccount) {
         val payload = fallbackEnvelope.obj("starred")
             ?: fallbackEnvelope.obj("starred2")
             ?: return emptyList()
-        return parseSongs(payload.objects("song"), defaultStarred = true).songs
+        return withContext(Dispatchers.Default) {
+            parseSongs(payload.objects("song"), defaultStarred = true).songs
+        }
     }
 
     /** 获取专辑曲目；专辑不存在时返回空列表。 */
@@ -231,17 +306,25 @@ class SubsonicClient(val account: SubsonicServerAccount) {
             .take(MAX_ARTIST_ALBUMS)
         if (albumIds.isEmpty()) return emptyList()
 
-        val songs = ArrayList<MediaMetadata>()
-        for (albumId in albumIds) {
-            val album = try {
-                requestEnvelope("getAlbum", listOf("id" to albumId)).obj("album")
-            } catch (error: SubsonicException) {
-                if (error.code == 70) continue
-                throw error
-            } ?: continue
-            songs += parseSongs(album.objects("song"), parentAlbum = album).songs
+        val semaphore = Semaphore(ARTIST_ALBUM_CONCURRENCY)
+        val albumSongs = coroutineScope {
+            albumIds.map { albumId ->
+                async {
+                    semaphore.withPermit {
+                        val album = try {
+                            requestEnvelope("getAlbum", listOf("id" to albumId)).obj("album")
+                        } catch (error: SubsonicException) {
+                            if (error.code == 70) return@withPermit emptyList()
+                            throw error
+                        } ?: return@withPermit emptyList()
+                        withContext(Dispatchers.Default) {
+                            parseSongs(album.objects("song"), parentAlbum = album).songs
+                        }
+                    }
+                }
+            }.awaitAll()
         }
-        return songs.distinctBy { it.id }
+        return albumSongs.flatten().distinctBy { it.id }
     }
 
     /** 获取歌单曲目；歌单不存在时返回空列表。 */
@@ -253,7 +336,9 @@ class SubsonicClient(val account: SubsonicServerAccount) {
             if (error.code == 70) return emptyList()
             throw error
         } ?: return emptyList()
-        return parseSongs(playlist.objects("entry")).songs
+        return withContext(Dispatchers.Default) {
+            parseSongs(playlist.objects("entry")).songs
+        }
     }
 
     /** 收藏或取消收藏一首歌曲。 */
@@ -263,6 +348,8 @@ class SubsonicClient(val account: SubsonicServerAccount) {
             endpoint = if (starred) "star" else "unstar",
             params = listOf("id" to safeId),
         )
+        invalidateStarredCache(account.id)
+        SubsonicSearch.invalidateFavorites(account.id)
     }
 
     /**
@@ -335,17 +422,23 @@ class SubsonicClient(val account: SubsonicServerAccount) {
     }
 
     /** 只有真正加载图片时才生成认证地址，且不把它交给图片缓存或错误报告。 */
-    internal suspend fun coverArtBytes(id: String): ByteArray {
+    internal suspend fun coverArtBytes(id: String, sizePx: Int? = null): ByteArray {
         val request = Request.Builder()
-            .url(authenticatedUrl("getCoverArt", listOf("id" to id), includeJson = false))
+            .url(authenticatedUrl("getCoverArt", coverArtParams(id, sizePx), includeJson = false))
             .header("User-Agent", USER_AGENT)
             .build()
-        return executeRequest(request) { response ->
+        // 封面请求走独立 OkHttpClient 与 Dispatcher，避免大图下载占满单 host 队列阻塞搜索 API。
+        return executeRequest(ARTWORK_HTTP_CLIENT, request) { response ->
             if (!response.isSuccessful) throw IOException("音乐服务器封面请求失败（HTTP ${response.code}）")
             val source = response.body.source()
             if (source.request(MAX_COVER_BYTES + 1L)) throw IOException("音乐服务器封面过大")
             source.readByteArray()
         }
+    }
+
+    internal fun coverArtParams(id: String, sizePx: Int?): List<Pair<String, String>> = buildList {
+        add("id" to id)
+        sizePx?.takeIf { it > 0 }?.let { add("size" to it.toString()) }
     }
 
     private suspend fun loadAlbums(type: String, size: Int, offset: Int): List<SubsonicAlbum> {
@@ -391,15 +484,19 @@ class SubsonicClient(val account: SubsonicServerAccount) {
     }
 
     private suspend fun searchResultPayload(params: List<Pair<String, String>>): JsonObject {
+        val scopeKey = cacheScopeKey
+        if (scopeKey in LEGACY_SEARCH2_SERVERS) {
+            return requestSearch2(params)
+        }
         val primary = try {
             requestEnvelope("search3", params)
         } catch (error: SubsonicException) {
             if (error.code !in LEGACY_FALLBACK_CODES) throw error
-            return requestSearch2(params)
+            return requestSearch2(params).also { LEGACY_SEARCH2_SERVERS.add(scopeKey) }
         }
         primary.obj("searchResult3")?.let { return it }
         primary.obj("searchResult2")?.let { return it }
-        return requestSearch2(params)
+        return requestSearch2(params).also { LEGACY_SEARCH2_SERVERS.add(scopeKey) }
     }
 
     private suspend fun requestSearch2(params: List<Pair<String, String>>): JsonObject =
@@ -607,7 +704,8 @@ class SubsonicClient(val account: SubsonicServerAccount) {
             .header("User-Agent", USER_AGENT)
             .get()
             .build()
-        return parseEnvelope(executeRequest(request) { response ->
+        // JSON 解析在 OkHttp 后台线程完成，避免大响应体反序列化阻塞主线程。
+        return executeRequest(API_HTTP_CLIENT, request) { response ->
             val source = response.body.source()
             if (source.request(MAX_RESPONSE_BYTES + 1L)) throw IOException("音乐服务器响应过大")
             val rawBody = source.readUtf8()
@@ -615,8 +713,8 @@ class SubsonicClient(val account: SubsonicServerAccount) {
                 parseFailure(rawBody)?.let { throw it }
                 throw IOException("音乐服务器请求失败（HTTP ${response.code}）")
             }
-            rawBody
-        })
+            parseEnvelope(rawBody)
+        }
     }
 
     private fun appendCommonParameters(builder: HttpUrl.Builder, includeJson: Boolean) {
@@ -696,8 +794,12 @@ class SubsonicClient(val account: SubsonicServerAccount) {
         }
     }
 
-    private suspend fun <T> executeRequest(request: Request, read: (Response) -> T): T = suspendCancellableCoroutine { continuation ->
-        val call = HTTP_CLIENT.newCall(request)
+    private suspend fun <T> executeRequest(
+        client: OkHttpClient,
+        request: Request,
+        read: (Response) -> T,
+    ): T = suspendCancellableCoroutine { continuation ->
+        val call = client.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, error: IOException) {
@@ -723,29 +825,72 @@ class SubsonicClient(val account: SubsonicServerAccount) {
 
     private data class ParsedSongs(val songs: List<MediaMetadata>)
 
-    private companion object {
-        const val CLIENT_NAME = "AnhePlayer"
-        const val USER_AGENT = "AnhePlayer-Mobile"
-        const val DEFAULT_API_VERSION = "1.16.1"
-        const val DEFAULT_SEARCH_SONG_COUNT = 30
-        const val MAX_SEARCH_SONG_COUNT = 100
-        const val DEFAULT_SEARCH_ALBUM_COUNT = 20
-        const val DEFAULT_SEARCH_ARTIST_COUNT = 20
-        const val MAX_SEARCH_ARTIST_COUNT = 100
-        const val DEFAULT_SEARCH_PLAYLIST_COUNT = 15
-        const val MAX_SEARCH_PLAYLIST_COUNT = 100
-        const val DEFAULT_ALBUM_LIMIT = 200
-        const val MAX_ALBUM_PAGE_SIZE = 500
-        const val MAX_ARTIST_ALBUMS = 40
-        const val MAX_RESPONSE_BYTES = 8L * 1024L * 1024L
-        const val MAX_COVER_BYTES = 8L * 1024L * 1024L
-        val LEGACY_FALLBACK_CODES = setOf(0, 70)
+    companion object {
+        private const val CLIENT_NAME = "AnhePlayer"
+        private const val USER_AGENT = "AnhePlayer-Mobile"
+        private const val DEFAULT_API_VERSION = "1.16.1"
+        private const val DEFAULT_SEARCH_SONG_COUNT = 30
+        private const val MAX_SEARCH_SONG_COUNT = 100
+        private const val DEFAULT_SEARCH_ALBUM_COUNT = 20
+        private const val MAX_SEARCH_ALBUM_COUNT = 100
+        private const val DEFAULT_SEARCH_ARTIST_COUNT = 20
+        private const val MAX_SEARCH_ARTIST_COUNT = 100
+        private const val DEFAULT_SEARCH_PLAYLIST_COUNT = 15
+        private const val MAX_SEARCH_PLAYLIST_COUNT = 100
+        private const val DEFAULT_ALBUM_LIMIT = 200
+        private const val MAX_ALBUM_PAGE_SIZE = 500
+        private const val MAX_ARTIST_ALBUMS = 40
+        private const val ARTIST_ALBUM_CONCURRENCY = 4
+        private const val MAX_RESPONSE_BYTES = 8L * 1024L * 1024L
+        private const val MAX_COVER_BYTES = 8L * 1024L * 1024L
+        private const val DIRECTORY_CACHE_CAPACITY = 16
+        private const val DIRECTORY_CACHE_TTL_MS = 60_000L
+        private val LEGACY_FALLBACK_CODES = setOf(0, 70)
 
-        val HTTP_CLIENT: OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .callTimeout(45, TimeUnit.SECONDS)
+        private val PLAYLISTS_CACHE = SubsonicTimedCache<String, List<SubsonicPlaylist>>(
+            capacity = DIRECTORY_CACHE_CAPACITY,
+            ttlMs = DIRECTORY_CACHE_TTL_MS,
+        )
+        private val STARRED_CACHE = SubsonicTimedCache<String, List<MediaMetadata>>(
+            capacity = DIRECTORY_CACHE_CAPACITY,
+            ttlMs = DIRECTORY_CACHE_TTL_MS,
+        )
+        private val LEGACY_SEARCH2_SERVERS = ConcurrentHashMap.newKeySet<String>()
+        private val LEGACY_STARRED_SERVERS = ConcurrentHashMap.newKeySet<String>()
+
+        internal fun invalidateServerCache(serverId: String) {
+            val prefix = "$serverId|"
+            PLAYLISTS_CACHE.removeWhere { it.startsWith(prefix) }
+            STARRED_CACHE.removeWhere { it.startsWith(prefix) }
+            LEGACY_SEARCH2_SERVERS.removeIf { it.startsWith(prefix) }
+            LEGACY_STARRED_SERVERS.removeIf { it.startsWith(prefix) }
+        }
+
+        internal fun invalidateStarredCache(serverId: String) {
+            val prefix = "$serverId|"
+            STARRED_CACHE.removeWhere { it.startsWith(prefix) }
+        }
+
+        private val API_HTTP_CLIENT: OkHttpClient = OkHttpClient.Builder()
+            .dispatcher(Dispatcher().apply {
+                maxRequests = 32
+                maxRequestsPerHost = 8
+            })
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(30, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build()
+
+        private val ARTWORK_HTTP_CLIENT: OkHttpClient = OkHttpClient.Builder()
+            .dispatcher(Dispatcher().apply {
+                maxRequests = 16
+                maxRequestsPerHost = 4
+            })
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(20, TimeUnit.SECONDS)
             .retryOnConnectionFailure(false)
             .build()
     }

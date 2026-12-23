@@ -45,7 +45,6 @@ import com.dd3boh.outertune.LocalDownloadUtil
 import com.dd3boh.outertune.LocalPlayerConnection
 import com.dd3boh.outertune.extensions.togglePlayPause
 import com.dd3boh.outertune.models.MediaMetadata
-import com.dd3boh.outertune.models.artistDisplayText
 import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.source.SourceCapabilities
 import com.dd3boh.outertune.source.subsonic.SubsonicAlbum
@@ -134,13 +133,12 @@ fun SubsonicLibraryScreen(
                     })
                     term.isNotEmpty() -> {
                         when (section) {
-                            SubsonicSection.SONGS -> data.copy(songs = client.search(term).songs)
-                            SubsonicSection.ALBUMS -> data.copy(albums = client.search(term).albums)
-                            SubsonicSection.ARTISTS -> data.copy(artists = client.search(term).artists)
-                            SubsonicSection.PLAYLISTS -> data.copy(playlists = client.playlists().filter { it.name.contains(term, true) })
-                            SubsonicSection.FAVORITES -> data.copy(songs = client.starred().filter {
-                                it.title.contains(term, true) || it.artistDisplayText().contains(term, true)
-                            })
+                            // 按当前维度精准查询，避免每次搜索同时拉取歌曲、专辑和艺人三份数据。
+                            SubsonicSection.SONGS -> data.copy(songs = client.searchSongs(term))
+                            SubsonicSection.ALBUMS -> data.copy(albums = client.searchAlbums(term))
+                            SubsonicSection.ARTISTS -> data.copy(artists = client.searchArtists(term))
+                            SubsonicSection.PLAYLISTS -> data.copy(playlists = client.searchPlaylists(term, playlistCount = 100, playlistOffset = 0))
+                            SubsonicSection.FAVORITES -> data.copy(songs = client.searchFavorites(term, songCount = 100, songOffset = 0))
                         }
                     }
                     else -> when (section) {

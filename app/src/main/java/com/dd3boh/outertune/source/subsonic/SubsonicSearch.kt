@@ -8,12 +8,74 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /** 音乐服务器搜索结果页；[hasMore] 表示至少一台服务器本页返回满额。 */
 internal data class SubsonicSearchPage<T>(
     val items: List<T>,
     val hasMore: Boolean,
 )
+
+internal enum class SubsonicSearchKind {
+    SONGS,
+    PLAYLISTS,
+    ARTISTS,
+    FAVORITES,
+}
+
+/** 进程内搜索结果页缓存：按服务器集合、类型、关键词和页码隔离，失败与取消不写入。 */
+internal class SubsonicSearchPageCache(
+    nowMillis: () -> Long = { System.nanoTime() / 1_000_000L },
+) {
+    private data class Key(
+        val serverIds: List<String>,
+        val kind: SubsonicSearchKind,
+        val query: String,
+        val page: Int,
+    )
+
+    private val cache = SubsonicTimedCache<Key, SubsonicSearchPage<*>>(
+        capacity = CACHE_CAPACITY,
+        ttlMs = CACHE_TTL_MS,
+        nowMillis = nowMillis,
+    )
+
+    @Suppress("UNCHECKED_CAST")
+    suspend fun <T> getOrLoad(
+        serverIds: List<String>,
+        kind: SubsonicSearchKind,
+        query: String,
+        page: Int,
+        load: suspend () -> SubsonicSearchPage<T>,
+    ): SubsonicSearchPage<T> {
+        val context = currentCoroutineContext()
+        context.ensureActive()
+        val key = Key(serverIds = serverIds, kind = kind, query = query, page = page)
+        (cache.get(key) as? SubsonicSearchPage<T>)?.let { return it }
+        val loaded = load()
+        context.ensureActive()
+        cache.putIfAbsent(key, loaded)
+        return loaded
+    }
+
+    fun invalidateServer(serverId: String) {
+        cache.removeWhere { serverId in it.serverIds }
+    }
+
+    fun invalidateFavorites(serverId: String) {
+        cache.removeWhere { it.kind == SubsonicSearchKind.FAVORITES && serverId in it.serverIds }
+    }
+
+    fun clear() {
+        cache.clear()
+    }
+
+    private companion object {
+        const val CACHE_CAPACITY = 30
+        const val CACHE_TTL_MS = 300_000L
+    }
+}
 
 /** 音乐服务器作为统一搜索平台时的歌曲、歌单、收藏与歌手搜索。 */
 internal object SubsonicSearch {
@@ -22,51 +84,62 @@ internal object SubsonicSearch {
     const val NOT_CONFIGURED_MESSAGE = "尚未添加音乐服务器，请前往设置添加"
     const val SEARCH_FAILED_MESSAGE = "音乐服务器搜索失败，请检查服务器连接和账号权限"
 
+    private val pageCache = SubsonicSearchPageCache()
+
+    internal fun invalidateServer(serverId: String) {
+        pageCache.invalidateServer(serverId)
+    }
+
+    internal fun invalidateFavorites(serverId: String) {
+        pageCache.invalidateFavorites(serverId)
+    }
+
     suspend fun searchSongs(query: String, page: Int): SubsonicSearchPage<MediaMetadata> =
-        searchAll(query, page, { it.id }) { account, text, count, offset ->
+        searchAll(SubsonicSearchKind.SONGS, query, page, { it.id }) { account, text, count, offset ->
             SubsonicClient(account).searchSongs(text, count, offset)
         }
 
     suspend fun searchSongs(query: String, page: Int, serverId: String): SubsonicSearchPage<MediaMetadata> =
-        searchServer(serverId, query, page, { it.id }) { account, text, count, offset ->
+        searchServer(serverId, SubsonicSearchKind.SONGS, query, page, { it.id }) { account, text, count, offset ->
             SubsonicClient(account).searchSongs(text, count, offset)
         }
 
     suspend fun searchPlaylists(query: String, page: Int): SubsonicSearchPage<SearchPlaylist> =
-        searchAll(query, page, { it.id }) { account, text, count, offset ->
+        searchAll(SubsonicSearchKind.PLAYLISTS, query, page, { it.id }) { account, text, count, offset ->
             SubsonicClient(account).searchPlaylists(text, count, offset)
                 .map { playlist -> playlist.toSearchPlaylist(account) }
         }
 
     suspend fun searchPlaylists(query: String, page: Int, serverId: String): SubsonicSearchPage<SearchPlaylist> =
-        searchServer(serverId, query, page, { it.id }) { account, text, count, offset ->
+        searchServer(serverId, SubsonicSearchKind.PLAYLISTS, query, page, { it.id }) { account, text, count, offset ->
             SubsonicClient(account).searchPlaylists(text, count, offset)
                 .map { playlist -> playlist.toSearchPlaylist(account) }
         }
 
     suspend fun searchFavorites(query: String, page: Int): SubsonicSearchPage<MediaMetadata> =
-        searchAll(query, page, { it.id }) { account, text, count, offset ->
+        searchAll(SubsonicSearchKind.FAVORITES, query, page, { it.id }) { account, text, count, offset ->
             SubsonicClient(account).searchFavorites(text, count, offset)
         }
 
     suspend fun searchFavorites(query: String, page: Int, serverId: String): SubsonicSearchPage<MediaMetadata> =
-        searchServer(serverId, query, page, { it.id }) { account, text, count, offset ->
+        searchServer(serverId, SubsonicSearchKind.FAVORITES, query, page, { it.id }) { account, text, count, offset ->
             SubsonicClient(account).searchFavorites(text, count, offset)
         }
 
     suspend fun searchArtists(query: String, page: Int): SubsonicSearchPage<SearchArtist> =
-        searchAll(query, page, { it.id }) { account, text, count, offset ->
+        searchAll(SubsonicSearchKind.ARTISTS, query, page, { it.id }) { account, text, count, offset ->
             SubsonicClient(account).searchArtists(text, count, offset)
                 .map { artist -> artist.toSearchArtist(account) }
         }
 
     suspend fun searchArtists(query: String, page: Int, serverId: String): SubsonicSearchPage<SearchArtist> =
-        searchServer(serverId, query, page, { it.id }) { account, text, count, offset ->
+        searchServer(serverId, SubsonicSearchKind.ARTISTS, query, page, { it.id }) { account, text, count, offset ->
             SubsonicClient(account).searchArtists(text, count, offset)
                 .map { artist -> artist.toSearchArtist(account) }
         }
 
     private suspend fun <T> searchAll(
+        kind: SubsonicSearchKind,
         query: String,
         page: Int,
         identity: (T) -> String,
@@ -77,11 +150,14 @@ internal object SubsonicSearch {
         require(page >= 1) { "搜索页码无效" }
         val servers = SubsonicServerStore.get(App.instance).servers.value
         if (servers.isEmpty()) throw IllegalStateException(NOT_CONFIGURED_MESSAGE)
-        return aggregate(servers, keyword, page, identity, fetch)
+        return pageCache.getOrLoad(servers.map { it.id }, kind, keyword, page) {
+            aggregate(servers, keyword, page, identity, fetch)
+        }
     }
 
     private suspend fun <T> searchServer(
         serverId: String,
+        kind: SubsonicSearchKind,
         query: String,
         page: Int,
         identity: (T) -> String,
@@ -94,7 +170,9 @@ internal object SubsonicSearch {
         if (store.servers.value.isEmpty()) throw IllegalStateException(NOT_CONFIGURED_MESSAGE)
         val account = store.getServer(serverId)
             ?: throw IllegalStateException("该音乐服务器已不可用，请重新选择平台")
-        return aggregate(listOf(account), keyword, page, identity, fetch)
+        return pageCache.getOrLoad(listOf(account.id), kind, keyword, page) {
+            aggregate(listOf(account), keyword, page, identity, fetch)
+        }
     }
 
     internal suspend fun <T> aggregate(

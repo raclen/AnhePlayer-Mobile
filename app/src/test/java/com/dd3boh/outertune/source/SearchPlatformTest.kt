@@ -8,7 +8,7 @@ import org.junit.Test
 
 class SearchPlatformTest {
     @Test
-    fun `configured server names appear first with one platform per server`() {
+    fun `configured server names appear after public platforms with one platform per server`() {
         val servers = listOf(
             server("home", "家中 NAS"),
             server("studio", "工作室"),
@@ -16,9 +16,13 @@ class SearchPlatformTest {
 
         val platforms = SearchPlatform.entries(servers)
 
-        assertEquals(listOf("家中 NAS", "工作室"), platforms.take(2).map { it.displayName })
-        assertEquals(listOf("music_server:home", "music_server:studio"), platforms.take(2).map { it.platformId })
-        assertEquals(SearchPlatform.KUGOU, platforms[2])
+        assertEquals(
+            listOf("酷狗", "网易云", "QQ 音乐", "酷我", "汽水"),
+            platforms.take(5).map { it.displayName },
+        )
+        assertEquals(SearchPlatform.KUGOU, platforms.first())
+        assertEquals(listOf("家中 NAS", "工作室"), platforms.drop(5).map { it.displayName })
+        assertEquals(listOf("music_server:home", "music_server:studio"), platforms.drop(5).map { it.platformId })
     }
 
     @Test

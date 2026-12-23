@@ -40,6 +40,8 @@ class SubsonicServerStore private constructor(context: Context) {
         val updated = mutableServers.value.filterNot { it.id == normalized.id } + normalized
         writeServers(updated)
         mutableServers.value = updated
+        SubsonicClient.invalidateServerCache(normalized.id)
+        SubsonicSearch.invalidateServer(normalized.id)
     }
 
     @Synchronized
@@ -47,6 +49,8 @@ class SubsonicServerStore private constructor(context: Context) {
         val updated = mutableServers.value.filterNot { it.id == id }
         writeServers(updated)
         mutableServers.value = updated
+        SubsonicClient.invalidateServerCache(id)
+        SubsonicSearch.invalidateServer(id)
     }
 
     private fun readServers(): List<SubsonicServerAccount> {

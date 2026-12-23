@@ -81,4 +81,85 @@ class SubsonicSearchTest {
         assertEquals("ar-1", SubsonicArtwork.parse(artist.thumbnailUrl!!)?.coverId)
         assertEquals("subsonic:a", artist.routeSource)
     }
+
+    @Test
+    fun `search page cache reuses fresh results skips failures and honors invalidation`() = runBlocking {
+        var now = 1_000L
+        val cache = SubsonicSearchPageCache(nowMillis = { now })
+        var loads = 0
+
+        val first = cache.getOrLoad(listOf("a"), SubsonicSearchKind.SONGS, "晴天", 1) {
+            loads++
+            SubsonicSearchPage(listOf(song("subsonic:a:1")), hasMore = false)
+        }
+        val cached = cache.getOrLoad(listOf("a"), SubsonicSearchKind.SONGS, "晴天", 1) {
+            loads++
+            SubsonicSearchPage(listOf(song("subsonic:a:2")), hasMore = false)
+        }
+        assertEquals(1, loads)
+        assertEquals(first, cached)
+
+        // 失败请求不写入缓存
+        val error = runCatching {
+            cache.getOrLoad<MediaMetadata>(listOf("a"), SubsonicSearchKind.FAVORITES, "晴天", 1) {
+                throw IllegalStateException("offline")
+            }
+        }.exceptionOrNull()
+        assertEquals("offline", error?.message)
+
+        val fav = cache.getOrLoad(listOf("a"), SubsonicSearchKind.FAVORITES, "晴天", 1) {
+            loads++
+            SubsonicSearchPage(listOf(song("subsonic:a:fav")), hasMore = false)
+        }
+        assertEquals(2, loads)
+        assertEquals("subsonic:a:fav", fav.items.single().id)
+
+        // 失效收藏缓存不影响歌曲缓存
+        cache.invalidateFavorites("a")
+        cache.getOrLoad<MediaMetadata>(listOf("a"), SubsonicSearchKind.SONGS, "晴天", 1) {
+            loads++
+            SubsonicSearchPage(emptyList(), hasMore = false)
+        }
+        assertEquals(2, loads)
+        cache.getOrLoad(listOf("a"), SubsonicSearchKind.FAVORITES, "晴天", 1) {
+            loads++
+            SubsonicSearchPage(listOf(song("subsonic:a:fav-2")), hasMore = false)
+        }
+        assertEquals(3, loads)
+
+        // 过期后重新加载
+        now += 300_001L
+        cache.getOrLoad(listOf("a"), SubsonicSearchKind.SONGS, "晴天", 1) {
+            loads++
+            SubsonicSearchPage(listOf(song("subsonic:a:fresh")), hasMore = false)
+        }
+        assertEquals(4, loads)
+
+        // 服务器配置变更时清空对应服务器缓存
+        cache.invalidateServer("a")
+        cache.getOrLoad(listOf("a"), SubsonicSearchKind.SONGS, "晴天", 1) {
+            loads++
+            SubsonicSearchPage(listOf(song("subsonic:a:reloaded")), hasMore = false)
+        }
+        assertEquals(5, loads)
+    }
+
+    @Test
+    fun `cover art size buckets scale list thumbnails without requesting raw originals`() {
+        assertEquals(300, SubsonicArtworkFetcher.resolveCoverArtSizePx(168, 168))
+        assertEquals(300, SubsonicArtworkFetcher.resolveCoverArtSizePx(224, 224))
+        assertEquals(600, SubsonicArtworkFetcher.resolveCoverArtSizePx(480, 480))
+        assertEquals(600, SubsonicArtworkFetcher.resolveCoverArtSizePx(null, null))
+        assertEquals(1000, SubsonicArtworkFetcher.resolveCoverArtSizePx(1080, 1080))
+
+        val client = SubsonicClient(server("a"))
+        assertEquals(
+            listOf("id" to "al-1", "size" to "300"),
+            client.coverArtParams("al-1", 300),
+        )
+        assertEquals(
+            listOf("id" to "al-1"),
+            client.coverArtParams("al-1", null),
+        )
+    }
 }

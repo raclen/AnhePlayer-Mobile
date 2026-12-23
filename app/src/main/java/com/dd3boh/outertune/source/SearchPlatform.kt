@@ -39,9 +39,9 @@ data class SearchPlatform(
             subsonicServerId = account.id,
         )
 
-        // 仅展示已配置的服务器，未配置时不占用搜索平台栏。
+        // 仅展示已配置的服务器，且排在公开平台之后；未配置时不占用搜索平台栏。
         fun entries(servers: List<SubsonicServerAccount>): List<SearchPlatform> =
-            servers.map(::musicServer) + lxPlatforms
+            lxPlatforms + servers.map(::musicServer)
 
         fun fromId(id: String?, servers: List<SubsonicServerAccount> = emptyList()): SearchPlatform? =
             id?.takeIf(String::isNotBlank)?.let { value ->

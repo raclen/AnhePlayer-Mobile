@@ -1229,16 +1229,28 @@ class MusicService : MediaLibraryService(),
                     it.quality == quality && it.stream.expiresAt > System.currentTimeMillis() + 10_000
                 }
                 val cached = existing ?: runBlocking(Dispatchers.IO) {
-                    val stream = com.dd3boh.outertune.source.kugou.KugouConcept.resolveStream(conceptSong, quality)
+                    var resolvedQuality = quality
+                    var stream = com.dd3boh.outertune.source.kugou.KugouConcept.resolveStream(conceptSong, quality)
+                    // 无概念版 VIP 时，高音质可能只返回试听片段；先尝试标准音质取整曲。
+                    if (quality != "128k" &&
+                        stream.access == com.dd3boh.outertune.source.kugou.KugouPlaybackAccess.PREVIEW
+                    ) {
+                        val standard = com.dd3boh.outertune.source.kugou.KugouConcept.resolveStream(conceptSong, "128k")
+                        if (standard.access == com.dd3boh.outertune.source.kugou.KugouPlaybackAccess.FULL) {
+                            stream = standard
+                            resolvedQuality = "128k"
+                            AppLogManager.i(TAG, "酷狗高音质仅返回试听，已降至标准音质")
+                        }
+                    }
                     if (stream.access == com.dd3boh.outertune.source.kugou.KugouPlaybackAccess.PREVIEW) {
                         AppLogManager.i(TAG, "酷狗概念版歌曲仅有试听权限，mediaId=$mediaId")
                         scope.launch(Dispatchers.Main) {
                             if (stream.sessionVersion == com.dd3boh.outertune.source.kugou.KugouConcept.sessionVersion.value) {
-                                Toast.makeText(this@MusicService, "这首歌当前仅有试听权限", Toast.LENGTH_LONG).show()
+                                Toast.makeText(this@MusicService, "这首歌当前仅有试听权限，无法播放完整歌曲", Toast.LENGTH_LONG).show()
                             }
                         }
                     }
-                    ConceptStreamCache(stream.sessionVersion, stream, quality)
+                    ConceptStreamCache(stream.sessionVersion, stream, resolvedQuality)
                 }.also { conceptStreams[mediaId] = it }
                 check(cached.version == com.dd3boh.outertune.source.kugou.KugouConcept.sessionVersion.value) { "酷狗账号已变化，请重新播放" }
                 reportPlaybackPathLoad(dataSpec.uri, PlaybackPlatform.CONCEPT)
