@@ -111,10 +111,10 @@ class SubsonicClient(val account: SubsonicServerAccount) {
             "albumCount" to "0",
             "artistCount" to "0",
         )
-        val payload = searchResultPayload(params)
-        return withContext(Dispatchers.Default) {
-            parseSongs(payload.objects("song")).songs
+        val parsed = searchWithFallback(params, "song") { objects ->
+            parseSongs(objects).songs
         }
+        return parsed
     }
 
     /** 仅按专辑维度搜索并支持偏移分页，避免附带查询歌曲和艺人。 */
@@ -132,13 +132,12 @@ class SubsonicClient(val account: SubsonicServerAccount) {
             "albumOffset" to albumOffset.coerceAtLeast(0).toString(),
             "artistCount" to "0",
         )
-        val payload = searchResultPayload(params)
-        return withContext(Dispatchers.Default) {
-            payload.objects("album").mapNotNull(::parseAlbum).distinctBy { it.id }
+        return searchWithFallback(params, "album") { objects ->
+            objects.mapNotNull(::parseAlbum).distinctBy { it.id }
         }
     }
 
-    /** 仅按艺人维度搜索并支持偏移分页，供统一搜索列表翻页使用。 */
+    /** 仅按艺人维度搜索并支持偏移分页；search3/search2 均为空时回退全量艺人子串匹配。 */
     suspend fun searchArtists(
         query: String,
         artistCount: Int = DEFAULT_SEARCH_ARTIST_COUNT,
@@ -146,16 +145,25 @@ class SubsonicClient(val account: SubsonicServerAccount) {
     ): List<SubsonicArtist> {
         val keyword = query.trim()
         if (keyword.isEmpty()) return emptyList()
+        val count = artistCount.coerceIn(1, MAX_SEARCH_ARTIST_COUNT)
+        val offset = artistOffset.coerceAtLeast(0)
         val params = listOf(
             "query" to keyword,
             "songCount" to "0",
             "albumCount" to "0",
-            "artistCount" to artistCount.coerceIn(1, MAX_SEARCH_ARTIST_COUNT).toString(),
-            "artistOffset" to artistOffset.coerceAtLeast(0).toString(),
+            "artistCount" to count.toString(),
+            "artistOffset" to offset.toString(),
         )
-        val payload = searchResultPayload(params)
+        val remote = searchWithFallback(params, "artist") { objects ->
+            objects.mapNotNull(::parseArtist).distinctBy { it.id }
+        }
+        if (remote.isNotEmpty()) return remote
+        // 部分服务器对中文/非前缀艺人名检索不完整，空结果时回退本地不区分大小写子串匹配。
+        val allArtists = artists()
         return withContext(Dispatchers.Default) {
-            payload.objects("artist").mapNotNull(::parseArtist).distinctBy { it.id }
+            filterArtistsByQuery(allArtists, keyword)
+                .drop(offset)
+                .take(count)
         }
     }
 
@@ -203,16 +211,29 @@ class SubsonicClient(val account: SubsonicServerAccount) {
     suspend fun albums(): List<SubsonicAlbum> =
         loadAlbums(type = "alphabeticalByName", size = DEFAULT_ALBUM_LIMIT, offset = 0)
 
-    /** 获取全部艺人（合并 getArtists 的各索引分组）。 */
-    suspend fun artists(): List<SubsonicArtist> {
+    /** 分页获取专辑列表，供音乐服务器页面按需滚动加载。 */
+    suspend fun albumsPage(
+        size: Int = DEFAULT_ALBUM_PAGE_SIZE,
+        offset: Int = 0,
+    ): List<SubsonicAlbum> =
+        loadAlbums(type = "alphabeticalByName", size = size, offset = offset)
+
+    /** 获取全部艺人（合并 getArtists 的各索引分组，短时复用内存缓存）。 */
+    suspend fun artists(forceRefresh: Boolean = false): List<SubsonicArtist> {
+        val scopeKey = cacheScopeKey
+        if (!forceRefresh) {
+            ARTISTS_CACHE.get(scopeKey)?.let { return it }
+        }
         val envelope = requestEnvelope("getArtists")
         val container = envelope.obj("artists") ?: return emptyList()
-        return withContext(Dispatchers.Default) {
+        val parsed = withContext(Dispatchers.Default) {
             val indexed = container.objects("index").flatMap { it.objects("artist") }
             (indexed + container.objects("artist"))
                 .mapNotNull { parseArtist(it) }
                 .distinctBy { it.id }
         }
+        ARTISTS_CACHE.put(scopeKey, parsed)
+        return parsed
     }
 
     /** 获取服务器账号可见的歌单，短时间内复用进程内缓存避免翻页和换词重复全量拉取。 */
@@ -366,14 +387,19 @@ class SubsonicClient(val account: SubsonicServerAccount) {
      */
     suspend fun structuredLyrics(songId: String): SubsonicLyrics? {
         val safeId = requireId(songId, "歌曲 ID")
-        val structuredSupported = account.openSubsonic &&
-            (account.extensions.isEmpty() || "songLyrics" in account.extensions)
-        if (structuredSupported) {
+        val scopeKey = cacheScopeKey
+        val knownUnsupported = (account.openSubsonic && account.extensions.isNotEmpty() && "songLyrics" !in account.extensions) ||
+            scopeKey in LEGACY_LYRICS_SERVERS
+        if (!knownUnsupported) {
             try {
                 val envelope = requestEnvelope("getLyricsBySongId", listOf("id" to safeId))
                 parseStructuredLyrics(envelope)?.let { return it }
             } catch (error: SubsonicException) {
-                if (error.code !in LEGACY_FALLBACK_CODES) throw error
+                if (error.code in LEGACY_FALLBACK_CODES) {
+                    LEGACY_LYRICS_SERVERS.add(scopeKey)
+                } else {
+                    throw error
+                }
             }
         }
 
@@ -481,6 +507,38 @@ class SubsonicClient(val account: SubsonicServerAccount) {
         } catch (_: Exception) {
             emptySet()
         }
+    }
+
+    private suspend fun <T> searchWithFallback(
+        params: List<Pair<String, String>>,
+        itemKey: String,
+        parse: (List<JsonObject>) -> List<T>,
+    ): List<T> {
+        val scopeKey = cacheScopeKey
+        if (scopeKey in LEGACY_SEARCH2_SERVERS) {
+            val payload = requestSearch2(params)
+            return withContext(Dispatchers.Default) { parse(payload.objects(itemKey)) }
+        }
+        val primary = try {
+            requestEnvelope("search3", params)
+        } catch (error: SubsonicException) {
+            if (error.code !in LEGACY_FALLBACK_CODES) throw error
+            val payload = requestSearch2(params).also { LEGACY_SEARCH2_SERVERS.add(scopeKey) }
+            return withContext(Dispatchers.Default) { parse(payload.objects(itemKey)) }
+        }
+        val primaryPayload = primary.obj("searchResult3") ?: primary.obj("searchResult2")
+        if (primaryPayload != null) {
+            val parsed = withContext(Dispatchers.Default) { parse(primaryPayload.objects(itemKey)) }
+            if (parsed.isNotEmpty()) return parsed
+            // search3 对中文/子串返回空时，再尝试一次 search2，不永久标记为旧服务器。
+            val fallbackPayload = runCatching { requestSearch2(params) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrNull() ?: return parsed
+            val fallbackParsed = withContext(Dispatchers.Default) { parse(fallbackPayload.objects(itemKey)) }
+            return fallbackParsed.ifEmpty { parsed }
+        }
+        val payload = requestSearch2(params).also { LEGACY_SEARCH2_SERVERS.add(scopeKey) }
+        return withContext(Dispatchers.Default) { parse(payload.objects(itemKey)) }
     }
 
     private suspend fun searchResultPayload(params: List<Pair<String, String>>): JsonObject {
@@ -638,7 +696,7 @@ class SubsonicClient(val account: SubsonicServerAccount) {
                     text = value,
                 )
             }
-            if (lines.isEmpty()) return@mapNotNull null
+            if (lines.none { it.text.isNotBlank() }) return@mapNotNull null
             val synced = item.bool("synced") ?: lines.any { it.startMs != null }
             SubsonicStructuredLyrics(
                 language = item.text("lang").orEmpty(),
@@ -647,14 +705,10 @@ class SubsonicClient(val account: SubsonicServerAccount) {
                 offsetMs = item.long("offset") ?: 0L,
                 synced = synced,
                 lines = lines,
+                kind = item.text("kind").orEmpty(),
             )
         }
-        if (groups.isEmpty()) return null
-        val selected = groups.withIndex().minWithOrNull(
-            compareBy<IndexedValue<SubsonicStructuredLyrics>> { if (it.value.synced) 0 else 1 }
-                .thenBy { languagePriority(it.value.language) }
-                .thenBy { it.index },
-        )?.value ?: return null
+        val selected = selectPreferredStructuredLyrics(groups) ?: return null
         val plainText = if (!selected.synced && selected.lines.none { it.startMs != null }) {
             selected.lines.joinToString("\n") { it.text }
         } else ""
@@ -838,6 +892,7 @@ class SubsonicClient(val account: SubsonicServerAccount) {
         private const val DEFAULT_SEARCH_PLAYLIST_COUNT = 15
         private const val MAX_SEARCH_PLAYLIST_COUNT = 100
         private const val DEFAULT_ALBUM_LIMIT = 200
+        const val DEFAULT_ALBUM_PAGE_SIZE = 50
         private const val MAX_ALBUM_PAGE_SIZE = 500
         private const val MAX_ARTIST_ALBUMS = 40
         private const val ARTIST_ALBUM_CONCURRENCY = 4
@@ -847,6 +902,10 @@ class SubsonicClient(val account: SubsonicServerAccount) {
         private const val DIRECTORY_CACHE_TTL_MS = 60_000L
         private val LEGACY_FALLBACK_CODES = setOf(0, 70)
 
+        private val ARTISTS_CACHE = SubsonicTimedCache<String, List<SubsonicArtist>>(
+            capacity = DIRECTORY_CACHE_CAPACITY,
+            ttlMs = DIRECTORY_CACHE_TTL_MS,
+        )
         private val PLAYLISTS_CACHE = SubsonicTimedCache<String, List<SubsonicPlaylist>>(
             capacity = DIRECTORY_CACHE_CAPACITY,
             ttlMs = DIRECTORY_CACHE_TTL_MS,
@@ -857,13 +916,51 @@ class SubsonicClient(val account: SubsonicServerAccount) {
         )
         private val LEGACY_SEARCH2_SERVERS = ConcurrentHashMap.newKeySet<String>()
         private val LEGACY_STARRED_SERVERS = ConcurrentHashMap.newKeySet<String>()
+        private val LEGACY_LYRICS_SERVERS = ConcurrentHashMap.newKeySet<String>()
+
+        internal fun filterArtistsByQuery(artists: List<SubsonicArtist>, query: String): List<SubsonicArtist> {
+            val needle = query.trim()
+            if (needle.isEmpty()) return emptyList()
+            return artists.filter { it.name.contains(needle, ignoreCase = true) }
+        }
+
+        internal fun selectPreferredStructuredLyrics(groups: List<SubsonicStructuredLyrics>): SubsonicStructuredLyrics? {
+            if (groups.isEmpty()) return null
+            val isMain = { group: SubsonicStructuredLyrics ->
+                group.kind.isEmpty() || group.kind.equals("main", ignoreCase = true)
+            }
+            return groups.withIndex().minWithOrNull(
+                compareBy<IndexedValue<SubsonicStructuredLyrics>>(
+                    {
+                        when {
+                            isMain(it.value) && it.value.synced -> 0
+                            it.value.synced -> 1
+                            isMain(it.value) -> 2
+                            else -> 3
+                        }
+                    },
+                    { lyricLanguagePriority(it.value.language) },
+                    { it.index },
+                ),
+            )?.value
+        }
+
+        private fun lyricLanguagePriority(language: String): Int = when (language.trim().lowercase(Locale.ROOT)) {
+            "eng", "en" -> 0
+            "zho", "chi", "zh", "zh-cn", "zh-hans" -> 1
+            "", "none", "xxx", "und" -> 2
+            else -> 3
+        }
 
         internal fun invalidateServerCache(serverId: String) {
             val prefix = "$serverId|"
+            ARTISTS_CACHE.removeWhere { it.startsWith(prefix) }
             PLAYLISTS_CACHE.removeWhere { it.startsWith(prefix) }
             STARRED_CACHE.removeWhere { it.startsWith(prefix) }
             LEGACY_SEARCH2_SERVERS.removeIf { it.startsWith(prefix) }
             LEGACY_STARRED_SERVERS.removeIf { it.startsWith(prefix) }
+            LEGACY_LYRICS_SERVERS.removeIf { it.startsWith(prefix) }
+            SubsonicArtworkFetcher.clearFailedForServer(serverId)
         }
 
         internal fun invalidateStarredCache(serverId: String) {

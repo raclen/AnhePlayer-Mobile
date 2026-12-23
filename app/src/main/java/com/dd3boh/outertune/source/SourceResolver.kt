@@ -33,6 +33,16 @@ object SourceResolver {
         }
     }
 
+    /** 生成不含凭据的服务器账号指纹，用于校验预加载临时文件是否仍归属当前配置。 */
+    internal fun serverAccountScope(song: MediaMetadata): String? {
+        if (!SourceCapabilities.matchesSubsonicIdentity(song)) return null
+        val serverId = SourceCapabilities.subsonicServerId(song.source) ?: return null
+        val account = com.dd3boh.outertune.source.subsonic.SubsonicServerStore
+            .get(com.dd3boh.outertune.App.instance)
+            .getServer(serverId) ?: return null
+        return "${account.id}|${account.baseUrl}|${account.username}|${account.authMode.name}|${account.apiVersion}"
+    }
+
     private fun subsonicClient(song: MediaMetadata): com.dd3boh.outertune.source.subsonic.SubsonicClient {
         val serverId = SourceCapabilities.subsonicServerId(song.source) ?: error("音乐服务器配置不存在")
         val account = com.dd3boh.outertune.source.subsonic.SubsonicServerStore

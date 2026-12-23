@@ -60,6 +60,7 @@ data class SubsonicStructuredLyrics(
     val offsetMs: Long = 0,
     val synced: Boolean = false,
     val lines: List<SubsonicLyricLine> = emptyList(),
+    val kind: String = "",
 )
 
 /**

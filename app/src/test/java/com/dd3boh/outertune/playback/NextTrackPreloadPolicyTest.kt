@@ -10,21 +10,22 @@ import org.junit.Test
 
 class NextTrackPreloadPolicyTest {
     @Test
-    fun `only lx and kugou concept online songs are preloadable`() {
-        listOf("kg", "wy", "tx", "kw", "qs", "mg", "kg_concept").forEach { source ->
+    fun `lx, kugou concept and subsonic online songs are preloadable`() {
+        listOf("kg", "wy", "tx", "kw", "qs", "mg", "kg_concept", "subsonic:server").forEach { source ->
             assertTrue(source, NextTrackPreloadPolicy.isPreloadableSource(source, isLocal = false))
         }
-        assertFalse(NextTrackPreloadPolicy.isPreloadableSource("subsonic:server", isLocal = false))
         assertFalse(NextTrackPreloadPolicy.isPreloadableSource("kg", isLocal = true))
+        assertFalse(NextTrackPreloadPolicy.isPreloadableSource("subsonic:server", isLocal = true))
         assertFalse(NextTrackPreloadPolicy.isPreloadableSource(null, isLocal = false))
     }
 
     @Test
-    fun `audio prefetch only applies to uncached lx songs with cache enabled`() {
+    fun `player cache audio prefetch only applies to uncached lx songs with cache enabled`() {
         assertTrue(NextTrackPreloadPolicy.shouldPrefetchAudio("kg", cacheEnabled = true, alreadyCached = false))
         assertFalse(NextTrackPreloadPolicy.shouldPrefetchAudio("kg", cacheEnabled = false, alreadyCached = false))
         assertFalse(NextTrackPreloadPolicy.shouldPrefetchAudio("kg", cacheEnabled = true, alreadyCached = true))
         assertFalse(NextTrackPreloadPolicy.shouldPrefetchAudio("kg_concept", cacheEnabled = true, alreadyCached = false))
+        assertFalse(NextTrackPreloadPolicy.shouldPrefetchAudio("subsonic:server", cacheEnabled = true, alreadyCached = false))
     }
 
     @Test

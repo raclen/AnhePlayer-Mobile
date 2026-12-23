@@ -322,7 +322,7 @@ class MusicService : MediaLibraryService(),
     // 替代平台只改变加载路由，不替换队列、数据库或系统通知里的原曲身份。
     private val fallbackPlaybackRoutes = java.util.concurrent.ConcurrentHashMap<Uri, LxPlaybackFallbackResult>()
 
-    // 在线播放时预加载队列下一首：提前解析取流地址，并把洛雪音频首段写入播放器缓存。
+    // 在线播放与音乐服务器播放时预加载队列下一首：提前解析取流地址、歌词并整首预加载音频。
     private class NextTrackPreloadTarget(
         val windowUid: Any,
         val mediaId: String,
@@ -334,10 +334,23 @@ class MusicService : MediaLibraryService(),
             other.windowUid == windowUid && other.mediaId == mediaId &&
             other.source == source && other.sourceData == sourceData
     }
+    private class ServerPreloadFile(
+        val mediaId: String,
+        val accountScope: String,
+        val file: File,
+    )
     private var nextTrackPreloadTarget: NextTrackPreloadTarget? = null
     private var nextTrackPreloadJob: Job? = null
-    // 预取只读音频首段，复用同一 OkHttpClient 的连接池；不经过 Subsonic 拦截器。
+    @Volatile private var serverPreloadReady: ServerPreloadFile? = null
+    @Volatile private var serverPreloadActive: ServerPreloadFile? = null
+    // 预取洛雪音频复用同一 OkHttpClient 连接池；音乐服务器预取单独经过 Subsonic 响应校验拦截器。
     private val preloadHttpClient by lazy { OkHttpClient.Builder().build() }
+    private val serverPreloadHttpClient by lazy {
+        OkHttpClient.Builder()
+            .addInterceptor(SubsonicStreamResponse)
+            .retryOnConnectionFailure(false)
+            .build()
+    }
 
     // 歌曲可以重复入队；恢复只认当前原生队列窗口，不能用歌曲 ID 代替条目身份。
     private data class MusicTarget(val windowUid: Any, val mediaId: String, val locator: Uri?)
@@ -462,6 +475,7 @@ class MusicService : MediaLibraryService(),
     override fun onCreate() {
         Log.i(TAG, "Starting MusicService")
         super.onCreate()
+        clearServerPreloadDir()
 
         // Service 构造时尚未绑定 Context，持久化设置必须在 onCreate 中读取，并先于播放器初始化。
         audioDecoder = dataStore.get(AudioDecoderKey, DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
@@ -1281,6 +1295,13 @@ class MusicService : MediaLibraryService(),
                     logServerRoute("blocked")
                     throw ServerPlaybackResolutionException(if (song == null) "missing_metadata" else "identity")
                 }
+                val preloadedFile = resolveServerPreloadFile(mediaId, song)
+                if (preloadedFile != null) {
+                    logServerRoute("preloaded")
+                    reportPlaybackPathLoad(dataSpec.uri, PlaybackPlatform.MUSIC_SERVER)
+                    return@Factory dataSpec.buildUpon().setUri(preloadedFile.toUri())
+                        .setCustomData(ServerOfflinePlayback).build()
+                }
                 // 每次打开都读取当前服务器配置；旧地址和旧缓存分片都不能参与直连。
                 logServerRoute("direct")
                 reportPlaybackPathLoad(dataSpec.uri, PlaybackPlatform.MUSIC_SERVER)
@@ -1440,10 +1461,57 @@ class MusicService : MediaLibraryService(),
         }
     }
 
+    private fun serverPreloadDir(): File = File(cacheDir, SERVER_PRELOAD_DIR).apply { mkdirs() }
+
+    private fun clearServerPreloadDir() {
+        serverPreloadReady = null
+        serverPreloadActive = null
+        runCatching { File(cacheDir, SERVER_PRELOAD_DIR).deleteRecursively() }
+    }
+
+    private fun deleteServerPreloadReady() {
+        val ready = serverPreloadReady ?: return
+        serverPreloadReady = null
+        if (ready.file != serverPreloadActive?.file) {
+            runCatching { ready.file.delete() }
+        }
+    }
+
+    private fun deleteServerPreloadActiveIfChanged(currentMediaId: String?) {
+        val active = serverPreloadActive ?: return
+        if (active.mediaId == currentMediaId) return
+        serverPreloadActive = null
+        if (active.file != serverPreloadReady?.file) {
+            runCatching { active.file.delete() }
+        }
+    }
+
+    private fun resolveServerPreloadFile(mediaId: String, song: MediaMetadata): File? {
+        val scope = SourceResolver.serverAccountScope(song) ?: return null
+        val active = serverPreloadActive
+        if (active != null && active.mediaId == mediaId && active.accountScope == scope &&
+            active.file.isFile && active.file.length() > 0L
+        ) return active.file
+        val ready = serverPreloadReady
+        if (ready != null && ready.mediaId == mediaId && ready.accountScope == scope &&
+            ready.file.isFile && ready.file.length() > 0L
+        ) {
+            serverPreloadReady = null
+            val previousActive = serverPreloadActive
+            serverPreloadActive = ready
+            if (previousActive != null && previousActive.file != ready.file) {
+                runCatching { previousActive.file.delete() }
+            }
+            return ready.file
+        }
+        return null
+    }
+
     private fun cancelNextTrackPreload() {
         nextTrackPreloadJob?.cancel()
         nextTrackPreloadJob = null
         nextTrackPreloadTarget = null
+        deleteServerPreloadReady()
     }
 
     private fun resolveNextTrackPreloadTarget(): NextTrackPreloadTarget? {
@@ -1468,11 +1536,97 @@ class MusicService : MediaLibraryService(),
         val song = target.song
         if (!NextTrackPreloadPolicy.isPreloadableSource(song.source, song.isLocal)) return
         if (!hasNetwork()) return
+        // 提前预热歌词到内存/数据库缓存，切歌后立即展示。
+        runCatching { lyricsHelper.getLyrics(song) }
+            .onFailure { if (it is CancellationException) throw it }
         // 已有下载副本时播放优先使用本地文件，不消耗在线预加载。
         if (downloadUtil.localMgr.getFilePathIfExists(target.mediaId) != null) return
         when {
+            SourceCapabilities.isSubsonic(song.source) -> preloadServerStream(target.mediaId, song)
             SourceCapabilities.isConcept(song.source) -> preloadConceptStream(target.mediaId, song)
             SourceCapabilities.isLx(song.source) -> preloadLxStream(target.mediaId, song)
+        }
+    }
+
+    /** 音乐服务器整首预加载到独立的单槽临时文件（绕过通用缓存，切走或停止即删）。 */
+    private suspend fun preloadServerStream(mediaId: String, song: MediaMetadata) {
+        val accountScope = SourceResolver.serverAccountScope(song) ?: return
+        val existing = serverPreloadReady
+        if (existing != null && existing.mediaId == mediaId && existing.accountScope == accountScope &&
+            existing.file.isFile && existing.file.length() > 0L
+        ) return
+        val streamUrl = try {
+            SourceResolver.resolveServerStream(song)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            return
+        }
+        val request = okhttp3.Request.Builder().url(streamUrl).get().build()
+        val call = serverPreloadHttpClient.newCall(request)
+        val tempFile = try {
+            File.createTempFile("srv_", ".tmp", serverPreloadDir())
+        } catch (_: Exception) {
+            return
+        }
+        var committed = false
+        try {
+            val response = kotlinx.coroutines.suspendCancellableCoroutine<okhttp3.Response> { cont ->
+                cont.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : okhttp3.Callback {
+                    override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                        if (cont.isActive) cont.resumeWith(Result.failure(e))
+                    }
+                    override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                        if (cont.isActive) cont.resumeWith(Result.success(response))
+                        else response.close()
+                    }
+                })
+            }
+            response.use { res ->
+                if (!res.isSuccessful) return
+                val contentLength = res.body.contentLength()
+                if (contentLength > PRELOAD_MAX_BYTES) return
+                val input = res.body.byteStream()
+                val header = ByteArray(PRELOAD_HEADER_BYTES)
+                var headerSize = 0
+                while (headerSize < header.size) {
+                    currentCoroutineContext().ensureActive()
+                    val read = input.read(header, headerSize, header.size - headerSize)
+                    if (read <= 0) break
+                    headerSize += read
+                }
+                if (headerSize < 4 || !AudioFormatDetector.hasAudioMagic(header.copyOf(headerSize))) return
+                var written = 0L
+                FileOutputStream(tempFile).use { out ->
+                    out.write(header, 0, headerSize)
+                    written = headerSize.toLong()
+                    val buffer = ByteArray(PRELOAD_READ_BUFFER_BYTES)
+                    while (written <= PRELOAD_MAX_BYTES) {
+                        currentCoroutineContext().ensureActive()
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        written += read
+                        if (written > PRELOAD_MAX_BYTES) return
+                        out.write(buffer, 0, read)
+                    }
+                }
+                if (written <= 0L) return
+                currentCoroutineContext().ensureActive()
+                if (SourceResolver.serverAccountScope(song) != accountScope) return
+                val previous = serverPreloadReady
+                serverPreloadReady = ServerPreloadFile(mediaId, accountScope, tempFile)
+                committed = true
+                if (previous != null && previous.file != tempFile && previous.file != serverPreloadActive?.file) {
+                    runCatching { previous.file.delete() }
+                }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // 预加载失败不影响正常直连播放。
+        } finally {
+            if (!committed) runCatching { tempFile.delete() }
         }
     }
 
@@ -1540,76 +1694,123 @@ class MusicService : MediaLibraryService(),
             resolvedUrl
         }
         val cacheEnabled = cacheManager.isCacheEnabled()
-        val alreadyCached = try {
-            playerCache.isCached(mediaId, 0L, CHUNK_LENGTH)
+        val alreadyFullyCached = try {
+            val contentLength = androidx.media3.datasource.cache.ContentMetadata
+                .getContentLength(playerCache.getContentMetadata(mediaId))
+            contentLength != C.LENGTH_UNSET.toLong() &&
+                contentLength > 0L &&
+                playerCache.isCached(mediaId, 0L, minOf(contentLength, PRELOAD_MAX_BYTES))
         } catch (_: Exception) {
-            true
+            false
         }
-        if (!NextTrackPreloadPolicy.shouldPrefetchAudio(song.source, cacheEnabled, alreadyCached)) return
+        if (!NextTrackPreloadPolicy.shouldPrefetchAudio(song.source, cacheEnabled, alreadyFullyCached)) return
         prefetchOnlineAudio(mediaId, url)
     }
 
     /**
-     * 预取洛雪在线音频首段（与在线播放缓存判定使用的 CHUNK_LENGTH 一致）。
-     * 使用非阻塞缓存范围锁：若播放器已切到该曲并正在读写同一资源，直接放弃而不阻塞起播；
-     * 校验音频头通过后才提交缓存，取消或失败不留下半成品分片。
+     * 预取洛雪在线音频整首（按 CHUNK_LENGTH 分片提交至播放器磁盘缓存，上限 120 MB）。
+     * 使用非阻塞缓存范围锁：若播放器已切到该曲并正在读写同一分片，直接放弃而不阻塞起播；
+     * 首片校验音频头通过后才提交缓存，取消或失败不留下半成品分片。
      */
     private suspend fun prefetchOnlineAudio(mediaId: String, url: String) {
-        val hole = try {
-            playerCache.startReadWriteNonBlocking(mediaId, 0L, CHUNK_LENGTH)
-        } catch (_: Exception) {
-            return
-        } ?: return
-        if (hole.isCached || hole.position != 0L || hole.length != CHUNK_LENGTH) {
-            if (!hole.isCached) runCatching { playerCache.releaseHoleSpan(hole) }
-            return
+        var position = 0L
+        while (position < PRELOAD_MAX_BYTES) {
+            currentCoroutineContext().ensureActive()
+            val alreadyCached = try {
+                playerCache.isCached(mediaId, position, CHUNK_LENGTH)
+            } catch (_: Exception) {
+                return
+            }
+            if (!alreadyCached) break
+            position += CHUNK_LENGTH
         }
-        var file: File? = null
-        var committed = false
+        if (position >= PRELOAD_MAX_BYTES) return
+
         val dataSource = QmcDecryptingDataSource(
             DefaultDataSource(this, OkHttpDataSource.Factory(preloadHttpClient).createDataSource()),
             QmcMemoryKeyStore.default,
         )
+        var reachedEnd = false
         try {
-            dataSource.open(DataSpec.Builder().setUri(url.toUri()).build())
-            val header = ByteArray(PRELOAD_HEADER_BYTES)
-            var headerSize = 0
-            while (headerSize < header.size) {
+            dataSource.open(DataSpec.Builder().setUri(url.toUri()).setPosition(position).build())
+            while (!reachedEnd && position < PRELOAD_MAX_BYTES) {
                 currentCoroutineContext().ensureActive()
-                val read = dataSource.read(header, headerSize, header.size - headerSize)
-                if (read == C.RESULT_END_OF_INPUT || read <= 0) break
-                headerSize += read
-            }
-            // 拒绝错误页、JSON 或无法识别的流，避免把非音频写入缓存。
-            if (headerSize < 4 || !AudioFormatDetector.hasAudioMagic(header.copyOf(headerSize))) return
-            val cacheFile = playerCache.startFile(mediaId, 0L, CHUNK_LENGTH)
-            file = cacheFile
-            var written = 0L
-            FileOutputStream(cacheFile).use { out ->
-                out.write(header, 0, headerSize)
-                written = headerSize.toLong()
-                val buffer = ByteArray(PRELOAD_READ_BUFFER_BYTES)
-                while (written < CHUNK_LENGTH) {
-                    currentCoroutineContext().ensureActive()
-                    val want = minOf(buffer.size.toLong(), CHUNK_LENGTH - written).toInt()
-                    val read = dataSource.read(buffer, 0, want)
-                    if (read == C.RESULT_END_OF_INPUT || read <= 0) break
-                    out.write(buffer, 0, read)
-                    written += read
+                val hole = try {
+                    playerCache.startReadWriteNonBlocking(mediaId, position, CHUNK_LENGTH)
+                } catch (_: Exception) {
+                    return
+                } ?: return
+                if (hole.isCached) {
+                    val skip = hole.length.coerceAtLeast(1L)
+                    runCatching { dataSource.close() }
+                    position += skip
+                    if (position >= PRELOAD_MAX_BYTES) return
+                    dataSource.open(DataSpec.Builder().setUri(url.toUri()).setPosition(position).build())
+                    continue
                 }
-            }
-            if (written > 0L) {
-                playerCache.commitFile(cacheFile, written)
-                committed = true
+                var file: File? = null
+                var committed = false
+                try {
+                    val targetLength = minOf(CHUNK_LENGTH, hole.length, PRELOAD_MAX_BYTES - position)
+                    if (targetLength <= 0L) return
+
+                    var header: ByteArray? = null
+                    var headerSize = 0
+                    if (position == 0L) {
+                        val buf = ByteArray(PRELOAD_HEADER_BYTES)
+                        while (headerSize < buf.size) {
+                            currentCoroutineContext().ensureActive()
+                            val read = dataSource.read(buf, headerSize, buf.size - headerSize)
+                            if (read == C.RESULT_END_OF_INPUT || read <= 0) {
+                                reachedEnd = true
+                                break
+                            }
+                            headerSize += read
+                        }
+                        // 拒绝错误页、JSON 或无法识别的流，避免把非音频写入缓存。
+                        if (headerSize < 4 || !AudioFormatDetector.hasAudioMagic(buf.copyOf(headerSize))) return
+                        header = buf
+                    }
+
+                    val cacheFile = playerCache.startFile(mediaId, position, targetLength)
+                    file = cacheFile
+                    var written = 0L
+                    FileOutputStream(cacheFile).use { out ->
+                        if (header != null && headerSize > 0) {
+                            out.write(header, 0, headerSize)
+                            written = headerSize.toLong()
+                        }
+                        val buffer = ByteArray(PRELOAD_READ_BUFFER_BYTES)
+                        while (written < targetLength) {
+                            currentCoroutineContext().ensureActive()
+                            val want = minOf(buffer.size.toLong(), targetLength - written).toInt()
+                            val read = dataSource.read(buffer, 0, want)
+                            if (read == C.RESULT_END_OF_INPUT || read <= 0) {
+                                reachedEnd = true
+                                break
+                            }
+                            out.write(buffer, 0, read)
+                            written += read
+                        }
+                    }
+                    if (written > 0L) {
+                        playerCache.commitFile(cacheFile, written)
+                        committed = true
+                        position += written
+                    } else {
+                        reachedEnd = true
+                    }
+                } finally {
+                    if (!committed) file?.let { f -> runCatching { f.delete() } }
+                    runCatching { playerCache.releaseHoleSpan(hole) }
+                }
             }
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
-            // 网络或缓存异常只放弃本次预取。
+            // 网络或缓存异常只放弃本次预取，已提交的分片仍可加速起播。
         } finally {
             runCatching { dataSource.close() }
-            if (!committed) file?.let { f -> runCatching { f.delete() } }
-            runCatching { playerCache.releaseHoleSpan(hole) }
         }
     }
 
@@ -2548,6 +2749,7 @@ class MusicService : MediaLibraryService(),
         playbackErrorDialogInfo.value = null
         if (mediaItem?.mediaId != previousTransitionId) {
             mediaItem?.mediaId?.let { conceptRetries.remove(it) }
+            deleteServerPreloadActiveIfChanged(mediaItem?.mediaId)
             previousTransitionId = mediaItem?.mediaId
         }
         // +2 when and error happens, and -1 when transition. Thus when error, number increments by 1, else doesn't change
@@ -2811,6 +3013,7 @@ class MusicService : MediaLibraryService(),
         queueLoadJob?.cancel()
         kugouRadioAutoLoadJob?.cancel()
         cancelNextTrackPreload()
+        clearServerPreloadDir()
 
         if (::audioFadeController.isInitialized) {
             audioFadeController.cancelForImmediateStop()
@@ -2847,6 +3050,7 @@ class MusicService : MediaLibraryService(),
         queueLoadJob?.cancel()
         kugouRadioAutoLoadJob?.cancel()
         cancelNextTrackPreload()
+        clearServerPreloadDir()
         deInitQueue()
 
         if (::equalizerController.isInitialized) {
@@ -2936,6 +3140,8 @@ class MusicService : MediaLibraryService(),
         private const val SONG_URL_CACHE_TTL_MS = 30 * 60 * 1000L
         private const val PRELOAD_HEADER_BYTES = 16
         private const val PRELOAD_READ_BUFFER_BYTES = 64 * 1024
+        private const val PRELOAD_MAX_BYTES = 120L * 1024 * 1024
+        private const val SERVER_PRELOAD_DIR = "next_server_preload"
         private const val KUGOU_RADIO_PREFETCH_REMAINING = 2
         private const val KUGOU_RADIO_RETRY_COOLDOWN_MS = 10_000L
     }

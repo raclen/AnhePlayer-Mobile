@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,10 +33,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -56,6 +59,7 @@ import com.dd3boh.outertune.source.subsonic.SubsonicServerStore
 import com.dd3boh.outertune.ui.component.ColumnWithContentPadding
 import com.dd3boh.outertune.ui.component.items.MediaMetadataListItem
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -106,13 +110,62 @@ fun SubsonicLibraryScreen(
     var artists by remember(serverId) { mutableStateOf(emptyList<SubsonicArtist>()) }
     var playlists by remember(serverId) { mutableStateOf(emptyList<SubsonicPlaylist>()) }
     var loading by remember(serverId) { mutableStateOf(false) }
+    var loadingMore by remember(serverId) { mutableStateOf(false) }
+    var albumsEnd by remember(serverId) { mutableStateOf(true) }
+    var albumsOffset by remember(serverId) { mutableIntStateOf(0) }
+    var loadMoreError by remember(serverId) { mutableStateOf("") }
+    var requestGeneration by remember(serverId) { mutableIntStateOf(0) }
     var message by remember(serverId) { mutableStateOf("") }
+    val listState = rememberLazyListState()
+
+    fun loadMoreAlbums() {
+        val currentClient = client ?: return
+        if (detailRequest != null || submittedQuery.isNotBlank() || section != SubsonicSection.ALBUMS) return
+        if (loading || loadingMore || albumsEnd) return
+        val generation = requestGeneration
+        val nextOffset = albumsOffset
+        loadingMore = true
+        loadMoreError = ""
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    currentClient.albumsPage(size = SubsonicClient.DEFAULT_ALBUM_PAGE_SIZE, offset = nextOffset)
+                }
+            }
+            if (generation != requestGeneration) return@launch
+            loadingMore = false
+            result.onSuccess { page ->
+                albumsOffset = nextOffset + page.size
+                albumsEnd = page.size < SubsonicClient.DEFAULT_ALBUM_PAGE_SIZE
+                albums = (albums + page).distinctBy { it.id }
+            }.onFailure {
+                loadMoreError = "加载更多专辑失败，点击重试。"
+            }
+        }
+    }
+
+    LaunchedEffect(listState, section, detailRequest, submittedQuery, albums.size, albumsEnd, loading, loadingMore, loadMoreError) {
+        if (section != SubsonicSection.ALBUMS || detailRequest != null || submittedQuery.isNotBlank() ||
+            albumsEnd || loading || loadingMore || loadMoreError.isNotBlank() || albums.isEmpty()
+        ) return@LaunchedEffect
+        snapshotFlow {
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            lastVisible >= (albums.lastIndex - 5).coerceAtLeast(0)
+        }.distinctUntilChanged().collect { nearEnd ->
+            if (nearEnd) loadMoreAlbums()
+        }
+    }
 
     LaunchedEffect(client, section, submittedQuery, detailRequest) {
+        val generation = ++requestGeneration
         songs = emptyList()
         albums = emptyList()
         artists = emptyList()
         playlists = emptyList()
+        albumsOffset = 0
+        albumsEnd = true
+        loadingMore = false
+        loadMoreError = ""
         message = ""
         if (client == null) {
             message = "此服务器已从设置中移除，请返回音乐服务器设置重新添加。"
@@ -143,7 +196,7 @@ fun SubsonicLibraryScreen(
                     }
                     else -> when (section) {
                         SubsonicSection.SONGS -> data
-                        SubsonicSection.ALBUMS -> data.copy(albums = client.albums())
+                        SubsonicSection.ALBUMS -> data.copy(albums = client.albumsPage(size = SubsonicClient.DEFAULT_ALBUM_PAGE_SIZE, offset = 0))
                         SubsonicSection.ARTISTS -> data.copy(artists = client.artists())
                         SubsonicSection.PLAYLISTS -> data.copy(playlists = client.playlists())
                         SubsonicSection.FAVORITES -> data.copy(songs = client.starred())
@@ -151,12 +204,17 @@ fun SubsonicLibraryScreen(
                 }
             }
         }
+        if (generation != requestGeneration) return@LaunchedEffect
         loading = false
         result.onSuccess { data ->
             songs = data.songs
             albums = data.albums
             artists = data.artists
             playlists = data.playlists
+            if (detailRequest == null && submittedQuery.isBlank() && section == SubsonicSection.ALBUMS) {
+                albumsOffset = data.albums.size
+                albumsEnd = data.albums.size < SubsonicClient.DEFAULT_ALBUM_PAGE_SIZE
+            }
         }.onFailure {
             message = "暂时无法读取服务器曲库。请检查服务器连接和账号权限后重试。"
         }
@@ -242,7 +300,7 @@ fun SubsonicLibraryScreen(
             )
         }
 
-        LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        LazyColumn(state = listState, modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (songs.isNotEmpty()) {
                 item(key = "play_all") {
                     androidx.compose.material3.TextButton(
@@ -314,6 +372,29 @@ fun SubsonicLibraryScreen(
                         artwork = SubsonicArtwork.reference(serverId, album.coverArt),
                         onClick = { detailRequest = SubsonicDetailRequest("album", album.id, album.title) },
                     )
+                }
+                if (detailRequest == null && submittedQuery.isBlank() && section == SubsonicSection.ALBUMS) {
+                    if (loadingMore) {
+                        item(key = "albums_loading_more") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                            }
+                        }
+                    } else if (loadMoreError.isNotBlank()) {
+                        item(key = "albums_load_more_error") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                            ) {
+                                androidx.compose.material3.TextButton(onClick = { loadMoreAlbums() }) {
+                                    Text(loadMoreError)
+                                }
+                            }
+                        }
+                    }
                 }
             }
             if (artists.isNotEmpty()) {
