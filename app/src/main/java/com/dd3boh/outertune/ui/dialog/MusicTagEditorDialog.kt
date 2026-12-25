@@ -97,7 +97,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
-import coil3.imageLoader
 import coil3.request.ImageRequest
 import com.dd3boh.outertune.LocalDatabase
 import com.dd3boh.outertune.LocalPlayerConnection
@@ -122,6 +121,7 @@ import com.dd3boh.outertune.ui.utils.rememberLocalMediaSaver
 import com.dd3boh.outertune.utils.CoverUpdate
 import com.dd3boh.outertune.utils.EditableAudioTags
 import com.dd3boh.outertune.utils.LocalArtworkPath
+import com.dd3boh.outertune.utils.LocalArtworkVersions
 import com.dd3boh.outertune.utils.LocalMediaFileWriter
 import com.dd3boh.outertune.utils.LocalSaveOutcome
 import com.dd3boh.outertune.utils.OfflineMediaAssetStore
@@ -209,10 +209,10 @@ fun MusicTagEditorHost(
 
     val initialCoverFallback: Any? = remember(mediaMetadata.id, localPath) {
         when {
-            !mediaMetadata.thumbnailUrl.isNullOrBlank() && mediaMetadata.thumbnailUrl.startsWith("/storage/") ->
-                LocalArtworkPath(mediaMetadata.thumbnailUrl, 480, 480)
+            !mediaMetadata.thumbnailUrl.isNullOrBlank() && mediaMetadata.thumbnailUrl.startsWith("/") ->
+                LocalArtworkPath(mediaMetadata.thumbnailUrl, 480, 480, LocalArtworkVersions.versionOf(mediaMetadata.thumbnailUrl))
             !mediaMetadata.thumbnailUrl.isNullOrBlank() -> mediaMetadata.thumbnailUrl
-            localPath != null -> LocalArtworkPath(localPath, 480, 480)
+            localPath != null -> LocalArtworkPath(localPath, 480, 480, LocalArtworkVersions.versionOf(localPath))
             else -> null
         }
     }
@@ -284,19 +284,34 @@ fun MusicTagEditorHost(
             lyrics = fileTags.lyrics.ifBlank { offlineLyrics.orEmpty() }
             lyricsModified = false
 
+            val managedCoverFile = withContext(Dispatchers.IO) {
+                mediaMetadata.thumbnailUrl
+                    ?.takeIf { OfflineMediaAssetStore.isManagedCoverPath(context, it) }
+                    ?.let { java.io.File(it) }
+                    ?.takeIf { it.isFile && it.canRead() }
+            }
+            val preferOfflineCover = managedCoverFile != null
             val offlineBytes = withContext(Dispatchers.IO) {
-                if (fileTags.embeddedCoverBytes == null && offlineCover != null) {
-                    runCatching { offlineCover.readBytes() }.getOrNull()?.takeIf { it.isNotEmpty() }
-                } else null
+                val targetFile = managedCoverFile ?: if (fileTags.embeddedCoverBytes == null) offlineCover else null
+                targetFile?.let { runCatching { it.readBytes() }.getOrNull()?.takeIf { b -> b.isNotEmpty() } }
             }
             val offlineDims = offlineBytes?.let(LocalMediaFileWriter::decodeImageDimensions)
 
-            coverState = EditorCoverState.Original(
-                embeddedBytes = fileTags.embeddedCoverBytes ?: offlineBytes,
-                fallbackModel = initialCoverFallback,
-                width = fileTags.embeddedCoverWidth ?: offlineDims?.first,
-                height = fileTags.embeddedCoverHeight ?: offlineDims?.second,
-            )
+            coverState = if (preferOfflineCover && offlineBytes != null) {
+                EditorCoverState.Original(
+                    embeddedBytes = offlineBytes,
+                    fallbackModel = initialCoverFallback,
+                    width = offlineDims?.first,
+                    height = offlineDims?.second,
+                )
+            } else {
+                EditorCoverState.Original(
+                    embeddedBytes = fileTags.embeddedCoverBytes ?: offlineBytes,
+                    fallbackModel = initialCoverFallback,
+                    width = fileTags.embeddedCoverWidth ?: offlineDims?.first,
+                    height = fileTags.embeddedCoverHeight ?: offlineDims?.second,
+                )
+            }
             updatedFields = emptySet()
             echoSourceLabel = null
             snapshotBeforeEcho = null
@@ -449,15 +464,21 @@ fun MusicTagEditorHost(
                     }
 
                     if (newThumb != null) {
-                        runCatching { context.imageLoader.memoryCache?.clear() }
-                        database.query { updateThumbnailUrl(mediaMetadata.id, newThumb) }
+                        LocalArtworkVersions.bump(context, mediaMetadata.thumbnailUrl, newThumb)
+                        withContext(Dispatchers.IO) {
+                            database.updateThumbnailUrl(mediaMetadata.id, newThumb)
+                        }
                         playerConnection?.updateLocalCover(mediaMetadata.id, newThumb)
+                    } else if (currentCover is EditorCoverState.Removed) {
+                        LocalArtworkVersions.bump(context, mediaMetadata.thumbnailUrl)
                     }
                     if (lyricsWasModified && currentLyrics.isNotBlank()) {
                         withContext(Dispatchers.IO) {
                             OfflineMediaAssetStore.saveLyrics(context, mediaMetadata.id, null, currentLyrics)
                         }
-                        database.query { upsert(LyricsEntity(mediaMetadata.id, currentLyrics)) }
+                        withContext(Dispatchers.IO) {
+                            database.upsert(LyricsEntity(mediaMetadata.id, currentLyrics))
+                        }
                     }
                     Toast.makeText(context, "已应用封面与歌词到当前歌曲", Toast.LENGTH_SHORT).show()
                     onDismiss()
@@ -500,9 +521,18 @@ fun MusicTagEditorHost(
                 keepInApp = {
                     var kept = false
                     resolvedCoverBytes?.let { (bytes, mime) ->
-                        kept = withContext(Dispatchers.IO) {
-                            OfflineMediaAssetStore.saveCoverBytes(context, mediaMetadata.id, localPath, bytes, mime) != null
-                        } || kept
+                        val saved = withContext(Dispatchers.IO) {
+                            OfflineMediaAssetStore.saveCoverBytes(context, mediaMetadata.id, localPath, bytes, mime)
+                        }
+                        if (saved != null) {
+                            kept = true
+                            val savedPath = saved.absolutePath
+                            LocalArtworkVersions.bump(context, localPath, savedPath, mediaMetadata.thumbnailUrl)
+                            withContext(Dispatchers.IO) {
+                                database.updateThumbnailUrl(mediaMetadata.id, savedPath)
+                            }
+                            playerConnection?.updateLocalCover(mediaMetadata.id, savedPath)
+                        }
                     }
                     if (lyricsWasModified && currentLyrics.isNotBlank()) {
                         kept = withContext(Dispatchers.IO) {
@@ -514,17 +544,30 @@ fun MusicTagEditorHost(
                 onSaved = {
                     coroutineScope.launch {
                         if (currentCover is EditorCoverState.Removed) {
-                            withContext(Dispatchers.IO) {
-                                OfflineMediaAssetStore.deleteCover(context, mediaMetadata.id, localPath)
+                            val previousOfflinePath = withContext(Dispatchers.IO) {
+                                OfflineMediaAssetStore.findCoverFile(context, mediaMetadata.id, localPath)?.absolutePath
+                                    .also { OfflineMediaAssetStore.deleteCover(context, mediaMetadata.id, localPath) }
                             }
-                            runCatching { context.imageLoader.memoryCache?.clear() }
+                            LocalArtworkVersions.bump(context, localPath, previousOfflinePath, mediaMetadata.thumbnailUrl)
+                            withContext(Dispatchers.IO) {
+                                database.updateThumbnailUrl(mediaMetadata.id, localPath)
+                            }
+                            playerConnection?.updateLocalCover(mediaMetadata.id, localPath)
                         } else {
                             resolvedCoverBytes?.let { (bytes, mime) ->
-                                withContext(Dispatchers.IO) {
+                                val savedCover = withContext(Dispatchers.IO) {
                                     OfflineMediaAssetStore.saveCoverBytes(context, mediaMetadata.id, localPath, bytes, mime)
                                 }
-                                runCatching { context.imageLoader.memoryCache?.clear() }
-                                database.query { updateThumbnailUrl(mediaMetadata.id, localPath) }
+                                // 精确递增受影响路径的封面版本号，触发列表页与播放页同步重新加载。
+                                LocalArtworkVersions.bump(
+                                    context,
+                                    localPath,
+                                    savedCover?.absolutePath,
+                                    mediaMetadata.thumbnailUrl,
+                                )
+                                withContext(Dispatchers.IO) {
+                                    database.updateThumbnailUrl(mediaMetadata.id, localPath)
+                                }
                                 playerConnection?.updateLocalCover(mediaMetadata.id, localPath)
                             }
                         }
@@ -537,11 +580,11 @@ fun MusicTagEditorHost(
                                     OfflineMediaAssetStore.saveLyrics(context, mediaMetadata.id, localPath, currentLyrics)
                                 }
                             }
-                            database.query {
+                            withContext(Dispatchers.IO) {
                                 if (currentLyrics.isBlank()) {
-                                    delete(LyricsEntity(mediaMetadata.id, ""))
+                                    database.delete(LyricsEntity(mediaMetadata.id, ""))
                                 } else {
-                                    upsert(LyricsEntity(mediaMetadata.id, currentLyrics))
+                                    database.upsert(LyricsEntity(mediaMetadata.id, currentLyrics))
                                 }
                             }
                         }

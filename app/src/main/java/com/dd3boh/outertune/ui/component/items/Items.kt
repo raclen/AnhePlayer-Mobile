@@ -96,7 +96,9 @@ import com.dd3boh.outertune.playback.queues.ListQueue
 import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.component.PlayingIndicator
 import com.dd3boh.outertune.ui.component.PlayingIndicatorBox
+import com.dd3boh.outertune.utils.LocalArtworkHelper
 import com.dd3boh.outertune.utils.LocalArtworkPath
+import com.dd3boh.outertune.utils.LocalArtworkVersions
 import com.dd3boh.outertune.utils.getDownloadState
 import com.dd3boh.outertune.utils.joinByBullet
 import com.dd3boh.outertune.utils.makeTimeString
@@ -356,7 +358,7 @@ fun MediaMetadataListItem(
     thumbnailContent = {
         ItemThumbnail(
             thumbnailUrl = mediaMetadata.thumbnailUrl?.takeIf {
-                it.startsWith("http://") || it.startsWith("https://")
+                it.startsWith("http://") || it.startsWith("https://") || LocalArtworkHelper.isImagePath(it)
             } ?: mediaMetadata.localPath ?: mediaMetadata.thumbnailUrl,
             preferredSize = preferredSize,
             isActive = isActive,
@@ -414,8 +416,8 @@ fun ItemThumbnail(
         modifier = modifier
     ) {
         CoverImage(
-            model = if (thumbnailUrl?.startsWith("/storage") == true) {
-                LocalArtworkPath(thumbnailUrl, preferredSize, preferredSize)
+            model = if (thumbnailUrl?.startsWith("/") == true) {
+                LocalArtworkPath(thumbnailUrl, preferredSize, preferredSize, LocalArtworkVersions.versionOf(thumbnailUrl))
             } else {
                 thumbnailUrl
             },

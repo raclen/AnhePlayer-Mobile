@@ -49,6 +49,7 @@ import com.dd3boh.outertune.db.entities.PlaylistEntity
 import com.dd3boh.outertune.ui.component.CircleSelectionIndicator
 import com.dd3boh.outertune.ui.component.items.Icon.PlaylistIcon
 import com.dd3boh.outertune.ui.utils.getNSongsString
+import com.dd3boh.outertune.utils.LocalArtworkVersions
 import com.dd3boh.outertune.utils.getThumbnailModel
 import kotlin.math.roundToInt
 
@@ -248,7 +249,7 @@ fun PlaylistThumbnail(
             val density = LocalDensity.current
             val px = (size.value * density.density).roundToInt()
             AsyncImage(
-                model = getThumbnailModel(thumbnail, px, px),
+                model = LocalArtworkVersions.rememberResolvedModel(getThumbnailModel(thumbnail, px, px)),
                 contentDescription = null,
                 contentScale = ContentScale.Companion.Crop,
                 modifier = Modifier.Companion

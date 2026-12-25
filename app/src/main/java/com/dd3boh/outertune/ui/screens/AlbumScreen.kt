@@ -194,7 +194,7 @@ fun AlbumScreen(
                 val thumbnailUrl = albumWithSongsLocal.album.thumbnailUrl
                 val px = (thumbSize.value * density.density).roundToInt()
                 CoverImage(
-                    model = if (thumbnailUrl?.startsWith("/storage") == true) {
+                    model = if (thumbnailUrl?.startsWith("/") == true) {
                         LocalArtworkPath(thumbnailUrl, px, px)
                     } else {
                         thumbnailUrl

@@ -6,6 +6,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import coil3.compose.AsyncImage
 import com.dd3boh.outertune.R
+import com.dd3boh.outertune.utils.LocalArtworkVersions
 
 @Composable
 fun CoverImage(
@@ -15,8 +16,9 @@ fun CoverImage(
     contentScale: ContentScale = ContentScale.Fit,
 ) {
     val defaultCover = painterResource(R.drawable.default_album_cover)
+    val resolvedModel = LocalArtworkVersions.rememberResolvedModel(model)
     AsyncImage(
-        model = model,
+        model = resolvedModel,
         contentDescription = contentDescription,
         modifier = modifier,
         contentScale = contentScale,

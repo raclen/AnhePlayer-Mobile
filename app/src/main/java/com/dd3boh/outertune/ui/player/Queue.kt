@@ -115,6 +115,7 @@ import com.dd3boh.outertune.ui.menu.PlayerMenu
 import com.dd3boh.outertune.ui.theme.AppStyle
 import com.dd3boh.outertune.ui.utils.fadingEdge
 import com.dd3boh.outertune.utils.AppLogManager
+import com.dd3boh.outertune.utils.LocalArtworkVersions
 import com.dd3boh.outertune.utils.QueueOpenEntry
 import com.dd3boh.outertune.utils.QueueRowKind
 import com.dd3boh.outertune.utils.rememberEnumPreference
@@ -723,7 +724,7 @@ private fun QueueNowPlayingHeader(
                 modifier = Modifier.size(20.dp),
             )
             AsyncImage(
-                model = song.getThumbnailModel(128, 128),
+                model = LocalArtworkVersions.rememberResolvedModel(song.getThumbnailModel(128, 128)),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

@@ -88,7 +88,10 @@ fun OnlineSearchResult(
     val snackbarHostState = LocalSnackbarHostState.current
     val scope = rememberCoroutineScope()
     var pendingPlayJob by remember { mutableStateOf<Job?>(null) }
-    val sources = platforms
+    // 平台栏与横向翻页保持同一份支持当前维度的平台列表，避免滑到已隐藏的平台。
+    val sources = remember(platforms, state.type) {
+        platforms.filter { state.type.supportedBy(it) }.ifEmpty { platforms }
+    }
 
     DisposableEffect(Unit) {
         onDispose { pendingPlayJob?.cancel() }
@@ -118,6 +121,11 @@ fun OnlineSearchResult(
     }
 
     LaunchedEffect(pagerState, sources) {
+        // 维度切换导致平台列表增减时，先瞬时对齐当前平台页码，避免 settledPage 误切回首项平台。
+        val targetPage = sources.indexOf(currentSource).coerceAtLeast(0)
+        if (pagerState.currentPage != targetPage) {
+            pagerState.scrollToPage(targetPage)
+        }
         snapshotFlow { pagerState.settledPage }
             .distinctUntilChanged()
             .collect { page ->
@@ -141,7 +149,7 @@ fun OnlineSearchResult(
     val listContentPadding = insets.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal).asPaddingValues()
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // 方案 B：一级平台 TabBar + 轻状态行内置「歌曲｜歌单｜歌手｜收藏」切换，整体吸顶固定。
+        // 顶部平台药丸栏 + 方案 B 极简下划线类型 Tab，整体吸顶固定。
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -170,7 +178,7 @@ fun OnlineSearchResult(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
             ) { page ->
-                val pageSource = sources[page]
+                val pageSource = sources.getOrNull(page) ?: return@HorizontalPager
                 if (pageSource != state.platform) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()

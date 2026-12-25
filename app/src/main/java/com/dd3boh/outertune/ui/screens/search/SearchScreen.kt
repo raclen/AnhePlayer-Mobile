@@ -99,9 +99,12 @@ fun SearchScreen(navController: NavController, entry: NavBackStackEntry) {
         if (resultPage && query.text != routeQuery) query = TextFieldValue(routeQuery, TextRange(routeQuery.length))
         if (!resultPage) focusRequester.requestFocus()
     }
-    LaunchedEffect(platforms) {
+    LaunchedEffect(platforms, platform) {
         if (platforms.none { it.platformId == platformId }) {
             platformId = platforms.firstOrNull()?.platformId ?: SearchPlatform.KUWO.platformId
+        }
+        if (!searchType.supportedBy(platform)) {
+            searchType = OnlineSearchType.SONGS
         }
     }
 
@@ -134,16 +137,21 @@ fun SearchScreen(navController: NavController, entry: NavBackStackEntry) {
         }, focusRequester, onFocusChanged = { queryFieldFocused = it })
         if (!resultPage) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 SearchPlatformTabBar(
                     platforms = platforms,
                     selectedPlatform = platform,
                     searchType = searchType,
-                    onSelectPlatform = { platformId = it.platformId },
+                    onSelectPlatform = {
+                        platformId = it.platformId
+                        if (!searchType.supportedBy(it)) {
+                            searchType = OnlineSearchType.SONGS
+                        }
+                    },
                 )
-                SearchTypePicker(searchType) { searchType = it }
+                SearchTypePicker(platform, searchType) { searchType = it }
             }
             Box(Modifier.weight(1f).fillMaxWidth().zIndex(1f)) {
                 OnlineSearchScreen(
@@ -214,9 +222,12 @@ private fun SearchInput(
 }
 
 @Composable
-private fun SearchTypePicker(selected: OnlineSearchType, onSelect: (OnlineSearchType) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 4.dp)) {
-        OnlineSearchType.entries.forEach { type ->
+private fun SearchTypePicker(platform: SearchPlatform, selected: OnlineSearchType, onSelect: (OnlineSearchType) -> Unit) {
+    val visibleTypes = remember(platform) {
+        OnlineSearchType.entries.filter { it.supportedBy(platform) }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 16.dp)) {
+        visibleTypes.forEach { type ->
             SaltZonePillChip(
                 text = type.displayName,
                 selected = type == selected,

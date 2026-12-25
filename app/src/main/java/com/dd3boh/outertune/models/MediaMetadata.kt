@@ -5,6 +5,7 @@ import com.dd3boh.outertune.db.entities.Song
 import com.dd3boh.outertune.db.entities.SongEntity
 import com.dd3boh.outertune.utils.LocalArtworkHelper
 import com.dd3boh.outertune.utils.LocalArtworkPath
+import com.dd3boh.outertune.utils.LocalArtworkVersions
 import java.io.File
 import java.io.Serializable
 import java.time.LocalDateTime
@@ -111,11 +112,14 @@ data class MediaMetadata(
         val localSavedCover = thumbnailUrl?.takeIf {
             LocalArtworkHelper.isImagePath(it) && File(it).isFile
         }
-        if (localSavedCover != null) return LocalArtworkPath(localSavedCover, sizeX, sizeY)
+        if (localSavedCover != null) {
+            return LocalArtworkPath(localSavedCover, sizeX, sizeY, LocalArtworkVersions.versionOf(localSavedCover))
+        }
         val remoteCover = thumbnailUrl?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
         if (remoteCover != null) return remoteCover
         return if (isLocal || localPath != null) {
-            LocalArtworkPath(localPath ?: thumbnailUrl, sizeX, sizeY)
+            val target = localPath ?: thumbnailUrl
+            LocalArtworkPath(target, sizeX, sizeY, LocalArtworkVersions.versionOf(target))
         } else {
             thumbnailUrl
         }

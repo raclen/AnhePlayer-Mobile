@@ -51,7 +51,9 @@ class OnlineSearchViewModel @Inject constructor(
     ) ?: SearchPlatform.entries(configuredServers).firstOrNull() ?: SearchPlatform.KUWO
     private val initialType = OnlineSearchType.fromRoute(
         savedStateHandle.get<String>(KEY_SELECTED_TYPE) ?: savedStateHandle.get<String>("type"),
-    )
+    ).let { type ->
+        if (type.supportedBy(initialPlatform)) type else OnlineSearchType.SONGS
+    }
     private val remoteViewState = MutableStateFlow(LxSearchViewState(platform = initialPlatform, type = initialType))
     private var searchJob: Job? = null
     private var generation = 0
@@ -88,7 +90,9 @@ class OnlineSearchViewModel @Inject constructor(
 
     fun selectPlatform(platform: SearchPlatform) {
         if (remoteViewState.value.platform == platform) return
-        reset(platform, remoteViewState.value.type)
+        val currentType = remoteViewState.value.type
+        val nextType = if (currentType.supportedBy(platform)) currentType else OnlineSearchType.SONGS
+        reset(platform, nextType)
     }
 
     fun selectType(type: OnlineSearchType) {
@@ -125,13 +129,6 @@ class OnlineSearchViewModel @Inject constructor(
         scrollState = scrollState.copy(index = index, offset = offset)
         savedStateHandle[KEY_SCROLL_INDEX] = index
         savedStateHandle[KEY_SCROLL_OFFSET] = offset
-    }
-
-    private fun OnlineSearchType.supportedBy(platform: SearchPlatform): Boolean = when (this) {
-        OnlineSearchType.SONGS -> true
-        OnlineSearchType.PLAYLISTS -> platform.supportsPlaylists
-        OnlineSearchType.ARTISTS -> platform.supportsArtists
-        OnlineSearchType.FAVORITES -> platform.supportsFavorites
     }
 
     fun loadMore() {
@@ -290,6 +287,13 @@ enum class OnlineSearchType(val displayName: String, val routeValue: String) {
     PLAYLISTS("歌单", "playlists"),
     ARTISTS("歌手", "artists"),
     FAVORITES("收藏", "favorites");
+
+    fun supportedBy(platform: SearchPlatform): Boolean = when (this) {
+        SONGS -> true
+        PLAYLISTS -> platform.supportsPlaylists
+        ARTISTS -> platform.supportsArtists
+        FAVORITES -> platform.supportsFavorites
+    }
 
     companion object {
         fun fromRoute(value: String?): OnlineSearchType =

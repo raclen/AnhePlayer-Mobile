@@ -84,8 +84,8 @@ fun getDownloadState(localDateTimes: List<LocalDateTime?>): Int {
 }
 
 fun getThumbnailModel(thumbnailUrl: String, sizeX: Int = -1, sizeY: Int = -1): Any? {
-    return if (thumbnailUrl.startsWith("/storage/")) {
-        LocalArtworkPath(thumbnailUrl, sizeX, sizeY)
+    return if (thumbnailUrl.startsWith("/")) {
+        LocalArtworkPath(thumbnailUrl, sizeX, sizeY, LocalArtworkVersions.versionOf(thumbnailUrl))
     } else {
         thumbnailUrl
     }

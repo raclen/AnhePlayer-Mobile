@@ -14,6 +14,10 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.scale
 import androidx.media3.common.MediaMetadata
@@ -37,6 +41,7 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.guava.future
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
 import javax.inject.Inject
 
@@ -74,7 +79,7 @@ class CoilBitmapLoader @Inject constructor(
                 val result = if (localFilePath != null) {
                     context.imageLoader.execute(
                         ImageRequest.Builder(context)
-                            .data(LocalArtworkPath(localFilePath))
+                            .data(LocalArtworkPath(localFilePath, version = LocalArtworkVersions.versionOf(localFilePath)))
                             .allowHardware(false)
                             .diskCachePolicy(CachePolicy.DISABLED)
                             .build()
@@ -174,9 +179,85 @@ class LocalArtworkPathKeyer : Keyer<LocalArtworkPath> {
         data: LocalArtworkPath,
         options: Options
     ): String? {
-        return data.path + ";" + data.x + ";" + data.y
+        val path = data.path ?: return null
+        val version = maxOf(data.version, LocalArtworkVersions.versionOf(path))
+        return if (version > 0L) "$path;${data.x};${data.y};$version" else "$path;${data.x};${data.y}"
     }
 
 }
 
-data class LocalArtworkPath(val path: String?, val x: Int = -1, val y: Int = -1)
+data class LocalArtworkPath(
+    val path: String?,
+    val x: Int = -1,
+    val y: Int = -1,
+    val version: Long = 0L,
+)
+
+/**
+ * 本地封面版本号注册表：
+ * - 非 Compose 路径（Fetcher / Keyer / Notification）读取 [versions] 即可即时拿到最新版本号；
+ * - Compose 组件通过 [observeVersion] / [rememberResolvedModel] 订阅版本变化，
+ *   当标签编辑或封面菜单改写文件后，无需清空全局图片缓存即可精准触发列表与播放页重新加载。
+ */
+object LocalArtworkVersions {
+    private val versions = ConcurrentHashMap<String, Long>()
+    private val snapshotVersions = mutableStateMapOf<String, Long>()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    fun versionOf(path: String?): Long {
+        if (path.isNullOrBlank()) return 0L
+        return versions[path] ?: 0L
+    }
+
+    @Composable
+    fun observeVersion(path: String?): Long {
+        if (path.isNullOrBlank() || !path.startsWith("/")) return 0L
+        return snapshotVersions[path] ?: versions[path] ?: 0L
+    }
+
+    @Composable
+    fun rememberResolvedModel(model: Any?): Any? {
+        if (model !is LocalArtworkPath) return model
+        val path = model.path ?: return model
+        val currentVersion = observeVersion(path)
+        return if (currentVersion > model.version) model.copy(version = currentVersion) else model
+    }
+
+    fun bump(context: Context? = null, vararg paths: String?) {
+        val targets = paths
+            .asSequence()
+            .filterNotNull()
+            .map(String::trim)
+            .filter { it.isNotEmpty() && it.startsWith("/") }
+            .distinct()
+            .toList()
+        if (targets.isEmpty()) return
+
+        val updated = HashMap<String, Long>(targets.size)
+        for (path in targets) {
+            val next = versions.compute(path) { _, current -> (current ?: 0L) + 1L } ?: 1L
+            updated[path] = next
+        }
+
+        // 仅清理受影响路径对应的内存缓存条目，避免误伤其他歌曲封面导致列表闪烁。
+        context?.imageLoader?.memoryCache?.let { cache ->
+            val prefixes = targets.map { "$it;" }
+            val keysToRemove = cache.keys.toList().filter { key ->
+                val raw = key.key
+                raw in updated || prefixes.any { raw.startsWith(it) }
+            }
+            keysToRemove.forEach { cache.remove(it) }
+        }
+
+        val syncSnapshot = {
+            for (path in targets) {
+                snapshotVersions[path] = versions[path] ?: updated[path] ?: 1L
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            syncSnapshot()
+        } else {
+            mainHandler.post(syncSnapshot)
+        }
+    }
+}

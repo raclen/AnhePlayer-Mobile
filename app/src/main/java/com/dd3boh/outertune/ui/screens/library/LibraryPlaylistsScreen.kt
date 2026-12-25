@@ -99,6 +99,7 @@ import com.dd3boh.outertune.ui.theme.SaltSecondaryActionButton
 import com.dd3boh.outertune.ui.theme.SaltSectionTitle
 import com.dd3boh.outertune.ui.utils.MEDIA_PERMISSION_LEVEL
 import com.dd3boh.outertune.ui.utils.favoriteOnlinePlaylistRoute
+import com.dd3boh.outertune.utils.LocalArtworkVersions
 import com.dd3boh.outertune.utils.getThumbnailModel
 import com.dd3boh.outertune.utils.rememberEnumPreference
 import com.dd3boh.outertune.utils.rememberPreference
@@ -468,7 +469,7 @@ private fun SaltLibraryPlaylistRow(
             val density = LocalDensity.current
             val px = with(density) { 52.dp.roundToPx() }
             AsyncImage(
-                model = getThumbnailModel(thumbnail, px, px),
+                model = LocalArtworkVersions.rememberResolvedModel(getThumbnailModel(thumbnail, px, px)),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

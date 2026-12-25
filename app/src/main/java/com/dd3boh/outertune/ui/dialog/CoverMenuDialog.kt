@@ -48,7 +48,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import coil3.imageLoader
 import com.dd3boh.outertune.LocalDatabase
 import com.dd3boh.outertune.R
 import com.dd3boh.outertune.constants.ThumbnailCornerRadius
@@ -60,6 +59,7 @@ import com.dd3boh.outertune.ui.component.CoverImage
 import com.dd3boh.outertune.ui.utils.LocalMediaSaveRequest
 import com.dd3boh.outertune.ui.utils.rememberLocalMediaSaver
 import com.dd3boh.outertune.utils.LocalArtworkHelper
+import com.dd3boh.outertune.utils.LocalArtworkVersions
 import com.dd3boh.outertune.utils.LocalMediaFileWriter
 import com.dd3boh.outertune.utils.LocalSaveOutcome
 import com.dd3boh.outertune.utils.OfflineMediaAssetStore
@@ -109,8 +109,9 @@ fun CoverMenuDialog(
     }
 
     fun applyLocalSavedCover(newThumb: String) {
+        val oldThumb = currentThumbnail
         currentThumbnail = newThumb
-        runCatching { context.imageLoader.memoryCache?.clear() }
+        LocalArtworkVersions.bump(context, localPath, mediaMetadata.thumbnailUrl, oldThumb, newThumb)
         database.query { updateThumbnailUrl(mediaMetadata.id, newThumb) }
         onCoverUpdated(newThumb)
     }
@@ -265,6 +266,9 @@ fun CoverMenuDialog(
                                                     }
                                                 },
                                                 onSaved = {
+                                                    LocalArtworkVersions.bump(context, localPath, targetThumb, mediaMetadata.thumbnailUrl)
+                                                    database.query { updateThumbnailUrl(mediaMetadata.id, localPath) }
+                                                    onCoverUpdated(localPath)
                                                     Toast.makeText(context, "封面已嵌入音频文件", Toast.LENGTH_SHORT).show()
                                                 },
                                             ),

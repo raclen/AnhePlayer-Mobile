@@ -18,7 +18,8 @@ import java.util.concurrent.TimeUnit
 object OfflineMediaAssetStore {
     private const val COVERS_DIR = "offline_covers"
     private const val LYRICS_DIR = "offline_lyrics"
-    private val IMAGE_EXTENSIONS = listOf("jpg", "png", "webp")
+    private val IMAGE_EXTENSIONS = listOf("jpg", "jpeg", "png", "webp")
+    private val MANAGED_COVER_FILENAME_REGEX = Regex("^[0-9a-f]{64}\\.(jpg|png|webp)$")
 
     private val httpClient by lazy {
         OkHttpClient.Builder()
@@ -36,6 +37,18 @@ object OfflineMediaAssetStore {
         if (path.isNullOrBlank()) return false
         val dirPath = coversDir(context).absolutePath.trimEnd(File.separatorChar) + File.separatorChar
         return path.startsWith(dirPath) && File(path).isFile
+    }
+
+    /** 无需 Context 的受管离线封面路径判断，适用于数据库合并与播放元数据同步事务。 */
+    fun isManagedCoverPath(path: String?): Boolean {
+        if (path.isNullOrBlank()) return false
+        val file = File(path)
+        val parent = file.parentFile ?: return false
+        val filesParent = parent.parentFile ?: return false
+        return parent.name == COVERS_DIR &&
+            filesParent.name == "files" &&
+            MANAGED_COVER_FILENAME_REGEX.matches(file.name) &&
+            file.isFile
     }
 
     /** 查找歌曲已持久化的离线封面文件（优先按本地路径键查找，再按歌曲 ID 键查找）。 */

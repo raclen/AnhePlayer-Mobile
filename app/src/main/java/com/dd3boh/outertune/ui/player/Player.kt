@@ -223,6 +223,7 @@ import com.dd3boh.outertune.ui.utils.artistBrowseRoute
 import com.dd3boh.outertune.ui.utils.fadingEdge
 import com.dd3boh.outertune.ui.utils.featheredVerticalEdges
 import com.dd3boh.outertune.utils.AppLogManager
+import com.dd3boh.outertune.utils.LocalArtworkVersions
 import com.dd3boh.outertune.utils.QueueOpenEntry
 import com.dd3boh.outertune.utils.coilCoroutine
 import com.dd3boh.outertune.utils.makeTimeString
@@ -2403,7 +2404,11 @@ fun PlayerBackground(
                 mutableStateOf<List<Color>>(emptyList())
             }
 
-            LaunchedEffect(mediaMetadata, useLegacyGradient) {
+            val legacyArtworkVersion = maxOf(
+                LocalArtworkVersions.observeVersion(mediaMetadata?.localPath),
+                LocalArtworkVersions.observeVersion(mediaMetadata?.thumbnailUrl),
+            )
+            LaunchedEffect(mediaMetadata, legacyArtworkVersion, useLegacyGradient) {
                 if (!useLegacyGradient || context.isPowerSaver()) return@LaunchedEffect
 
                 withContext(coilCoroutine) {
@@ -2430,7 +2435,7 @@ fun PlayerBackground(
                 if (useBlur) {
                     Log.v(TAG, "PLR-2.2a")
                     AsyncImage(
-                        model = metadata?.getThumbnailModel(100, 100),
+                        model = LocalArtworkVersions.rememberResolvedModel(metadata?.getThumbnailModel(100, 100)),
                         contentDescription = null,
                         contentScale = if (immersiveDark) ContentScale.Crop else ContentScale.FillBounds,
                         modifier = Modifier

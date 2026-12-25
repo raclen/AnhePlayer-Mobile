@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,13 +30,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.runtime.remember
 import com.dd3boh.outertune.constants.ListThumbnailSize
 import com.dd3boh.outertune.constants.ThumbnailCornerRadius
 import com.dd3boh.outertune.extensions.toMediaItem
@@ -57,10 +58,13 @@ internal fun SearchPlatformTabBar(
     searchType: OnlineSearchType,
     onSelectPlatform: (SearchPlatform) -> Unit,
 ) {
+    val visiblePlatforms = remember(platforms, searchType) {
+        platforms.filter { searchType.supportedBy(it) }.ifEmpty { platforms }
+    }
     val listState = rememberLazyListState()
-    val selectedIndex = platforms.indexOfFirst { it.platformId == selectedPlatform.platformId }
-    LaunchedEffect(selectedIndex, platforms.size) {
-        if (selectedIndex !in platforms.indices) return@LaunchedEffect
+    val selectedIndex = visiblePlatforms.indexOfFirst { it.platformId == selectedPlatform.platformId }
+    LaunchedEffect(selectedIndex, visiblePlatforms.size) {
+        if (selectedIndex !in visiblePlatforms.indices) return@LaunchedEffect
         val layoutInfo = listState.layoutInfo
         val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == selectedIndex }
         val fullyVisible = itemInfo != null &&
@@ -73,18 +77,13 @@ internal fun SearchPlatformTabBar(
     LazyRow(
         state = listState,
         modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        items(platforms, key = { it.platformId }) { platform ->
-            val unsupported = when (searchType) {
-                OnlineSearchType.PLAYLISTS -> !platform.supportsPlaylists
-                OnlineSearchType.ARTISTS -> !platform.supportsArtists
-                OnlineSearchType.FAVORITES -> !platform.supportsFavorites
-                OnlineSearchType.SONGS -> false
-            }
+        items(visiblePlatforms, key = { it.platformId }) { platform ->
             SaltZonePillChip(
-                text = if (unsupported) "${platform.displayName} · 不支持${searchType.displayName}" else platform.displayName,
+                text = platform.displayName,
                 selected = platform == selectedPlatform,
                 onClick = { onSelectPlatform(platform) },
             )
@@ -97,76 +96,72 @@ internal fun SearchTypeStatusBar(
     state: LxSearchViewState,
     onSelectType: (OnlineSearchType) -> Unit,
 ) {
-    val statusText = buildSearchStatusText(state)
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceContainerLow),
-    ) {
+    val visibleTypes = remember(state.platform) {
+        OnlineSearchType.entries.filter { it.supportedBy(state.platform) }
+    }
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(horizontal = 16.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f),
-            ) {
-                Box(
+            visibleTypes.forEach { type ->
+                val selected = state.type == type
+                val interactionSource = remember { MutableInteractionSource() }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(sourceAccentColor(state.platform)),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = statusText,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-            ) {
-                Row(
-                    modifier = Modifier.padding(2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                        ) { onSelectType(type) }
+                        .padding(top = 6.dp),
                 ) {
-                    OnlineSearchType.entries.forEach { type ->
-                        val selected = state.type == type
-                        // 平台不支持的类型已置灰，直接禁用点击，避免切到不可搜索的空页面。
-                        val supported = type.supportedBy(state.platform)
-                        val muted = !supported && !selected
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
-                            shadowElevation = if (selected) 1.dp else 0.dp,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable(enabled = supported) { onSelectType(type) },
-                        ) {
-                            Text(
-                                text = type.displayName,
-                                fontSize = 11.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .alpha(if (muted) 0.5f else 1f)
-                                    .padding(horizontal = 11.dp, vertical = 4.dp),
-                            )
-                        }
-                    }
+                    Text(
+                        text = type.displayName,
+                        fontSize = 14.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(16.dp)
+                            .height(2.5.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            ),
+                    )
                 }
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        // 固定 2.dp 占位，加载进度条与静态分割线切换时不引起列表纵向抖动。
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(2.dp),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            if (state.isLoading) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp),
+                )
+            } else {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            }
+        }
     }
 }
 
@@ -190,59 +185,6 @@ internal fun LocalSourceTag(
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }
-}
-
-private fun OnlineSearchType.supportedBy(platform: SearchPlatform): Boolean = when (this) {
-    OnlineSearchType.SONGS -> true
-    OnlineSearchType.PLAYLISTS -> platform.supportsPlaylists
-    OnlineSearchType.ARTISTS -> platform.supportsArtists
-    OnlineSearchType.FAVORITES -> platform.supportsFavorites
-}
-
-private fun buildSearchStatusText(state: LxSearchViewState): String {
-    val sourceName = state.platform.displayName
-    if (!state.type.supportedBy(state.platform)) {
-        return "${sourceName}暂不支持${state.type.displayName}搜索"
-    }
-    val localCount = when (state.type) {
-        OnlineSearchType.SONGS -> state.localSongs.size
-        OnlineSearchType.PLAYLISTS -> state.localPlaylists.size
-        OnlineSearchType.ARTISTS -> state.localArtists.size
-        OnlineSearchType.FAVORITES -> 0
-    }
-    val onlineCount = when (state.type) {
-        OnlineSearchType.SONGS, OnlineSearchType.FAVORITES -> state.items.size
-        OnlineSearchType.PLAYLISTS -> state.playlists.size
-        OnlineSearchType.ARTISTS -> state.artists.size
-    }
-    val unit = when (state.type) {
-        OnlineSearchType.SONGS -> "首歌曲"
-        OnlineSearchType.PLAYLISTS -> "个歌单"
-        OnlineSearchType.ARTISTS -> "位歌手"
-        OnlineSearchType.FAVORITES -> "首收藏歌曲"
-    }
-    val shortUnit = when (state.type) {
-        OnlineSearchType.SONGS, OnlineSearchType.FAVORITES -> "首"
-        OnlineSearchType.PLAYLISTS -> "个"
-        OnlineSearchType.ARTISTS -> "位"
-    }
-    return when {
-        state.isLoading && onlineCount == 0 -> "$sourceName · 正在搜索…"
-        state.error != null && onlineCount == 0 -> "$sourceName · 加载失败"
-        localCount > 0 && onlineCount > 0 -> "$sourceName · 本地 $localCount + 在线 $onlineCount $shortUnit"
-        onlineCount > 0 -> "$sourceName · $onlineCount $unit"
-        localCount > 0 -> "$sourceName · 仅命中 $localCount 个本地结果"
-        else -> "$sourceName · 暂无匹配"
-    }
-}
-
-private fun sourceAccentColor(platform: SearchPlatform): Color = when {
-    platform.isMusicServer -> Color(0xFF7C3AED)
-    platform == SearchPlatform.KUGOU -> Color(0xFF2563EB)
-    platform == SearchPlatform.NETEASE -> Color(0xFFDC2626)
-    platform == SearchPlatform.QQ -> Color(0xFF16A34A)
-    platform == SearchPlatform.KUWO -> Color(0xFFD97706)
-    else -> Color(0xFF0891B2)
 }
 
 @Composable

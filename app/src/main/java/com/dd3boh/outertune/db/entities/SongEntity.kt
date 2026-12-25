@@ -7,6 +7,7 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.dd3boh.outertune.utils.LocalArtworkHelper
 import com.dd3boh.outertune.utils.LocalArtworkPath
+import com.dd3boh.outertune.utils.LocalArtworkVersions
 import java.io.File
 import org.apache.commons.lang3.RandomStringUtils
 import java.time.LocalDateTime
@@ -103,11 +104,14 @@ data class SongEntity(
         val localSavedCover = thumbnailUrl?.takeIf {
             LocalArtworkHelper.isImagePath(it) && File(it).isFile
         }
-        if (localSavedCover != null) return LocalArtworkPath(localSavedCover, sizeX, sizeY)
+        if (localSavedCover != null) {
+            return LocalArtworkPath(localSavedCover, sizeX, sizeY, LocalArtworkVersions.versionOf(localSavedCover))
+        }
         val remoteCover = thumbnailUrl?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
         if (remoteCover != null) return remoteCover
         return if (isLocal || localPath != null) {
-            LocalArtworkPath(localPath ?: thumbnailUrl, sizeX, sizeY)
+            val target = localPath ?: thumbnailUrl
+            LocalArtworkPath(target, sizeX, sizeY, LocalArtworkVersions.versionOf(target))
         } else {
             thumbnailUrl
         }

@@ -34,6 +34,7 @@ import com.dd3boh.outertune.constants.ScannerM3uMatchCriteria
 import com.dd3boh.outertune.constants.ScannerMatchCriteria
 import com.dd3boh.outertune.db.MusicDatabase
 import com.dd3boh.outertune.utils.LocalArtworkHelper
+import com.dd3boh.outertune.utils.OfflineMediaAssetStore
 import com.dd3boh.outertune.db.entities.AlbumEntity
 import com.dd3boh.outertune.db.entities.Artist
 import com.dd3boh.outertune.db.entities.ArtistEntity
@@ -389,20 +390,24 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                         }
                     }
 
+                    val hasManagedCover = OfflineMediaAssetStore.isManagedCoverPath(context, oldSong.thumbnailUrl)
                     val hasExternalCover = oldSong.thumbnailUrl?.let { url ->
                         url.startsWith("http://") ||
                             url.startsWith("https://") ||
                             (LocalArtworkHelper.isImagePath(url) && File(url).isFile)
                     } == true
-                    val preservedThumbnailUrl = if (hasExternalCover) {
-                        val localPath = songToUpdate.localPath.orEmpty()
-                        if (localPath.isNotBlank() && LocalArtworkHelper.hasLocalArtwork(localPath)) {
-                            songToUpdate.thumbnailUrl
-                        } else {
-                            oldSong.thumbnailUrl
+                    val preservedThumbnailUrl = when {
+                        // 应用私有目录保存的自定义覆盖封面（如只读 U 盘降级保留），重扫时不得被旧内嵌封面冲掉。
+                        hasManagedCover -> oldSong.thumbnailUrl
+                        hasExternalCover -> {
+                            val localPath = songToUpdate.localPath.orEmpty()
+                            if (localPath.isNotBlank() && LocalArtworkHelper.hasLocalArtwork(localPath)) {
+                                songToUpdate.thumbnailUrl
+                            } else {
+                                oldSong.thumbnailUrl
+                            }
                         }
-                    } else {
-                        songToUpdate.thumbnailUrl
+                        else -> songToUpdate.thumbnailUrl
                     }
 
                     // update song
@@ -1534,6 +1539,11 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
             id = oldSong.id,
             inLibrary = oldSong.inLibrary ?: scannedSong.inLibrary,
             localPath = scannedSong.localPath,
+            thumbnailUrl = if (OfflineMediaAssetStore.isManagedCoverPath(oldSong.thumbnailUrl)) {
+                oldSong.thumbnailUrl
+            } else {
+                scannedSong.thumbnailUrl
+            },
             liked = oldSong.liked,
             likedDate = oldSong.likedDate,
         )
@@ -1796,6 +1806,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                     resolvedGenres = genres
                 }
 
+                val preserveManagedCover = OfflineMediaAssetStore.isManagedCoverPath(entity.thumbnailUrl)
                 val updatedEntity = entity.copy(
                     title = targetTitle ?: entity.title,
                     localArtistText = target.artistText?.trim()?.takeIf { it.isNotBlank() }
@@ -1806,7 +1817,11 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                     date = targetDate ?: entity.date,
                     trackNumber = targetTrack ?: entity.trackNumber,
                     discNumber = targetDisc ?: entity.discNumber,
-                    thumbnailUrl = if (preferLocalCover) localPath else entity.thumbnailUrl,
+                    thumbnailUrl = when {
+                        preserveManagedCover -> entity.thumbnailUrl
+                        preferLocalCover -> localPath
+                        else -> entity.thumbnailUrl
+                    },
                 )
                 if (updatedEntity != entity) {
                     update(updatedEntity)

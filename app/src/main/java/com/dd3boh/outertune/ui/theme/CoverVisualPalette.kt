@@ -16,6 +16,7 @@ import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.toBitmap
 import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.utils.LocalArtworkVersions
 import com.dd3boh.outertune.utils.coilCoroutine
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -59,8 +60,14 @@ fun rememberCoverVisualPalette(
     enabled: Boolean,
 ): State<CoverVisualPalette> {
     val context = LocalContext.current
-    val cacheKey = remember(mediaMetadata) {
-        mediaMetadata?.let { "${it.id}|${it.thumbnailUrl.orEmpty()}|${it.localPath.orEmpty()}" }
+    val localArtworkVersion = maxOf(
+        LocalArtworkVersions.observeVersion(mediaMetadata?.localPath),
+        LocalArtworkVersions.observeVersion(mediaMetadata?.thumbnailUrl),
+    )
+    val cacheKey = remember(mediaMetadata, localArtworkVersion) {
+        mediaMetadata?.let {
+            "${it.id}|${it.thumbnailUrl.orEmpty()}|${it.localPath.orEmpty()}|$localArtworkVersion"
+        }
     }
     val initial = remember(cacheKey, enabled) {
         if (!enabled || cacheKey == null) CoverVisualPalette.Default
