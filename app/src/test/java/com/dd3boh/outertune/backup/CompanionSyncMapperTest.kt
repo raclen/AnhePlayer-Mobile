@@ -10,6 +10,7 @@ import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -60,6 +61,8 @@ class CompanionSyncMapperTest {
         assertNotNull(parsed)
         val current = parsed!!
         assertEquals(1, current.sectionItems(CompanionSection.DOMESTIC_RADIO)!!.size)
+        assertNull(current.sectionItems(CompanionSection.ONLINE_PLAYLISTS))
+        assertNull(current.sectionItems(CompanionSection.LX_SOURCES))
 
         val rewritten = current.withSections(
             mapOf(
@@ -114,6 +117,38 @@ class CompanionSyncMapperTest {
         assertFalse(
             CompanionSyncMapper.lxFingerprint("old") == CompanionSyncMapper.lxFingerprint("new"),
         )
+    }
+
+    @Test
+    fun lxUpdateUrlOnlyAcceptsHttpsWithoutCredentials() {
+        val valid = buildJsonObject {
+            put("name", "音源")
+            put("script", "body")
+            put("url", "https://example.com/a.js")
+            put("addedAt", 1)
+        }
+        val parsed = CompanionSyncMapper.parseLxSources(listOf(valid)).entries.single()
+        assertEquals("https://example.com/a.js", parsed.value["url"]?.jsonPrimitive?.content)
+
+        for (unsafe in listOf(
+            "http://example.com/a.js",
+            "https://user:pass@example.com/a.js",
+            "https://user@example.com/a.js",
+        )) {
+            val record = buildJsonObject {
+                put("name", "音源")
+                put("script", "body")
+                put("url", unsafe)
+                put("addedAt", 1)
+            }
+            val entry = CompanionSyncMapper.parseLxSources(listOf(record)).entries.single()
+            assertFalse(unsafe, entry.value.containsKey("url"))
+            assertEquals(
+                unsafe,
+                CompanionSyncMapper.lxIdentityKey("音源", null, null, "body"),
+                entry.key,
+            )
+        }
     }
 
     @Test

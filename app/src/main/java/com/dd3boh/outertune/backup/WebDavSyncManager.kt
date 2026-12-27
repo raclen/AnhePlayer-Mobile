@@ -173,10 +173,10 @@ class WebDavSyncManager @Inject constructor(
             var uploadedHash: String? = prevMeta?.lastSyncHash
             if (songsEnabled) {
                 val localData = buildLocalBackupData()
-                val remoteSheets = runCatching {
-                    WebDavClient.getFile(creds.url, creds.username, creds.password)
-                        ?.let { PlaylistBackupMapper.parseBackupJson(it).musicSheets }
-                }.getOrNull()
+                val remoteFile = WebDavClient.getFile(creds.url, creds.username, creds.password)
+                val remoteSheets = remoteFile.content?.let { raw ->
+                    PlaylistBackupMapper.parseBackupJson(raw).musicSheets
+                }
                 val uploadSheets = if (remoteSheets != null) {
                     PlaylistBackupMapper.preparePushSheets(localData.musicSheets, remoteSheets)
                 } else {
@@ -188,6 +188,7 @@ class WebDavSyncManager @Inject constructor(
                     creds.username,
                     creds.password,
                     PlaylistBackupMapper.encodeBackupJson(uploadData),
+                    remote = remoteFile,
                 )
                 uploadedHash = PlaylistBackupMapper.computeSyncSheetsHash(localData.musicSheets)
                 uploadSheetsCount = uploadData.musicSheets.size
@@ -240,7 +241,7 @@ class WebDavSyncManager @Inject constructor(
             var remoteSongsCount = 0
             var restoredHash: String? = prevMeta?.lastSyncHash
             if (songsEnabled) {
-                val raw = WebDavClient.getFile(creds.url, creds.username, creds.password)
+                val raw = WebDavClient.getFile(creds.url, creds.username, creds.password).content
                     ?: error("远程备份文件不存在")
                 val remoteData = PlaylistBackupMapper.parseBackupJson(raw)
                 applyBackupSheets(remoteData.musicSheets, mode)
@@ -314,7 +315,8 @@ class WebDavSyncManager @Inject constructor(
             if (songsEnabled) {
                 val localData = buildLocalBackupData()
                 val localSyncHash = PlaylistBackupMapper.computeSyncSheetsHash(localData.musicSheets)
-                val raw = WebDavClient.getFile(creds.url, creds.username, creds.password)
+                val remoteFile = WebDavClient.getFile(creds.url, creds.username, creds.password)
+                val raw = remoteFile.content
 
                 val finalSheets: List<BackupSheet>
                 val direction: SyncDirection
@@ -325,6 +327,7 @@ class WebDavSyncManager @Inject constructor(
                         creds.username,
                         creds.password,
                         PlaylistBackupMapper.encodeBackupJson(localData),
+                        remote = remoteFile,
                     )
                     finalSheets = localData.musicSheets
                     finalHash = localSyncHash
@@ -360,6 +363,7 @@ class WebDavSyncManager @Inject constructor(
                                 PlaylistBackupMapper.encodeBackupJson(
                                     BackupData(createdAt = System.currentTimeMillis(), musicSheets = pushSheets),
                                 ),
+                                remote = remoteFile,
                             )
                             finalSheets = pushSheets
                             finalHash = localSyncHash
@@ -393,6 +397,7 @@ class WebDavSyncManager @Inject constructor(
                                     PlaylistBackupMapper.encodeBackupJson(
                                         BackupData(createdAt = System.currentTimeMillis(), musicSheets = mergedSheets),
                                     ),
+                                    remote = remoteFile,
                                 )
                             }
                             val latestLocal = if (mergedSyncHash != localSyncHash) {
@@ -563,12 +568,13 @@ class WebDavSyncManager @Inject constructor(
         serverKey: String,
     ): CompanionOutcome {
         if (sections.isEmpty()) return CompanionOutcome(bases = previousBases)
-        val raw = WebDavClient.getFile(
+        val remoteFile = WebDavClient.getFile(
             creds.url,
             creds.username,
             creds.password,
             path = WebDavClient.WEBDAV_SYNC_DATA_PATH,
         )
+        val raw = remoteFile.content
         val remoteDocument = raw?.let(CompanionDocument::parse)
         var document = remoteDocument ?: CompanionSyncMapper.emptyDocument()
         val nextBases = previousBases.toMutableMap()
@@ -622,6 +628,7 @@ class WebDavSyncManager @Inject constructor(
                 creds.username,
                 creds.password,
                 document.encode(),
+                remote = remoteFile,
                 path = WebDavClient.WEBDAV_SYNC_DATA_PATH,
             )
         }
@@ -648,12 +655,13 @@ class WebDavSyncManager @Inject constructor(
         sections: List<CompanionSection>,
     ): CompanionOutcome {
         if (sections.isEmpty()) return CompanionOutcome(bases = emptyMap())
-        val raw = WebDavClient.getFile(
+        val remoteFile = WebDavClient.getFile(
             creds.url,
             creds.username,
             creds.password,
             path = WebDavClient.WEBDAV_SYNC_DATA_PATH,
         )
+        val raw = remoteFile.content
         val remoteDocument = raw?.let(CompanionDocument::parse)
         var document = remoteDocument ?: CompanionSyncMapper.emptyDocument()
         val replacements = linkedMapOf<CompanionSection, List<kotlinx.serialization.json.JsonObject>>()
@@ -694,6 +702,7 @@ class WebDavSyncManager @Inject constructor(
                 creds.username,
                 creds.password,
                 document.encode(),
+                remote = remoteFile,
                 path = WebDavClient.WEBDAV_SYNC_DATA_PATH,
             )
         }
@@ -721,7 +730,7 @@ class WebDavSyncManager @Inject constructor(
             creds.username,
             creds.password,
             path = WebDavClient.WEBDAV_SYNC_DATA_PATH,
-        )
+        ).content
         if (raw == null) {
             if (requireFile) error("远程同步数据不存在")
             return CompanionOutcome(bases = previousBases)

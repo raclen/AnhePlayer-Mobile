@@ -369,6 +369,102 @@ class PlaylistBackupMapperTest {
         assertEquals("酷狗音乐", mergedFav[0].getValue("platform").jsonPrimitive.content)
     }
 
+    @Test
+    fun conceptSongsStayOutOfBackupAndLxKugouNamespace() {
+        val hash = "abcdef0123456789abcdef0123456789"
+        val concept = MediaMetadata(
+            id = "kgc_$hash",
+            title = "概念版歌曲",
+            artists = listOf(MediaMetadata.Artist(null, "歌手")),
+            duration = 180,
+            genre = null,
+            source = "kg_concept",
+            sourceId = hash,
+            sourceData = """{"hash":"$hash"}""",
+        )
+        assertNull(PlaylistBackupMapper.songToBackupJson(concept.toDomainSong()))
+
+        for (item in listOf(
+            buildJsonObject {
+                put("platform", "kg_concept")
+                put("id", "kgc_$hash")
+                put("title", "概念版歌曲")
+            },
+            buildJsonObject {
+                put("platform", "酷狗概念版")
+                put("id", "CONCEPT_1")
+                put("title", "概念版歌曲")
+            },
+            buildJsonObject {
+                put("platform", "kg")
+                put("id", "kgc_$hash")
+                put("title", "伪装成洛雪的酷狗歌曲")
+            },
+            buildJsonObject {
+                put("platform", "kg")
+                put("id", hash)
+                put("hash", "kgc_$hash")
+                put("title", "伪装哈希的酷狗歌曲")
+            },
+        )) {
+            assertNull(PlaylistBackupMapper.jsonItemToMediaMetadata(item))
+        }
+
+        val lx = PlaylistBackupMapper.jsonItemToMediaMetadata(
+            buildJsonObject {
+                put("platform", "kg")
+                put("id", hash)
+                put("title", "正常洛雪酷狗歌曲")
+            },
+        )!!
+        assertEquals("kg", lx.source)
+        assertEquals(hash, lx.sourceId)
+        assertFalse(lx.sourceData.orEmpty().contains("kg_concept"))
+        assertFalse(lx.sourceData.orEmpty().contains("kgc_"))
+    }
+
+    @Test
+    fun backupExportStripsInternalKeysAndImportIgnoresTopLevelCredentials() {
+        val sourceData = """
+            {
+              "id":"kg_HASH_BACKUP","source":"kg","songmid":"HASH_BACKUP","hash":"HASH_BACKUP",
+              "_backupPlatform":"酷狗音乐","_backupId":"HASH_BACKUP",
+              "meta":{"songId":"HASH_BACKUP","albumName":"专辑"}
+            }
+        """.trimIndent()
+        val metadata = MediaMetadata(
+            id = "kg_HASH_BACKUP",
+            title = "备份边界测试",
+            artists = listOf(MediaMetadata.Artist(null, "歌手")),
+            duration = 200,
+            genre = null,
+            source = "kg",
+            sourceId = "HASH_BACKUP",
+            sourceData = sourceData,
+        )
+        val exported = PlaylistBackupMapper.songToBackupJson(metadata.toDomainSong())!!
+        assertEquals("酷狗音乐", exported.getValue("platform").jsonPrimitive.content)
+        assertEquals("HASH_BACKUP", exported.getValue("id").jsonPrimitive.content)
+        assertFalse(exported.toString().contains("_backup"))
+
+        val imported = PlaylistBackupMapper.jsonItemToMediaMetadata(
+            buildJsonObject {
+                put("platform", "kg")
+                put("id", "HASH_IMPORT")
+                put("title", "导入边界测试")
+                put("token", "TOP_LEVEL_TOKEN")
+                put("cookie", "TOP_LEVEL_COOKIE")
+                put("ekey", "TOP_LEVEL_EKEY")
+                put("Authorization", "TOP_LEVEL_AUTH")
+            },
+        )!!
+        assertEquals("kg", imported.source)
+        assertEquals("HASH_IMPORT", imported.sourceId)
+        for (secret in listOf("TOP_LEVEL_TOKEN", "TOP_LEVEL_COOKIE", "TOP_LEVEL_EKEY", "TOP_LEVEL_AUTH")) {
+            assertFalse(imported.sourceData.orEmpty().contains(secret))
+        }
+    }
+
     private fun MediaMetadata.toDomainSong(): Song = Song(
         song = toSongEntity(),
         artists = artists.mapIndexed { index, artist ->

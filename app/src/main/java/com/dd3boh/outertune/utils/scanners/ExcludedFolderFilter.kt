@@ -33,6 +33,9 @@ class ExcludedFolderFilter private constructor(
     val isEmpty: Boolean
         get() = absolutePaths.isEmpty() && uriPrefixes.isEmpty()
 
+    /** 可直接交给 MediaStore DATA 条件的绝对路径。 */
+    internal fun absolutePathsForMediaStore(): List<String> = absolutePaths.toList()
+
     /**
      * 判断某个条目是否落在隐藏文件夹（含其子文件夹）内
      *

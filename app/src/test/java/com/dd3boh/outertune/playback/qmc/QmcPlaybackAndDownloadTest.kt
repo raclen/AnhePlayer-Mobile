@@ -86,6 +86,21 @@ class QmcPlaybackAndDownloadTest {
     }
 
     @Test
+    fun `rejected qmc ekey never enters memory store or error text`() {
+        val store = QmcMemoryKeyStore()
+        val sentinel = "SECRET_EKEY_NOT_IN_STORE_OR_ERROR"
+        val url = "https://cdn.example/bad.mflac"
+        try {
+            store.register(url, sentinel)
+            fail("非法 ekey 应被拒绝")
+        } catch (error: QmcKeyException) {
+            assertFalse(error.message.orEmpty().contains(sentinel))
+        }
+        assertNull(store.findCipher(url))
+        assertEquals(0, store.size())
+    }
+
+    @Test
     fun `decrypting input stream restores encrypted audio seamlessly`() {
         val master = ByteArray(512) { ((it * 17 + 9) and 0xFF).toByte() }
         val cipher = QmcRc4Cipher(master)

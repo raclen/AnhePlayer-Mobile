@@ -808,7 +808,10 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
         } else {
             scanPaths.map { absoluteFilePathFromUri(context, it) ?: throw IOException("无法解析扫描目录") }
         }
-        val (selection, selectionArgs) = buildMediaStoreScanSelection(effectiveScanDirs)
+        val (selection, selectionArgs) = buildMediaStoreScanSelection(
+            scanDirs = effectiveScanDirs,
+            excludedDirs = excludedFilter.absolutePathsForMediaStore(),
+        )
         val indexedWma = linkedSetOf<File>()
         wmaDocuments = emptyMap()
 
@@ -1471,7 +1474,10 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
         )
 
         /** 构造 MediaStore 查询条件；未指定目录时全盘扫描（含 U 盘等外置存储），不限定路径前缀。 */
-        internal fun buildMediaStoreScanSelection(scanDirs: List<String>): Pair<String, Array<String>> {
+        internal fun buildMediaStoreScanSelection(
+            scanDirs: List<String>,
+            excludedDirs: List<String> = emptyList(),
+        ): Pair<String, Array<String>> {
             val selectionBuilder = StringBuilder("($BUILTIN_MEDIA_STORE_SELECTION)")
             val selectionArgs = mutableListOf(*BUILTIN_MEDIA_STORE_SELECTION_ARGS)
             if (scanDirs.isNotEmpty()) {
@@ -1486,8 +1492,32 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                 }
                 selectionBuilder.append(")")
             }
+
+            val normalizedExcludedDirs = excludedDirs
+                .asSequence()
+                .map { it.replace('\\', '/').trimEnd('/') }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .toList()
+            if (normalizedExcludedDirs.isNotEmpty()) {
+                selectionBuilder.append(" AND (")
+                normalizedExcludedDirs.forEachIndexed { index, excludedDir ->
+                    if (index > 0) selectionBuilder.append(" AND ")
+                    selectionBuilder.append("${MediaStore.Audio.Media.DATA} != ?")
+                    selectionBuilder.append(" AND ${MediaStore.Audio.Media.DATA} NOT LIKE ? ESCAPE '\\'")
+                    selectionArgs.add(excludedDir)
+                    selectionArgs.add("${escapeMediaStoreLikePattern(excludedDir)}/%")
+                }
+                selectionBuilder.append(")")
+            }
             return selectionBuilder.toString() to selectionArgs.toTypedArray()
         }
+
+        /** 转义 MediaStore selection 中 LIKE 参数里的通配符，避免目录名改变排除范围。 */
+        private fun escapeMediaStoreLikePattern(value: String): String = value
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
 
         /** 规范化 Android MediaStore 返回的可空字段，避免旧系统缺省标签引发空指针或 <unknown> 脏数据，并修复 Latin-1 中文乱码。 */
         internal fun normalizeMediaStoreAudioMeta(
@@ -1870,11 +1900,15 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
             guard: LocalMediaScanGuard,
             excluded: ExcludedFolderFilter,
         ): List<File> {
+            val (selection, selectionArgs) = buildMediaStoreScanSelection(
+                scanDirs = emptyList(),
+                excludedDirs = excluded.absolutePathsForMediaStore(),
+            )
             val cursor = context.contentResolver.query(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                 arrayOf(MediaStore.Audio.Media.DATA, MediaStore.Audio.Media._ID),
-                BUILTIN_MEDIA_STORE_SELECTION,
-                BUILTIN_MEDIA_STORE_SELECTION_ARGS,
+                selection,
+                selectionArgs,
                 null,
             ) ?: throw IOException("无法读取系统音乐索引")
             return cursor.use {

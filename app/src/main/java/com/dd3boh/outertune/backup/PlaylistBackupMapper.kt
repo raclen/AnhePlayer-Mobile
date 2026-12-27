@@ -4,6 +4,7 @@ import com.dd3boh.outertune.db.entities.Song
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.radio.RadioStation
 import com.dd3boh.outertune.source.SourceCapabilities
+import com.dd3boh.outertune.source.kugou.KUGOU_CONCEPT_ID_PREFIX
 import com.dd3boh.outertune.source.lx.LxMusicInfo
 import com.dd3boh.outertune.source.lx.LxMusicMeta
 import com.dd3boh.outertune.source.lx.LxQuality
@@ -52,7 +53,7 @@ internal object PlaylistBackupMapper {
 
     fun parseBackupJson(raw: String): BackupData {
         val cleaned = raw.removePrefix("\uFEFF")
-        val root = json.parseToJsonElement(cleaned) as? JsonObject
+        val root = runCatching { json.parseToJsonElement(cleaned) as? JsonObject }.getOrNull()
             ?: throw IllegalArgumentException("不支持的备份文件格式")
         val format = (root["format"] as? JsonPrimitive)?.contentOrNull
         val version = (root["version"] as? JsonPrimitive)?.intOrNull
@@ -446,6 +447,8 @@ internal object PlaylistBackupMapper {
         } else {
             rawIdField
         }.ifBlank { return null }
+        // 概念版曲目使用 kgc_ 前缀，绝不能被归一成洛雪 kg 曲目。
+        if (platform == "kg" && cleanId.startsWith(KUGOU_CONCEPT_ID_PREFIX)) return null
 
         val backupPlatform = rawPlatformField
             .ifBlank { prefixText }
@@ -494,6 +497,7 @@ internal object PlaylistBackupMapper {
             .ifBlank { rawObj?.str("hash", "HASH").orEmpty() }
             .ifBlank { if (platform == "kg") cleanId else "" }
             .ifBlank { null }
+        if (platform == "kg" && hash?.startsWith(KUGOU_CONCEPT_ID_PREFIX) == true) return null
         val kwCleanId = cleanId.removePrefix("MUSIC_").removePrefix("music_")
         val rid = if (platform == "kw") {
             item.str("rid").removePrefix("MUSIC_").removePrefix("music_")

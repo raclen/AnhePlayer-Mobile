@@ -119,6 +119,10 @@ fun SongListItem(
         if (song.song.isLocal) database.format(song.song.id) else flowOf(null)
     }
     val audioFormat by audioFormatFlow.collectAsState(initial = null)
+    // 重启后 mediaMetadata 可能先从持久化队列恢复，但播放器尚未装载 MediaItem。
+    // 这时不能把列表行当成可直接暂停/继续的当前曲，否则点击不会真正加载歌曲。
+    val isLoadedCurrentMediaItem = isActive &&
+        playerConnection.player.currentMediaItem?.mediaId == song.song.id
 
     val listItem: @Composable () -> Unit = {
         ListItem(
@@ -210,7 +214,7 @@ fun SongListItem(
                 onClick = {
                     if (inSelectMode == true) {
                         onSelectedChange(!isSelected)
-                    } else if (isActive) {
+                    } else if (isLoadedCurrentMediaItem) {
                         playerConnection.player.togglePlayPause()
                     } else {
                         onPlay()

@@ -273,6 +273,30 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
     }
   }
 
+  // 搜索和旧歌单会用无大小/hash 的单档 128k 占位；这表示未知，不是只能播放标准音质。
+  // 只修改本次传给脚本的副本，保留带真实信息的音质限制及持久化歌曲参数。
+  const withoutSyntheticQuality = (musicInfo) => {
+    if (!musicInfo) return musicInfo
+    const meta = musicInfo.meta
+    const qualitys = [
+      ...(Array.isArray(meta?.qualitys) ? meta.qualitys : []),
+      ...(Array.isArray(musicInfo.types) ? musicInfo.types : []),
+    ]
+    const qualityMaps = [meta?._qualitys ?? {}, musicInfo._types ?? {}]
+    const types = [...qualitys.map(q => q?.type), ...qualityMaps.flatMap(q => Object.keys(q))]
+      .filter(q => typeof q === 'string' && q.length > 0)
+    const details = [...qualitys, ...qualityMaps.flatMap(q => Object.values(q))]
+    const hasDetail = details.some(q => [q?.size, q?.hash]
+      .some(value => value != null && String(value).trim().length > 0))
+    if (!types.length || types.some(type => type !== '128k') || hasDetail) return musicInfo
+    return {
+      ...musicInfo,
+      ...(meta ? { meta: { ...meta, qualitys: [], _qualitys: {} } } : {}),
+      ...('types' in musicInfo ? { types: [] } : {}),
+      ...('_types' in musicInfo ? { _types: {} } : {}),
+    }
+  }
+
   const handleRequest = ({ requestKey, data }) => {
     // console.log(data)
     if (!events.request) return nativeCall(NATIVE_EVENTS_NAMES.response, { requestKey, status: false, errorMessage: 'Request event is not defined' })
@@ -304,6 +328,7 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
           : { ...info, source }
       }
       if (data.action === 'musicUrl') {
+        info = { ...info, musicInfo: withoutSyntheticQuality(info.musicInfo) }
         const meta = info.musicInfo?.meta
         const declared = declaredSources[source]?.qualitys
         const available = [...(Array.isArray(meta?.qualitys) ? meta.qualitys.map(q => q?.type) : []),

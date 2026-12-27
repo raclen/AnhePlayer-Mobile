@@ -194,7 +194,7 @@ fun BackupSettingsScreen(
             initialTextFieldValue = TextFieldValue(webdavUrl, TextRange(webdavUrl.length)),
             placeholder = { Text("https://dav.example.com") },
             keyboardType = KeyboardType.Uri,
-            isInputValid = { it.trim().startsWith("http://", true) || it.trim().startsWith("https://", true) },
+            isInputValid = { it.trim().startsWith("https://", true) },
             onDone = { value -> onUrlChange(value.trim()) },
             onDismiss = { showUrlDialog = false },
         )

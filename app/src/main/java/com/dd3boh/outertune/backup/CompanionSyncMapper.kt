@@ -324,7 +324,8 @@ internal object CompanionSyncMapper {
             runCatching {
                 val uri = URI(it)
                 val scheme = uri.scheme?.lowercase(Locale.ROOT)
-                (scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()
+                // 仅接受无凭据的 HTTPS 更新地址，避免把明文链接或账号信息写入同步数据。
+                scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null
             }.getOrDefault(false)
         }
     }

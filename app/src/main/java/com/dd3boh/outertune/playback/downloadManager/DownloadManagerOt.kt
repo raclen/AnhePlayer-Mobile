@@ -56,6 +56,17 @@ class DownloadHttpException(val responseCode: Int) : IOException("HTTP $response
 /** 下载内容不是可识别的音频：错误页、加密容器或空文件 */
 class DownloadInvalidContentException(message: String) : IOException(message)
 
+internal fun buildDownloadRequest(url: String, userAgent: String): Request = try {
+    Request.Builder()
+        .url(url)
+        .header("User-Agent", userAgent)
+        .header("Accept", "*/*")
+        .build()
+} catch (_: IllegalArgumentException) {
+    // 原始 URL 可能带 QMC ekey 或账号凭据，异常消息只保留固定提示，避免进入日志。
+    throw DownloadInvalidContentException("音频地址无效")
+}
+
 class DownloadManagerOt(
     private val local: DownloadDirectoryManagerOt,
     private val stagingDir: File,
@@ -147,11 +158,7 @@ class DownloadManagerOt(
         }
         if (abort) throw IOException("Could not resolve download: $displayName")
 
-        val request = Request.Builder()
-            .url(url)
-            .header("User-Agent", DOWNLOAD_USER_AGENT)
-            .header("Accept", "*/*")
-            .build()
+        val request = buildDownloadRequest(url, DOWNLOAD_USER_AGENT)
         val urlPath = request.url.encodedPath.lowercase(java.util.Locale.ROOT)
         val resolvedCipher = qmcCipher ?: QmcMemoryKeyStore.default.findCipher(url)
         val isQmcV2 = QmcFormatDetector.isQmcV2Path(urlPath)

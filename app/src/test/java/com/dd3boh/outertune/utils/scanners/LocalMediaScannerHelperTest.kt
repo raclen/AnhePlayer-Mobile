@@ -42,6 +42,27 @@ class LocalMediaScannerHelperTest {
     }
 
     @Test
+    fun `excluded dirs are pushed into MediaStore DATA selection`() {
+        val (selection, args) = LocalMediaScanner.buildMediaStoreScanSelection(
+            scanDirs = emptyList(),
+            excludedDirs = listOf("/storage/emulated/0/Call%Recordings", "/storage/emulated/0/Call_Recordings"),
+        )
+
+        assertTrue(selection.contains("${MediaStore.Audio.Media.DATA} != ?"))
+        assertTrue(selection.contains("${MediaStore.Audio.Media.DATA} NOT LIKE ? ESCAPE '\\'"))
+        assertArrayEquals(
+            arrayOf(
+                *LocalMediaScanner.BUILTIN_MEDIA_STORE_SELECTION_ARGS,
+                "/storage/emulated/0/Call%Recordings",
+                "/storage/emulated/0/Call\\%Recordings/%",
+                "/storage/emulated/0/Call_Recordings",
+                "/storage/emulated/0/Call\\_Recordings/%",
+            ),
+            args,
+        )
+    }
+
+    @Test
     fun `non music classified audio is included by mime or supported extension`() {
         val (selection, _) = LocalMediaScanner.buildMediaStoreScanSelection(emptyList())
         assertTrue(selection.contains("${MediaStore.Audio.Media.MIME_TYPE} LIKE ?"))
