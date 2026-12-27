@@ -262,7 +262,7 @@
     <string name="download_error_no_source">没有可用的音源信息</string>
     <string name="download_error_no_song">数据库里找不到这首歌</string>
     <string name="download_error_unknown">未知错误</string>
-    <string name="download_error_not_found">音源没有可用资源（已尝试全部音质）</string>
+    <string name="download_error_not_found">音源没有可用的音频资源</string>
     <string name="download_error_resolve_timeout">音源解析超时</string>
     <string name="download_error_network">网络不可用，请检查网络连接</string>
     <string name="download_error_http">服务器返回 HTTP %1$d</string>
@@ -270,7 +270,7 @@
     <string name="download_error_no_directory">未设置下载目录，请先在设置里选择</string>
     <string name="download_error_save">文件保存失败</string>
     <string name="download_error_invalid_content">下载内容不是有效音频（可能是加密格式或错误页）</string>
-    <string name="download_quality_fallback">《%1$s》按 %2$s 音质保存（请求 %3$s）</string>
+    <string name="download_quality_fallback">《%1$s》下载完成，音质：%2$s（请求 %3$s）</string>
     <string name="download_quality_detected">《%1$s》下载完成，音质：%2$s</string>
     <string name="clear_downloads_confirm">确定要移除所有下载内容吗？只会移除主下载文件夹中的下载内容。</string>
     <string name="clear_image_cache_confirm">确定要清除图像缓存吗？所有现有相册缩略图都将被删除。</string>

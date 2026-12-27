@@ -7,7 +7,6 @@ import com.dd3boh.outertune.playback.qmc.QmcFormatDetector
 import com.dd3boh.outertune.playback.qmc.QmcKeyException
 import com.dd3boh.outertune.playback.qmc.QmcMemoryKeyStore
 import com.dd3boh.outertune.playback.qmc.QmcStreamCipher
-import com.dd3boh.outertune.utils.reportException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -131,11 +130,9 @@ class DownloadManagerOt(
         } catch (_: CancellationException) {
             // 取消和替换属于任务生命周期，不作为失败回调给调用方。
         } catch (error: Throwable) {
-            if (tasks.isCurrent(task)) {
-                if (error !is DownloadStorageException && error !is SecurityException) reportException(error)
-                tasks.publishIfCurrent(task) {
-                    _events.tryEmit(DownloadEvent.Failure(task.mediaId, error, task.requestId))
-                }
+            // 由下载任务按阶段记录脱敏日志，避免把直链或 provider 路径写入导出日志。
+            tasks.publishIfCurrent(task) {
+                _events.tryEmit(DownloadEvent.Failure(task.mediaId, error, task.requestId))
             }
         } finally {
             tasks.finish(task, job)

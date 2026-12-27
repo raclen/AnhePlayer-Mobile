@@ -524,7 +524,8 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 downloadUtil.downloadQualityNotices.collect { notice ->
                     snapshotFlow { isActivityResumed && hasActivityWindowFocus }.first { it }
-                    val message = if (notice.isUnknownSelection) {
+                    val requestedQuality = notice.requestedQuality
+                    val message = if (requestedQuality == null) {
                         getString(
                             R.string.download_quality_detected,
                             notice.title,
@@ -535,7 +536,7 @@ class MainActivity : ComponentActivity() {
                             R.string.download_quality_fallback,
                             notice.title,
                             notice.displayQuality,
-                            downloadQualityDisplayName(notice.requestedQuality),
+                            downloadQualityDisplayName(requestedQuality),
                         )
                     }
                     snackbarHostState.showSnackbar(

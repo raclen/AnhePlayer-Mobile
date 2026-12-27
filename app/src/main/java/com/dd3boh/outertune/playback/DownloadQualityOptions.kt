@@ -107,13 +107,19 @@ internal fun JsonObject.withoutQualityRestrictions(): JsonObject = buildJsonObje
 }
 
 internal fun formatDetectedDownloadQuality(
-    resolvedQuality: String,
+    resolvedQuality: String?,
     details: DownloadedAudioDetails?,
 ): String {
-    val isFlac = details?.codec.equals("FLAC", ignoreCase = true) ||
+    val actualCodec = details?.codec
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() && !it.equals("unknown", ignoreCase = true) }
+    val isFlac = actualCodec.equals("FLAC", ignoreCase = true) ||
         details?.mimeType?.contains("flac", ignoreCase = true) == true
     if (isFlac) {
-        return if (resolvedQuality == "flac24bit" || (details?.sampleRate ?: 0) > 48_000) {
+        // 只认实测到的采样率/位深，不用脚本的 flac24bit 声明覆盖普通 FLAC 实测结果。
+        val isHiRes = (details?.sampleRate ?: 0) > 48_000 ||
+            (details?.bitsPerSample ?: 0) > 16
+        return if (isHiRes) {
             "Hi-Res（FLAC）"
         } else {
             "无损（FLAC）"
@@ -121,17 +127,25 @@ internal fun formatDetectedDownloadQuality(
     }
     val bitrate = details?.bitrate?.takeIf { it > 0 }
     if (bitrate != null) {
-        val kbps = (bitrate + 500) / 1000
+        val kbps = (bitrate.toLong() + 500) / 1000
         if (kbps > 0) {
-            val codec = details.codec?.takeIf { it.isNotBlank() }
-            return if (codec != null) "$kbps kbps（$codec）" else "$kbps kbps"
+            return if (actualCodec != null) "$kbps kbps（$actualCodec）" else "$kbps kbps"
         }
     }
-    val codec = details?.codec?.takeIf { it.isNotBlank() }
-    if (codec != null) {
-        return "${downloadQualityDisplayName(resolvedQuality)}（$codec）"
+    if (actualCodec != null) {
+        // 实测只有编码格式时直接显示 codec，不用请求档位或上游类型补成无损/320k。
+        return "$actualCodec（码率未知）"
     }
-    return downloadQualityDisplayName(resolvedQuality)
+    return formatSourceReportedDownloadQuality(resolvedQuality)
+}
+
+/** 没有足够实测数据时只展示音源报告的档位，不把它伪装成实测结果。 */
+private fun formatSourceReportedDownloadQuality(resolvedQuality: String?): String {
+    val quality = resolvedQuality
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() && !it.equals("unknown", ignoreCase = true) }
+        ?: return "音质未知"
+    return "${downloadQualityDisplayName(quality)}（音源报告）"
 }
 
 internal fun formatDownloadOptionSize(context: Context, rawSize: String?): String? {

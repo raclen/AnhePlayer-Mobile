@@ -130,7 +130,7 @@ class DownloadQualityOptionsTest {
     }
 
     @Test
-    fun `formatDetectedDownloadQuality prefers actual audio file properties`() {
+    fun `formatDetectedDownloadQuality prefers actual audio properties over source quality`() {
         assertEquals(
             "无损（FLAC）",
             formatDetectedDownloadQuality(
@@ -159,6 +159,116 @@ class DownloadQualityOptionsTest {
                 DownloadedAudioDetails("audio/mp4", "AAC", 128_000, 44_100, 3_500_000),
             ),
         )
-        assertEquals("320k", formatDetectedDownloadQuality("320k", null))
+        assertEquals(
+            "320 kbps（MP3）",
+            formatDetectedDownloadQuality(
+                null,
+                DownloadedAudioDetails("audio/mpeg", "MP3", 320_000, 44_100, 8_500_000),
+            ),
+        )
+    }
+
+    @Test
+    fun `formatDetectedDownloadQuality judges FLAC hi-res only from measured sample rate or bit depth`() {
+        // 脚本声明 flac24bit 不能覆盖已知的 44.1kHz/16bit 普通 FLAC 实测数据。
+        assertEquals(
+            "无损（FLAC）",
+            formatDetectedDownloadQuality(
+                "flac24bit",
+                DownloadedAudioDetails("audio/flac", "FLAC", 950_000, 44_100, 28_000_000, bitsPerSample = 16),
+            ),
+        )
+        // 48kHz/16bit 仍未超过 Hi-Res 门槛。
+        assertEquals(
+            "无损（FLAC）",
+            formatDetectedDownloadQuality(
+                "flac24bit",
+                DownloadedAudioDetails("audio/flac", "FLAC", 1_000_000, 48_000, 30_000_000, bitsPerSample = 16),
+            ),
+        )
+        // 采样率超过 48kHz 即 Hi-Res。
+        assertEquals(
+            "Hi-Res（FLAC）",
+            formatDetectedDownloadQuality(
+                "flac",
+                DownloadedAudioDetails("audio/flac", "FLAC", 2_800_000, 96_000, 68_000_000, bitsPerSample = 16),
+            ),
+        )
+        // 位深超过 16bit 即 Hi-Res，不依赖采样率。
+        assertEquals(
+            "Hi-Res（FLAC）",
+            formatDetectedDownloadQuality(
+                "flac",
+                DownloadedAudioDetails("audio/flac", "FLAC", 1_500_000, 44_100, 40_000_000, bitsPerSample = 24),
+            ),
+        )
+        // 只有 FLAC codec/MIME、测不到采样率和位深时，不凭声明升格为 Hi-Res。
+        assertEquals(
+            "无损（FLAC）",
+            formatDetectedDownloadQuality(
+                "flac24bit",
+                DownloadedAudioDetails("audio/flac", "FLAC", null, null, 20_000_000),
+            ),
+        )
+        assertEquals(
+            "Hi-Res（FLAC）",
+            formatDetectedDownloadQuality(
+                "320k",
+                DownloadedAudioDetails("audio/flac", null, null, null, null, bitsPerSample = 24),
+            ),
+        )
+    }
+
+    @Test
+    fun `formatDetectedDownloadQuality shows actual codec when bitrate is unavailable`() {
+        assertEquals(
+            "AAC（码率未知）",
+            formatDetectedDownloadQuality(
+                "flac24bit",
+                DownloadedAudioDetails("audio/mp4", "AAC", null, 44_100, 3_500_000),
+            ),
+        )
+        assertEquals(
+            "MP3（码率未知）",
+            formatDetectedDownloadQuality(
+                "320k",
+                DownloadedAudioDetails("audio/mpeg", " MP3 ", 0, 44_100, 8_500_000),
+            ),
+        )
+        assertEquals(
+            "ALAC（码率未知）",
+            formatDetectedDownloadQuality(
+                "flac",
+                DownloadedAudioDetails("audio/mp4", "ALAC", -1, 44_100, 30_000_000),
+            ),
+        )
+        // 未知 codec 不能当作已知格式展示，且正数但四舍五入为 0 kbps 的码率也不展示。
+        assertEquals(
+            "320k（音源报告）",
+            formatDetectedDownloadQuality(
+                "320k",
+                DownloadedAudioDetails("audio/mp4", "unknown", 400, 44_100, 3_500_000),
+            ),
+        )
+    }
+
+    @Test
+    fun `formatDetectedDownloadQuality labels source reported quality when actual data is insufficient`() {
+        // 没有实测数据时保留音源档位，但明确标记为音源报告而非实测。
+        assertEquals("320k（音源报告）", formatDetectedDownloadQuality("320k", null))
+        assertEquals("无损（音源报告）", formatDetectedDownloadQuality("flac", null))
+        assertEquals("Hi-Res（音源报告）", formatDetectedDownloadQuality("flac24bit", null))
+        assertEquals("128k（音源报告）", formatDetectedDownloadQuality(" 128k ", null))
+        assertEquals(
+            "无损（音源报告）",
+            formatDetectedDownloadQuality(
+                "flac",
+                DownloadedAudioDetails("audio/mp4", null, null, 44_100, 20_000_000),
+            ),
+        )
+        // 既没有实测数据也没有音源档位时只报告未知，不猜测格式或码率。
+        assertEquals("音质未知", formatDetectedDownloadQuality(null, null))
+        assertEquals("音质未知", formatDetectedDownloadQuality("   ", DownloadedAudioDetails(null, null, null, null, 1024)))
+        assertEquals("音质未知", formatDetectedDownloadQuality("unknown", null))
     }
 }

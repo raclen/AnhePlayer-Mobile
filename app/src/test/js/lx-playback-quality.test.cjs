@@ -109,6 +109,15 @@ test('请求无损但音源明确返回低档时不伪造无损结果', async ()
   })
   assert.equal(calls[0].info.type, 'flac')
   assert.equal(response.result.data.type, '128k')
+  assert.equal(response.result.data.typeReported, true)
+})
+
+test('脚本只返回 URL，桥接填入的档位不能冒充音源报告', async () => {
+  for (const audioResponse of ['https://example.invalid/audio', { url: 'https://example.invalid/audio' }]) {
+    const { response } = await resolveQuality({ requested: 'flac', audioResponse })
+    assert.equal(response.result.data.type, 'flac')
+    assert.equal(response.result.data.typeReported, undefined)
+  }
 })
 
 for (const detail of [

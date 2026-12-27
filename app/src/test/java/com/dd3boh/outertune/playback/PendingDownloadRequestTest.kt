@@ -1,6 +1,7 @@
 package com.dd3boh.outertune.playback
 
 import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.source.lx.LxSourceRuntime
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -58,6 +59,22 @@ class PendingDownloadRequestTest {
         assertTrue(pending.canRetryDirectLink())
         pending.markDirectLinkRetry()
         assertFalse(pending.canRetryDirectLink())
+        assertTrue(pending.moveToNextQuality())
+        assertEquals("128k", pending.currentQuality)
+        assertFalse(pending.moveToNextQuality())
+    }
+
+    @Test fun `automatic download keeps the original source plan across fallback and link renewal`() {
+        val pending = PendingDownloadRequest(request().song, emptyList(), qualitySelectionKnown = false)
+        assertNull(pending.currentQuality)
+        val source = LxSourceRuntime.AutomaticDownloadSource(listOf("128k", "flac")) { error("not needed for plan test") }
+        pending.configureAutomaticSource(source)
+        assertNull(pending.requestedQuality)
+        assertSame(source, pending.automaticSource)
+        assertEquals("flac", pending.currentQuality)
+        pending.markDirectLinkRetry()
+        assertFalse(pending.canRetryDirectLink())
+        assertEquals("flac", pending.currentQuality)
         assertTrue(pending.moveToNextQuality())
         assertEquals("128k", pending.currentQuality)
         assertFalse(pending.moveToNextQuality())

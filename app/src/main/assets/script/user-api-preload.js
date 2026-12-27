@@ -191,14 +191,14 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
       : response
     const url = payload.url
     if (typeof url != 'string' || !url || url.length > 4096 || !/^https?:/.test(url)) throw new Error('failed')
-    const rawType = typeof payload.type == 'string' && payload.type.length > 0 && payload.type.length <= 32
-      ? payload.type
-      : fallbackType
+    const typeReported = typeof payload.type == 'string' && payload.type.length > 0 && payload.type.length <= 32
     const rawEkey = payload.ekey ?? payload.key ?? payload.ek
     const data = {
-      type: rawType,
+      type: typeReported ? payload.type : fallbackType,
       url,
     }
+    // 兼容只返回 URL 的脚本，但不能把请求档位当作音源证实的档位。
+    if (typeReported) data.typeReported = true
     if (rawEkey != null && rawEkey !== '') {
       if (typeof rawEkey != 'string' || rawEkey.length > 4096) throw new Error('failed')
       data.ekey = rawEkey

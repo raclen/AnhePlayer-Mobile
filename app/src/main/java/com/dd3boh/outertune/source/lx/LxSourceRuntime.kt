@@ -410,7 +410,23 @@ object LxSourceRuntime {
         val url: String,
         val quality: String,
         val ekey: String? = null,
+        val reportedQuality: String? = null,
     )
+
+    internal class AutomaticDownloadSource(
+        val declaredQualities: List<String>?,
+        val resolve: suspend (String) -> ResolvedAudio,
+    )
+
+    /** 从同一份脚本读取声明并逐档解析；切换默认源不会改变正在下载的歌曲所用的脚本。 */
+    internal suspend fun openAutomaticDownloadSource(metadata: MediaMetadata): AutomaticDownloadSource {
+        val script = requireScript()
+        val platform = metadata.source ?: error("歌曲缺少洛雪来源信息")
+        val declared = withScript(script) { _, instance -> instance.declaredQualities.await()[platform] }
+        return AutomaticDownloadSource(declared) { quality ->
+            resolveAudioWithScript(metadata, quality, script, allowAnyQualityIfUnknown = true)
+        }
+    }
 
     suspend fun resolve(metadata: MediaMetadata, qualityOverride: String? = null): String =
         resolveAudio(metadata, qualityOverride).url
@@ -432,9 +448,13 @@ object LxSourceRuntime {
         check(::appContext.isInitialized) { "洛雪音源运行时尚未初始化" }
 
         val source = metadata.source ?: error("歌曲缺少洛雪来源信息")
-        var musicInfo = metadata.sourceData?.let { lxJson.parseToJsonElement(it).jsonObject.toScriptMusicInfo() }
-            ?: error("歌曲缺少洛雪音源参数")
-        if (allowAnyQualityIfUnknown && !hasExplicitQualityMetadata(metadata.sourceData)) {
+        val sourceData = metadata.sourceData ?: error("歌曲缺少洛雪音源参数")
+        var musicInfo = try {
+            lxJson.parseToJsonElement(sourceData).jsonObject.toScriptMusicInfo()
+        } catch (_: IllegalArgumentException) {
+            error("歌曲的洛雪音源参数无效")
+        }
+        if (allowAnyQualityIfUnknown && !hasExplicitQualityMetadata(sourceData)) {
             musicInfo = musicInfo.withoutQualityRestrictions()
         }
         val quality = qualityOverride ?: appContext.dataStore.data.first()[LxSourceQualityKey] ?: DEFAULT_QUALITY
@@ -458,10 +478,12 @@ object LxSourceRuntime {
         if (extracted.ekey != null) {
             QmcMemoryKeyStore.default.register(extracted.url, extracted.ekey)
         }
+        val resolvedQuality = audio["type"]?.jsonPrimitive?.contentOrNull ?: quality
         ResolvedAudio(
             url = extracted.url,
-            quality = audio["type"]?.jsonPrimitive?.contentOrNull ?: quality,
+            quality = resolvedQuality,
             ekey = extracted.ekey,
+            reportedQuality = resolvedQuality.takeIf { audio["typeReported"]?.jsonPrimitive?.contentOrNull == "true" },
         )
     }
 
