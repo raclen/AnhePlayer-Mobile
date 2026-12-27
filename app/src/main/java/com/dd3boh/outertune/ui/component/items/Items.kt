@@ -47,7 +47,6 @@ import androidx.compose.material.icons.rounded.Error
 import androidx.compose.material.icons.rounded.Explicit
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FolderCopy
-import androidx.compose.material.icons.rounded.LibraryAddCheck
 import androidx.compose.material.icons.rounded.OfflinePin
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -347,8 +346,6 @@ fun MediaMetadataListItem(
         }
         if (showInLibraryIcon && mediaMetadata.isLocal) {
             Icon.FolderCopy()
-        } else if (showInLibraryIcon && mediaMetadata.inLibrary != null) {
-            Icon.Library()
         }
         if (showDownloadIcon && com.dd3boh.outertune.source.SourceCapabilities.canDownload(mediaMetadata)) {
             val download by LocalDownloadUtil.current.getDownload(mediaMetadata.id).collectAsState(initial = null)
@@ -524,17 +521,6 @@ object Icon {
     fun FolderCopy() {
         Icon(
             imageVector = Icons.Rounded.FolderCopy,
-            contentDescription = null,
-            modifier = Modifier
-                .size(18.dp)
-                .padding(end = 2.dp)
-        )
-    }
-
-    @Composable
-    fun Library() {
-        Icon(
-            imageVector = Icons.Rounded.LibraryAddCheck,
             contentDescription = null,
             modifier = Modifier
                 .size(18.dp)

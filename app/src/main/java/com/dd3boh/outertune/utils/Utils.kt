@@ -41,6 +41,7 @@ val syncCoroutine = Dispatchers.IO.limitedParallelism(MAX_SYNC_JOBS)
 val playerCoroutine = newFixedThreadPoolContext(4, "player_service_offload")
 
 fun reportException(throwable: Throwable) {
+    if (throwable is java.util.concurrent.CancellationException) return
     throwable.printStackTrace()
     AppLogManager.recordNonFatal(throwable)
 }

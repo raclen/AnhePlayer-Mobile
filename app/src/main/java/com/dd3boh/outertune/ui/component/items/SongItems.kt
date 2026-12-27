@@ -100,7 +100,6 @@ fun SongListItem(
 
     showMenu: Boolean = true,
     showLikedIcon: Boolean = true,
-    showInLibraryIcon: Boolean = true,
     showDownloadIcon: Boolean = true,
     showDeleteDownload: Boolean = false,
     usePlayerMenuStyle: Boolean = true,
@@ -135,8 +134,6 @@ fun SongListItem(
                 }
                 if (song.song.isLocal) {
                     audioFormat?.localQualityBadge()?.let { AudioQualityBadge(it) }
-                } else if (showInLibraryIcon && song.song.inLibrary != null) {
-                    Icon.Library()
                 }
                 if (showDownloadIcon && !song.song.isLocal) {
                     val download by LocalDownloadUtil.current.getDownload(song.id).collectAsState(initial = null)

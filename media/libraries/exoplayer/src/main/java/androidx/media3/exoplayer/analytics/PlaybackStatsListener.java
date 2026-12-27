@@ -15,7 +15,6 @@
  */
 package androidx.media3.exoplayer.analytics;
 
-import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.base.Preconditions.checkNotNull;
 import static java.lang.Math.max;
 
@@ -658,11 +657,12 @@ public final class PlaybackStatsListener
     }
 
     private void updatePlaybackState(@PlaybackState int newPlaybackState, EventTime eventTime) {
-      checkArgument(eventTime.realtimeMs >= currentPlaybackStateStartTimeMs);
-      long stateDurationMs = eventTime.realtimeMs - currentPlaybackStateStartTimeMs;
+      // 快速 stop/prepare/换源时偶发事件时间戳轻微倒序，统计组件必须钳制单调性，不能抛异常炸崩播放进程。
+      long eventRealtimeMs = max(eventTime.realtimeMs, currentPlaybackStateStartTimeMs);
+      long stateDurationMs = eventRealtimeMs - currentPlaybackStateStartTimeMs;
       playbackStateDurationsMs[currentPlaybackState] += stateDurationMs;
       if (firstReportedTimeMs == C.TIME_UNSET) {
-        firstReportedTimeMs = eventTime.realtimeMs;
+        firstReportedTimeMs = eventRealtimeMs;
       }
       isJoinTimeInvalid |= isInvalidJoinTransition(currentPlaybackState, newPlaybackState);
       hasBeenReady |= isReadyState(newPlaybackState);
@@ -675,17 +675,17 @@ public final class PlaybackStatsListener
       }
       if (!isRebufferingState(currentPlaybackState) && isRebufferingState(newPlaybackState)) {
         rebufferCount++;
-        lastRebufferStartTimeMs = eventTime.realtimeMs;
+        lastRebufferStartTimeMs = eventRealtimeMs;
       }
       if (isRebufferingState(currentPlaybackState)
           && currentPlaybackState != PlaybackStats.PLAYBACK_STATE_PAUSED_BUFFERING
           && newPlaybackState == PlaybackStats.PLAYBACK_STATE_PAUSED_BUFFERING) {
         pauseBufferCount++;
       }
-      maybeUpdateMaxRebufferTimeMs(eventTime.realtimeMs);
+      maybeUpdateMaxRebufferTimeMs(eventRealtimeMs);
 
       currentPlaybackState = newPlaybackState;
-      currentPlaybackStateStartTimeMs = eventTime.realtimeMs;
+      currentPlaybackStateStartTimeMs = eventRealtimeMs;
       if (keepHistory) {
         playbackStateHistory.add(new EventTimeAndPlaybackState(eventTime, currentPlaybackState));
       }

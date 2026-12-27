@@ -12,6 +12,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
@@ -110,8 +111,9 @@ object AppLogManager {
         log("CRASH", TAG, "FATAL: $message\n$stack")
     }
 
-    /** 记录已知捕获但异常的事件（如 reportException） */
+    /** 记录已知捕获但异常的事件（如 reportException），忽略协程正常取消避免挤占日志容量。 */
     fun recordNonFatal(throwable: Throwable, message: String? = null) {
+        if (throwable is CancellationException) return
         val msg = if (message != null) "$message: ${throwable.message}" else (throwable.message ?: throwable.javaClass.simpleName)
         e("NON_FATAL", msg, throwable)
     }

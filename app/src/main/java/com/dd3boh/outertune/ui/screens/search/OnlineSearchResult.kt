@@ -292,7 +292,6 @@ fun OnlineSearchResult(
                                     isSelected = false,
                                     onSelectedChange = {},
                                     swipeEnabled = swipeEnabled,
-                                    showInLibraryIcon = false,
                                     thumbnailSize = thumbnailSize,
                                     trailingBadge = { LocalSourceTag("本地歌曲") },
                                     onPlay = {

@@ -23,7 +23,7 @@ internal class KugouRoutingDataSource(
         serverLocator = (dataSpec.customData as? ServerDirectPlayback)?.locator
         val selected = when {
             serverLocator != null -> server
-            dataSpec.customData === ServerOfflinePlayback || usesOnlineOnlyDataSource(dataSpec.key, dataSpec.customData) -> online
+            bypassesPlaybackCache(dataSpec.key, dataSpec.customData) -> online
             else -> cached
         }
         active = selected
@@ -43,6 +43,13 @@ internal class KugouRoutingDataSource(
 /** 服务器认证流绕过共享缓存；已下载的同一首歌不使用该标记。 */
 internal data class ServerDirectPlayback(val locator: Uri)
 internal object ServerOfflinePlayback
+/** 本地音频与普通已下载副本绕过共享在线播放缓存，避免读写旧在线分片导致拼接错位。 */
+internal object OfflineLocalPlayback
+
+internal fun bypassesPlaybackCache(mediaId: String?, customData: Any?): Boolean =
+    customData === ServerOfflinePlayback ||
+        customData === OfflineLocalPlayback ||
+        usesOnlineOnlyDataSource(mediaId, customData)
 
 internal fun usesOnlineOnlyDataSource(mediaId: String?, customData: Any?): Boolean =
     mediaId?.startsWith(KUGOU_CONCEPT_ID_PREFIX) == true || customData === EphemeralOnlinePlayback

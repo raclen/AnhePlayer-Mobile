@@ -1285,10 +1285,11 @@ class MusicService : MediaLibraryService(),
                 if (!serverTrack && SourceCapabilities.isLx(song?.source)) onlinePlaybackRoutes.put(dataSpec.uri, false)
                 logServerRoute("downloaded")
                 reportPlaybackPathLoad(dataSpec.uri, PlaybackPlatform.DOWNLOADED)
-                return@Factory if (serverTrack) {
-                    // 已下载文件也不能被同 ID 的旧在线播放分片抢占。
-                    dataSpec.buildUpon().setUri(downloadedFile).setCustomData(ServerOfflinePlayback).build()
-                } else dataSpec.withUri(downloadedFile)
+                return@Factory dataSpec.buildUpon()
+                    .setUri(downloadedFile)
+                    // 离线副本（包括洛雪已下载文件）不得读写共享 playerCache，避免与旧在线分片拼接错位。
+                    .setCustomData(if (serverTrack) ServerOfflinePlayback else OfflineLocalPlayback)
+                    .build()
             }
             if (serverTrack) {
                 if (song == null || !SourceCapabilities.matchesSubsonicIdentity(song)) {
@@ -1332,7 +1333,11 @@ class MusicService : MediaLibraryService(),
                             PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND
                         )
                     }
-                    return@Factory dataSpec.withUri(file.toUri())
+                    // 纯本地文件绕过在线 playerCache，避免恢复播放竞态误写或读取旧缓存分片。
+                    return@Factory dataSpec.buildUpon()
+                        .setUri(file.toUri())
+                        .setCustomData(OfflineLocalPlayback)
+                        .build()
                 }
             }
 

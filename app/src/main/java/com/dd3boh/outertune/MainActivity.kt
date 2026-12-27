@@ -161,6 +161,7 @@ import com.dd3boh.outertune.ui.component.MainNavigationTopBar
 import com.dd3boh.outertune.ui.component.SaltPushNavigationDrawer
 import com.dd3boh.outertune.ui.component.rememberSaltPushDrawerState
 import com.dd3boh.outertune.ui.component.AppUpdatePrompt
+import com.dd3boh.outertune.ui.component.BatteryOptimizationPrompt
 import com.dd3boh.outertune.ui.component.PlaybackErrorDialog
 import com.dd3boh.outertune.ui.dialog.StandardDialogProperties
 import com.dd3boh.outertune.ui.dialog.standardDialogModifier
@@ -1383,20 +1384,32 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
+                            val playbackErrorDialogInfo by playerConnection?.playbackErrorDialogInfo?.collectAsState()
+                                ?: remember { mutableStateOf(null) }
+
+                            val homePromptCanShow = isActivityResumed && hasActivityWindowFocus && startupScanComplete &&
+                                (navBackStackEntry?.destination?.route == startupRoute ||
+                                    navBackStackEntry?.destination?.route == Screens.Songs.route) &&
+                                playerBottomSheetState.isCollapsed &&
+                                drawerState.currentValue == DrawerValue.Closed &&
+                                drawerState.targetValue == DrawerValue.Closed &&
+                                !showExitConfirmDialog &&
+                                !menuState.isVisible && snackbarHostState.currentSnackbarData == null
+
                             AppUpdatePrompt(
                                 state = appUpdateState,
                                 viewModel = appUpdateViewModel,
-                                canShow = isActivityResumed && hasActivityWindowFocus && startupScanComplete &&
-                                    (navBackStackEntry?.destination?.route == startupRoute ||
-                                        navBackStackEntry?.destination?.route == Screens.Songs.route) &&
-                                    playerBottomSheetState.isCollapsed &&
-                                    drawerState.currentValue == DrawerValue.Closed &&
-                                    drawerState.targetValue == DrawerValue.Closed &&
-                                    !showExitConfirmDialog &&
-                                    !menuState.isVisible && snackbarHostState.currentSnackbarData == null,
+                                canShow = homePromptCanShow,
                                 onViewUpdate = {
                                     navController.navigate("settings/about") { launchSingleTop = true }
                                 },
+                            )
+
+                            BatteryOptimizationPrompt(
+                                canShow = homePromptCanShow &&
+                                    appUpdateState.isLoaded &&
+                                    !appUpdateState.needsPrompt &&
+                                    playbackErrorDialogInfo == null,
                             )
 
                             if (showExitConfirmDialog) {
@@ -1426,9 +1439,6 @@ class MainActivity : ComponentActivity() {
                                     },
                                 )
                             }
-
-                            val playbackErrorDialogInfo by playerConnection?.playbackErrorDialogInfo?.collectAsState()
-                                ?: remember { mutableStateOf(null) }
 
                             playbackErrorDialogInfo?.let { info ->
                                 PlaybackErrorDialog(
