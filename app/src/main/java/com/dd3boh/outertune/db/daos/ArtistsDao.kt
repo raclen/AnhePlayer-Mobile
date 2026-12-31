@@ -37,7 +37,7 @@ interface ArtistsDao {
             SUM(CASE WHEN song.dateDownload IS NOT NULL THEN 1 ELSE 0 END) AS downloadCount
         FROM artist
             LEFT JOIN song_artist_map sam ON artist.id = sam.artistId
-            LEFT JOIN song ON sam.songId = song.id AND song.inLibrary IS NOT NULL
+            LEFT JOIN song ON sam.songId = song.id AND $LOCAL_MUSIC_CONDITION
         WHERE artist.id = :id
         GROUP BY artist.id
     """)
@@ -60,7 +60,7 @@ interface ArtistsDao {
         FROM artist
             LEFT JOIN song_artist_map sam ON artist.id = sam.artistId
             LEFT JOIN song ON sam.songId = song.id
-        WHERE artist.name LIKE '%' || :query || '%' AND (song.inLibrary IS NOT NULL OR song.dateDownload IS NOT NULL)
+        WHERE artist.name LIKE '%' || :query || '%' AND $LOCAL_MUSIC_CONDITION
         GROUP BY artist.id
         HAVING songCount > 0
         ORDER BY artist.bookmarkedAt ASC
@@ -81,8 +81,8 @@ interface ArtistsDao {
     @Query("""
         SELECT song.*
         FROM song_artist_map JOIN song ON song_artist_map.songId = song.id
-        WHERE song_artist_map.artistId IN (SELECT id FROM artist WHERE name LIKE '%' || :query || '%') AND song.isLocal = 1
-            AND song.inLibrary IS NOT NULL AND song.localPath IS NOT NULL
+        WHERE song_artist_map.artistId IN (SELECT id FROM artist WHERE name LIKE '%' || :query || '%')
+            AND $LOCAL_MUSIC_CONDITION
         LIMIT :previewSize
     """)
     fun searchLocalArtistSongs(query: String, previewSize: Int = Int.MAX_VALUE): Flow<List<Song>>
@@ -122,7 +122,7 @@ interface ArtistsDao {
 
         val where = when (filter) {
             ArtistFilter.DOWNLOADED -> "song.dateDownload IS NOT NULL"
-            ArtistFilter.LIBRARY -> "song.inLibrary IS NOT NULL"
+            ArtistFilter.LIBRARY -> LOCAL_MUSIC_CONDITION
             ArtistFilter.LIKED -> "artist.bookmarkedAt IS NOT NULL"
         } + if (localOnly == null) {
             ""
@@ -175,11 +175,11 @@ interface ArtistsDao {
 
     // region Artist Songs Sort
     @Transaction
-    @Query("SELECT song.* FROM song_artist_map JOIN song ON song_artist_map.songId = song.id WHERE artistId = :artistId AND inLibrary IS NOT NULL ORDER BY inLibrary")
+    @Query("SELECT song.* FROM song_artist_map JOIN song ON song_artist_map.songId = song.id WHERE artistId = :artistId AND $LOCAL_MUSIC_CONDITION ORDER BY $LOCAL_MUSIC_ADDED_AT")
     fun artistSongsByCreateDateAsc(artistId: String): Flow<List<Song>>
 
     @Transaction
-    @Query("SELECT song.* FROM song_artist_map JOIN song ON song_artist_map.songId = song.id WHERE artistId = :artistId AND inLibrary IS NOT NULL ORDER BY title COLLATE NOCASE ASC")
+    @Query("SELECT song.* FROM song_artist_map JOIN song ON song_artist_map.songId = song.id WHERE artistId = :artistId AND $LOCAL_MUSIC_CONDITION ORDER BY title COLLATE NOCASE ASC")
     fun artistSongsByNameAsc(artistId: String): Flow<List<Song>>
 
     fun artistSongs(artistId: String, sortType: ArtistSongSortType, descending: Boolean) =

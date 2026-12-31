@@ -23,6 +23,7 @@ import com.dd3boh.outertune.constants.WebDavUsernameKey
 import com.dd3boh.outertune.db.MusicDatabase
 import com.dd3boh.outertune.db.entities.PlaylistEntity
 import com.dd3boh.outertune.db.entities.PlaylistSongMap
+import com.dd3boh.outertune.db.entities.SongEntity
 import com.dd3boh.outertune.models.MediaMetadata
 import com.dd3boh.outertune.radio.DomesticRadioCatalog
 import com.dd3boh.outertune.radio.RadioFavorites
@@ -161,11 +162,12 @@ class WebDavSyncManager @Inject constructor(
     suspend fun backupToWebDav(): Result<SyncSummary> = syncMutex.withLock {
         runCatching {
             val prefs = context.dataStore.data.first()
-            val creds = readCredentials(prefs) ?: error("请先完整填写 WebDAV 地址、账号和密码")
+            val configuredCreds = readCredentials(prefs) ?: error("请先完整填写 WebDAV 地址、账号和密码")
             val songsEnabled = prefs[WebDavSyncSongsKey] ?: true
             val companionSections = enabledCompanionSections(prefs)
             check(songsEnabled || companionSections.isNotEmpty()) { "请至少开启一项同步内容" }
-            val serverKey = computeServerKey(creds.url, creds.username)
+            val creds = prepareCredentials(configuredCreds, createDirectory = true)
+            val serverKey = computeWebDavServerKey(creds.url, creds.username)
             val prevMeta = credentialStore.readSyncMeta()?.takeIf { it.serverKey == serverKey }
 
             var uploadSheetsCount = 0
@@ -230,11 +232,16 @@ class WebDavSyncManager @Inject constructor(
     suspend fun restoreFromWebDav(mode: RestoreMode): Result<SyncSummary> = syncMutex.withLock {
         runCatching {
             val prefs = context.dataStore.data.first()
-            val creds = readCredentials(prefs) ?: error("请先完整填写 WebDAV 地址、账号和密码")
+            val configuredCreds = readCredentials(prefs) ?: error("请先完整填写 WebDAV 地址、账号和密码")
             val songsEnabled = prefs[WebDavSyncSongsKey] ?: true
             val companionSections = enabledCompanionSections(prefs)
             check(songsEnabled || companionSections.isNotEmpty()) { "请至少开启一项同步内容" }
-            val serverKey = computeServerKey(creds.url, creds.username)
+            val creds = prepareCredentials(
+                configuredCreds,
+                createDirectory = false,
+                missingMessage = if (songsEnabled) "远程备份文件不存在" else "远程同步数据不存在",
+            )
+            val serverKey = computeWebDavServerKey(creds.url, creds.username)
             val prevMeta = credentialStore.readSyncMeta()?.takeIf { it.serverKey == serverKey }
 
             var remoteSheetsCount = 0
@@ -296,14 +303,15 @@ class WebDavSyncManager @Inject constructor(
 
         val result = runCatching {
             val prefs = context.dataStore.data.first()
-            val creds = readCredentials(prefs) ?: error("请先完整填写 WebDAV 地址、账号和密码")
+            val configuredCreds = readCredentials(prefs) ?: error("请先完整填写 WebDAV 地址、账号和密码")
             val songsEnabled = prefs[WebDavSyncSongsKey] ?: true
             val companionSections = enabledCompanionSections(prefs)
             if (!songsEnabled && companionSections.isEmpty()) {
                 _status.value = prevStatus.copy(phase = WebDavSyncPhase.SUCCESS, error = null)
                 return@runCatching SyncSummary(SyncDirection.NOOP, 0, 0)
             }
-            val serverKey = computeServerKey(creds.url, creds.username)
+            val creds = prepareCredentials(configuredCreds, createDirectory = true)
+            val serverKey = computeWebDavServerKey(creds.url, creds.username)
             val prevMeta = credentialStore.readSyncMeta()
             val sameServer = prevMeta?.takeIf { it.serverKey == serverKey }
             val baseHash = sameServer?.lastSyncHash
@@ -1092,27 +1100,11 @@ class WebDavSyncManager @Inject constructor(
     ) {
         val existing = database.songEntityById(metadata.id)
         if (existing == null) {
-            val now = LocalDateTime.now()
-            database.insert(metadata) { entity ->
-                entity.copy(
-                    liked = markLiked,
-                    likedDate = if (markLiked) (likedDateOverride ?: now) else null,
-                    inLibrary = now,
-                )
-            }
+            database.insert(metadata) { it.mergeWebDavSong(metadata, markLiked, likedDateOverride) }
             return
         }
 
-        val now = LocalDateTime.now()
-        val updated = existing.copy(
-            source = existing.source ?: metadata.source,
-            sourceId = existing.sourceId ?: metadata.sourceId,
-            sourceData = metadata.sourceData ?: existing.sourceData,
-            thumbnailUrl = existing.thumbnailUrl ?: metadata.thumbnailUrl,
-            liked = if (markLiked) true else existing.liked,
-            likedDate = if (markLiked) (likedDateOverride ?: existing.likedDate ?: now) else existing.likedDate,
-            inLibrary = existing.inLibrary ?: now,
-        )
+        val updated = existing.mergeWebDavSong(metadata, markLiked, likedDateOverride)
         if (updated != existing) {
             database.update(updated)
         }
@@ -1165,8 +1157,19 @@ class WebDavSyncManager @Inject constructor(
         return WebDavCredentials(trimmedUrl, trimmedUser, password)
     }
 
-    private fun computeServerKey(url: String, username: String): String =
-        PlaylistBackupMapper.hashText("${url.trim().trimEnd('/')}\u0000${username.trim()}")
+    private suspend fun prepareCredentials(
+        configured: WebDavCredentials,
+        createDirectory: Boolean,
+        missingMessage: String = "WebDAV 未能准备备份目录",
+    ): WebDavCredentials {
+        val resolvedUrl = WebDavClient.prepareTarget(
+            configured.url,
+            configured.username,
+            configured.password,
+            createDirectory,
+        ) ?: error(missingMessage)
+        return configured.copy(url = resolvedUrl)
+    }
 
     private companion object {
         const val TAG = "WebDavSyncManager"
@@ -1174,3 +1177,20 @@ class WebDavSyncManager @Inject constructor(
         const val FOREGROUND_THROTTLE_MS = 30_000L
     }
 }
+
+// 同步只恢复在线元数据和喜欢，不替本机添加入库记录，也不覆盖已有的下载状态。
+internal fun SongEntity.mergeWebDavSong(
+    metadata: MediaMetadata,
+    markLiked: Boolean,
+    likedDateOverride: LocalDateTime?,
+): SongEntity = copy(
+    source = source ?: metadata.source,
+    sourceId = sourceId ?: metadata.sourceId,
+    sourceData = metadata.sourceData ?: sourceData,
+    thumbnailUrl = thumbnailUrl ?: metadata.thumbnailUrl,
+    liked = liked || markLiked,
+    likedDate = if (markLiked) (likedDateOverride ?: likedDate ?: LocalDateTime.now()) else likedDate,
+)
+
+internal fun computeWebDavServerKey(url: String, username: String): String =
+    PlaylistBackupMapper.hashText("${url.trim().trimEnd('/')}\u0000${username.trim()}")

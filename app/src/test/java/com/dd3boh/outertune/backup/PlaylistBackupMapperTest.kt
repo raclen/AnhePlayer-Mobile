@@ -17,8 +17,32 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDateTime
 
 class PlaylistBackupMapperTest {
+    @Test
+    fun webDavPlaylistAndFavoriteDoNotCreateOrOverwriteDeviceFiles() {
+        val metadata = requireNotNull(PlaylistBackupMapper.jsonItemToMediaMetadata(buildJsonObject {
+            put("platform", "wy")
+            put("id", "123")
+            put("title", "同步歌曲")
+            put("localPath", "/another-device/music.mp3")
+            put("dateDownload", 12345)
+        }))
+        val playlistSong = metadata.toSongEntity().mergeWebDavSong(metadata, markLiked = false, likedDateOverride = null)
+        assertFalse(playlistSong.isLocal)
+        assertFalse(playlistSong.liked)
+        assertNull(playlistSong.inLibrary)
+        assertNull(playlistSong.localPath)
+        assertNull(playlistSong.dateDownload)
+
+        val time = LocalDateTime.of(2026, 1, 1, 12, 0)
+        val favorite = playlistSong.mergeWebDavSong(metadata, markLiked = true, likedDateOverride = time)
+        assertEquals(playlistSong.copy(liked = true, likedDate = time), favorite)
+        val downloaded = favorite.copy(localPath = "content://downloads/123", dateDownload = time.plusDays(1))
+        assertEquals(downloaded, downloaded.mergeWebDavSong(metadata, markLiked = false, likedDateOverride = null))
+    }
+
     @Test
     fun parsesDesktopBackupAndConvertsSongsToPlayableMetadata() {
         val rawJson = """

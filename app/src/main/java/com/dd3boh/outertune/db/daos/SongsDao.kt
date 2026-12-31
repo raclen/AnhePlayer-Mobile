@@ -19,6 +19,20 @@ import kotlinx.coroutines.flow.map
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 
+// 旧版同步和手动喜欢也会写 inLibrary，不能据此认定在线歌曲已下载。
+// 下载目录被媒体扫描器收录后，同一路径优先展示扫描到的本地条目，不修改歌单里的在线身份。
+internal const val LOCAL_MUSIC_CONDITION = """
+    song.localPath IS NOT NULL AND TRIM(song.localPath) != '' AND (
+        (song.isLocal = 1 AND song.inLibrary IS NOT NULL) OR
+        (song.isLocal = 0 AND song.dateDownload IS NOT NULL AND NOT EXISTS (
+            SELECT 1 FROM song AS scanned
+            WHERE scanned.localPath = song.localPath AND scanned.isLocal = 1 AND scanned.inLibrary IS NOT NULL
+        ))
+    )
+"""
+
+internal const val LOCAL_MUSIC_ADDED_AT = "CASE WHEN song.isLocal THEN song.inLibrary ELSE song.dateDownload END"
+
 @Dao
 interface SongsDao {
 
@@ -39,13 +53,13 @@ interface SongsDao {
     fun searchSongsInDb(query: String, previewSize: Int = Int.MAX_VALUE): Flow<List<Song>>
 
     @Transaction
-    @Query("SELECT * FROM song WHERE title LIKE '%' || :query || '%' AND isLocal = 1 AND inLibrary IS NOT NULL AND localPath IS NOT NULL LIMIT :previewSize")
+    @Query("SELECT * FROM song WHERE title LIKE '%' || :query || '%' AND $LOCAL_MUSIC_CONDITION LIMIT :previewSize")
     fun searchSongsAllLocal(query: String, previewSize: Int = Int.MAX_VALUE): Flow<List<Song>>
 
     @Transaction
     @Query("""
         SELECT * FROM song
-        WHERE isLocal = 1 AND inLibrary IS NOT NULL AND localPath IS NOT NULL AND (
+        WHERE $LOCAL_MUSIC_CONDITION AND (
             albumName LIKE '%' || :query || '%'
             OR id IN (
                 SELECT songId FROM song_album_map
@@ -95,25 +109,25 @@ interface SongsDao {
 
     // region Songs Sort
     @Transaction
-    @Query("SELECT * FROM song WHERE inLibrary IS NOT NULL ORDER BY inLibrary, id")
+    @Query("SELECT * FROM song WHERE $LOCAL_MUSIC_CONDITION ORDER BY $LOCAL_MUSIC_ADDED_AT, id")
     fun songsByCreateDateAsc(): Flow<List<Song>>
 
     @Transaction
-    @Query("SELECT * FROM song WHERE inLibrary IS NOT NULL ORDER BY date, id")
+    @Query("SELECT * FROM song WHERE $LOCAL_MUSIC_CONDITION ORDER BY date, id")
     fun songsByReleaseDateAsc(): Flow<List<Song>>
 
     @Transaction
-    @Query("SELECT * FROM song WHERE inLibrary IS NOT NULL ORDER BY dateModified, id")
+    @Query("SELECT * FROM song WHERE $LOCAL_MUSIC_CONDITION ORDER BY dateModified, id")
     fun songsByDateModifiedAsc(): Flow<List<Song>>
 
     @Transaction
-    @Query("SELECT * FROM song WHERE inLibrary IS NOT NULL ORDER BY title COLLATE NOCASE ASC, id")
+    @Query("SELECT * FROM song WHERE $LOCAL_MUSIC_CONDITION ORDER BY title COLLATE NOCASE ASC, id")
     fun songsByNameAsc(): Flow<List<Song>>
 
     @Transaction
     @Query("""
         SELECT * FROM song 
-        WHERE inLibrary IS NOT NULL 
+        WHERE $LOCAL_MUSIC_CONDITION
         ORDER BY (
             SELECT LOWER(GROUP_CONCAT(name, ''))
             FROM artist
@@ -124,7 +138,7 @@ interface SongsDao {
     fun songsByArtistAsc(): Flow<List<Song>>
 
     @Transaction
-    @Query("SELECT song.* FROM song_artist_map JOIN song ON song_artist_map.songId = song.id WHERE artistId = :artistId AND inLibrary IS NOT NULL LIMIT :previewSize")
+    @Query("SELECT song.* FROM song_artist_map JOIN song ON song_artist_map.songId = song.id WHERE artistId = :artistId AND $LOCAL_MUSIC_CONDITION LIMIT :previewSize")
     fun artistSongsPreview(artistId: String, previewSize: Int = 3): Flow<List<Song>>
 
     @RewriteQueriesToDropUnusedColumns
@@ -134,7 +148,7 @@ interface SongsDao {
             FROM playCount 
             WHERE playCount.song = song.id) AS pc 
         FROM song 
-        WHERE inLibrary IS NOT NULL 
+        WHERE $LOCAL_MUSIC_CONDITION
         ORDER BY pc ASC, song.id
     """)
     fun songsByPlayCountAsc(): Flow<List<Song>>
