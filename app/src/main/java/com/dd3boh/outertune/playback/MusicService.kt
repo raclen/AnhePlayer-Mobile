@@ -128,6 +128,7 @@ import com.dd3boh.outertune.extensions.currentMetadata
 import com.dd3boh.outertune.extensions.findNextMediaItemById
 import com.dd3boh.outertune.extensions.metadata
 import com.dd3boh.outertune.extensions.playbackTraceNumber
+import com.dd3boh.outertune.extensions.playbackLocatorUri
 import com.dd3boh.outertune.extensions.toMediaItem
 import com.dd3boh.outertune.extensions.setOffloadEnabled
 import com.dd3boh.outertune.lyrics.LyricsHelper
@@ -156,6 +157,11 @@ import com.dd3boh.outertune.source.PlaybackUrlResolutionException
 import com.dd3boh.outertune.source.ServerPlaybackResolutionException
 import com.dd3boh.outertune.source.SourceCapabilities
 import com.dd3boh.outertune.source.SourceResolver
+import com.dd3boh.outertune.source.kugou.KugouAccountStatus
+import com.dd3boh.outertune.source.kugou.KugouConcept
+import com.dd3boh.outertune.source.kugou.KugouPlaybackAccess
+import com.dd3boh.outertune.source.kugou.KugouPlaybackProtocol
+import com.dd3boh.outertune.source.kugou.KugouResolvedStream
 import com.dd3boh.outertune.source.subsonic.ServerStreamException
 import com.dd3boh.outertune.source.subsonic.ServerStreamFailure
 import com.dd3boh.outertune.source.subsonic.SubsonicStreamResponse
@@ -166,6 +172,7 @@ import com.dd3boh.outertune.source.lx.LxSearchClient
 import com.dd3boh.outertune.source.lx.LxSourceItem
 import com.dd3boh.outertune.source.lx.LxSourceRuntime
 import com.dd3boh.outertune.source.lx.LxSourceSelection
+import com.dd3boh.outertune.source.lx.LxTrialAudioException
 import com.dd3boh.outertune.utils.AppLogManager
 import com.dd3boh.outertune.utils.CoilBitmapLoader
 import com.dd3boh.outertune.utils.NetworkConnectivityObserver
@@ -230,6 +237,7 @@ class MusicService : MediaLibraryService(),
     private var audioFocusJob: Job? = null
     private var queueLoadJob: Job? = null
     private var kugouRadioAutoLoadJob: Job? = null
+    private var kugouQualityJob: Job? = null
     private var kugouRadioActiveLoadKey: KugouRadioLoadKey? = null
     private var kugouRadioLastAttempt: KugouRadioAutoLoadState? = null
     private var networkWatchJob: Job? = null
@@ -305,13 +313,21 @@ class MusicService : MediaLibraryService(),
     var consecutivePlaybackErr = 0
 
     private data class ConceptStreamCache(
-        val version: Long,
-        val stream: com.dd3boh.outertune.source.kugou.KugouResolvedStream,
+        val stream: KugouResolvedStream,
         val quality: String,
+        val accountScope: String?,
         val candidate: Int = 0,
     )
-    private val conceptStreams = java.util.concurrent.ConcurrentHashMap<String, ConceptStreamCache>()
-    private val conceptRetries = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val conceptRouteLock = Any()
+    private val conceptStreams = LruCache<Uri, ConceptStreamCache>(64)
+    private val conceptRetries = LruCache<Uri, Int>(64)
+    private val conceptStandardRoutes = LruCache<Uri, String>(64)
+    private var conceptQualityRevision = 0L
+    private var conceptPreferredQuality = KugouPlaybackProtocol.DEFAULT_QUALITY
+    private data class ConceptPreload(val mediaId: String, val sourceData: String?, val route: ConceptStreamCache) {
+        fun matches(song: MediaMetadata) = mediaId == song.id && sourceData == song.sourceData
+    }
+    private var conceptPreload: ConceptPreload? = null
 
     /** 在线歌曲解析出的地址只在内存中短期复用。 */
     private data class SongStreamCache(val first: String, val second: Long, val sourceItem: LxSourceItem?)
@@ -321,6 +337,13 @@ class MusicService : MediaLibraryService(),
     private val onlinePlaybackRoutes = LruCache<Uri, Boolean>(64)
     // 替代平台只改变加载路由，不替换队列、数据库或系统通知里的原曲身份。
     private val fallbackPlaybackRoutes = java.util.concurrent.ConcurrentHashMap<Uri, LxPlaybackFallbackResult>()
+    private lateinit var rejectedPlaybackCache: RejectedPlaybackCache
+    private var incompleteAudioJob: Job? = null
+    private val incompleteAudioGuard = PlaybackRecoveryGuard<MusicTarget>()
+    private class IncompleteAudioCheck(val target: MusicTarget, var token: PlaybackRecoveryGuard.Token<MusicTarget>)
+    private var incompleteAudioCheck: IncompleteAudioCheck? = null
+    private var handlingIncompleteAudio = false
+    private var seekedCompletenessTarget: MusicTarget? = null
 
     // 在线播放与音乐服务器播放时预加载队列下一首：提前解析取流地址、歌词并整首预加载音频。
     private class NextTrackPreloadTarget(
@@ -475,6 +498,7 @@ class MusicService : MediaLibraryService(),
     override fun onCreate() {
         Log.i(TAG, "Starting MusicService")
         super.onCreate()
+        rejectedPlaybackCache = RejectedPlaybackCache(playerCache) { evict -> offloadScope.launch { evict() } }
         clearServerPreloadDir()
 
         // Service 构造时尚未绑定 Context，持久化设置必须在 onCreate 中读取，并先于播放器初始化。
@@ -483,6 +507,9 @@ class MusicService : MediaLibraryService(),
         playerVolume.value = dataStore.get(PlayerVolumeKey, 1f).coerceIn(0f, 1f)
         val initialFadeEnabled = dataStore.get(AudioFadeEnabledKey, AudioFadeMath.DEFAULT_ENABLED)
         autoSwitchSource = dataStore.get(LxAutoSwitchSourceKey, DEFAULT_LX_AUTO_SWITCH_SOURCE)
+        conceptPreferredQuality = KugouPlaybackProtocol.normalizeQuality(
+            dataStore.get(KugouPlaybackQualityKey, KugouPlaybackProtocol.DEFAULT_QUALITY),
+        )
         val initialFadeDurationMs = dataStore.get(AudioFadeDurationMsKey, AudioFadeMath.DEFAULT_DURATION_MS)
         val handleAudioFocus = handlesAudioFocus()
 
@@ -608,17 +635,16 @@ class MusicService : MediaLibraryService(),
 
         scope.launch {
             val initialAccount = com.dd3boh.outertune.source.kugou.KugouConcept.accountState.value
-            var previousAccount: String? = initialAccount.userId
+            var previousAccount = initialAccount.accountScope
             var restoredAccountObserved = initialAccount.status != com.dd3boh.outertune.source.kugou.KugouAccountStatus.RESTORING
             com.dd3boh.outertune.source.kugou.KugouConcept.accountState.collect { account ->
                 if (account.status != com.dd3boh.outertune.source.kugou.KugouAccountStatus.RESTORING) {
-                    if (restoredAccountObserved && previousAccount != account.userId) {
+                    if (restoredAccountObserved && previousAccount != account.accountScope) {
                         AppLogManager.i(TAG, "酷狗账号变化，清空概念版播放缓存")
                         kugouRadioAutoLoadJob?.cancel()
                         kugouRadioActiveLoadKey = null
                         kugouRadioLastAttempt = null
-                        conceptStreams.clear()
-                        conceptRetries.clear()
+                        resetConceptRoutes()
                         if (com.dd3boh.outertune.source.SourceCapabilities.isConcept(currentMediaMetadata.value?.source)) {
                             player.stop()
                         }
@@ -629,10 +655,10 @@ class MusicService : MediaLibraryService(),
                         kugouRadioAutoLoadJob?.cancel()
                         kugouRadioActiveLoadKey = null
                         kugouRadioLastAttempt = null
-                        conceptStreams.clear()
+                        resetConceptRoutes()
                         player.stop()
                     }
-                    previousAccount = account.userId
+                    previousAccount = account.accountScope
                     restoredAccountObserved = true
                 }
             }
@@ -657,6 +683,14 @@ class MusicService : MediaLibraryService(),
                 autoSwitchSource = enabled
                 if (!enabled) sourceRecovery?.let(::stopPendingSourceRecovery)
             }
+        }
+
+        // 音质设置改变后，不能让当前 MediaPeriod 继续沿用旧的酷狗地址/音质。
+        kugouQualityJob = scope.launch {
+            dataStore.data
+                .map { KugouPlaybackProtocol.normalizeQuality(it[KugouPlaybackQualityKey] ?: KugouPlaybackProtocol.DEFAULT_QUALITY) }
+                .distinctUntilChanged()
+                .collect(::reloadCurrentKugouPlaybackForQualityChange)
         }
 
         connectivityManager = getSystemService()!!
@@ -1183,7 +1217,8 @@ class MusicService : MediaLibraryService(),
             .setCacheWriteDataSinkFactory(
                 HybridCacheDataSinkFactory(playerCache) { dataSpec ->
                     val isLocal = queueBoard.value.getCurrentQueue()?.findSong(dataSpec.key ?: "")?.isLocal == true
-                    val shouldCache = !isLocal && cacheManager.isCacheEnabled()
+                    val shouldCache = !isLocal && cacheManager.isCacheEnabled() &&
+                        dataSpec.key?.let(rejectedPlaybackCache::contains) != true
                     Log.d(TAG, "SONG CACHE: $shouldCache")
                     shouldCache
                 }
@@ -1227,46 +1262,7 @@ class MusicService : MediaLibraryService(),
             if (!serverTrack && SourceCapabilities.isConcept(song?.source)) {
                 val conceptSong = checkNotNull(song)
                 check(mediaId.startsWith(com.dd3boh.outertune.source.kugou.KUGOU_CONCEPT_ID_PREFIX)) { "概念版歌曲标识不正确" }
-                runBlocking(Dispatchers.IO) { com.dd3boh.outertune.source.kugou.KugouConcept.awaitRestored() }
-                val account = com.dd3boh.outertune.source.kugou.KugouConcept.accountState.value
-                check(account.status == com.dd3boh.outertune.source.kugou.KugouAccountStatus.SIGNED_IN) { "请前往设置登录酷狗账号" }
-                val version = com.dd3boh.outertune.source.kugou.KugouConcept.sessionVersion.value
-                val preferredQuality = com.dd3boh.outertune.source.kugou.KugouPlaybackProtocol.normalizeQuality(
-                    dataStore.get(KugouPlaybackQualityKey, com.dd3boh.outertune.source.kugou.KugouPlaybackProtocol.DEFAULT_QUALITY),
-                )
-                val sameSession = conceptStreams[mediaId]?.takeIf { it.version == version }
-                // 当前音频的后续字节请求沿用原音质；新一轮起播才应用偏好，避免混读不同编码文件。
-                val quality = com.dd3boh.outertune.source.kugou.KugouPlaybackProtocol.qualityForLoad(
-                    preferredQuality, sameSession?.quality, dataSpec.position,
-                )
-                val existing = sameSession?.takeIf {
-                    it.quality == quality && it.stream.expiresAt > System.currentTimeMillis() + 10_000
-                }
-                val cached = existing ?: runBlocking(Dispatchers.IO) {
-                    var resolvedQuality = quality
-                    var stream = com.dd3boh.outertune.source.kugou.KugouConcept.resolveStream(conceptSong, quality)
-                    // 无概念版 VIP 时，高音质可能只返回试听片段；先尝试标准音质取整曲。
-                    if (quality != "128k" &&
-                        stream.access == com.dd3boh.outertune.source.kugou.KugouPlaybackAccess.PREVIEW
-                    ) {
-                        val standard = com.dd3boh.outertune.source.kugou.KugouConcept.resolveStream(conceptSong, "128k")
-                        if (standard.access == com.dd3boh.outertune.source.kugou.KugouPlaybackAccess.FULL) {
-                            stream = standard
-                            resolvedQuality = "128k"
-                            AppLogManager.i(TAG, "酷狗高音质仅返回试听，已降至标准音质")
-                        }
-                    }
-                    if (stream.access == com.dd3boh.outertune.source.kugou.KugouPlaybackAccess.PREVIEW) {
-                        AppLogManager.i(TAG, "酷狗概念版歌曲仅有试听权限，mediaId=$mediaId")
-                        scope.launch(Dispatchers.Main) {
-                            if (stream.sessionVersion == com.dd3boh.outertune.source.kugou.KugouConcept.sessionVersion.value) {
-                                Toast.makeText(this@MusicService, "这首歌当前仅有试听权限，无法播放完整歌曲", Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    }
-                    ConceptStreamCache(stream.sessionVersion, stream, resolvedQuality)
-                }.also { conceptStreams[mediaId] = it }
-                check(cached.version == com.dd3boh.outertune.source.kugou.KugouConcept.sessionVersion.value) { "酷狗账号已变化，请重新播放" }
+                val cached = runBlocking(Dispatchers.IO) { resolveConceptPlayback(dataSpec.uri, conceptSong) }
                 reportPlaybackPathLoad(dataSpec.uri, PlaybackPlatform.CONCEPT)
                 return@Factory dataSpec.buildUpon().setUri(cached.stream.urls[cached.candidate])
                     .setHttpRequestHeaders(cached.stream.headers).build()
@@ -1343,7 +1339,8 @@ class MusicService : MediaLibraryService(),
 
             if (SourceCapabilities.isLx(song?.source)) onlinePlaybackRoutes.put(dataSpec.uri, true)
             reportPlaybackPathLoad(dataSpec.uri, PlaybackPlatform.fromSource(song?.source))
-            val isCache = playerCache.isCached(mediaId, dataSpec.position, CHUNK_LENGTH)
+            val bypassRejectedCache = rejectedPlaybackCache.contains(mediaId)
+            val isCache = !bypassRejectedCache && playerCache.isCached(mediaId, dataSpec.position, CHUNK_LENGTH)
             if (isCache) {
                 Log.d(TAG, "PLAYING: remote song (cache = true)")
                 offloadScope.launch { recoverSong(mediaId) }
@@ -1364,7 +1361,8 @@ class MusicService : MediaLibraryService(),
                 it.sourceItem?.let { item -> originalPlaybackSources[dataSpec.uri] = item }
                 Log.d(TAG, "PLAYING: remote song (temp cache)")
                 offloadScope.launch { recoverSong(mediaId) }
-                return@Factory dataSpec.withUri(it.first.toUri())
+                return@Factory dataSpec.buildUpon().setUri(it.first.toUri())
+                    .apply { if (bypassRejectedCache) setCustomData(EphemeralOnlinePlayback) }.build()
             }
 
             Log.d(TAG, "PLAYING: remote song (online fetch)")
@@ -1391,7 +1389,8 @@ class MusicService : MediaLibraryService(),
                     SystemClock.elapsedRealtime() + SONG_URL_CACHE_TTL_MS,
                     resolvedItem,
                 )
-                return@Factory dataSpec.withUri(streamUrl.toUri())
+                return@Factory dataSpec.buildUpon().setUri(streamUrl.toUri())
+                    .apply { if (bypassRejectedCache) setCustomData(EphemeralOnlinePlayback) }.build()
             }
 
             throw PlaybackException(
@@ -1635,39 +1634,115 @@ class MusicService : MediaLibraryService(),
         }
     }
 
-    /** 概念版只预热进程内存的取流结果并遵守账号边界，不写入永久磁盘播放缓存。 */
+    private fun ConceptStreamCache.isReusable() = accountScope == KugouConcept.accountState.value.accountScope &&
+        stream.sessionVersion == KugouConcept.sessionVersion.value &&
+        stream.expiresAt > System.currentTimeMillis() + 10_000L
+
+    private suspend fun resolveConceptPlayback(locator: Uri, song: MediaMetadata): ConceptStreamCache {
+        KugouConcept.awaitRestored()
+        val account = KugouConcept.accountState.value
+        check(account.status == KugouAccountStatus.SIGNED_IN) { "请前往设置登录酷狗账号" }
+        val (revision, previous, quality) = synchronized(conceptRouteLock) {
+            val active = conceptStreams[locator]?.takeIf { it.accountScope == account.accountScope }
+            if (active?.isReusable() == true) return active
+            val standard = account.accountScope?.let { conceptStandardRoutes[locator] == it } == true
+            // 已建立的文件即使续址也沿用原档位；只在释放旧加载后切换编码。
+            val requestedQuality = if (standard) KugouPlaybackProtocol.DEFAULT_QUALITY
+                else KugouPlaybackProtocol.qualityForLoad(conceptPreferredQuality, active?.quality)
+            Triple(conceptQualityRevision, active, requestedQuality)
+        }
+        val warmed = synchronized(conceptRouteLock) {
+            conceptPreload?.takeIf { it.matches(song) && it.route.quality == quality && it.route.isReusable() }?.route
+        }
+        val selection = KugouPlaybackProtocol.resolveWithFallback(quality, canChangeQuality = previous == null) { requested ->
+            warmed?.takeIf { it.quality == requested }?.stream ?: KugouConcept.resolveStream(song, requested)
+        }
+        val route = ConceptStreamCache(selection.stream, selection.quality, account.accountScope)
+        synchronized(conceptRouteLock) {
+            if (revision != conceptQualityRevision || account.accountScope != KugouConcept.accountState.value.accountScope ||
+                route.stream.sessionVersion != KugouConcept.sessionVersion.value
+            ) throw InterruptedIOException("酷狗播放配置已变化")
+            conceptStreams.put(locator, route)
+            if (route.quality == KugouPlaybackProtocol.DEFAULT_QUALITY && quality != KugouPlaybackProtocol.DEFAULT_QUALITY) {
+                account.accountScope?.let { conceptStandardRoutes.put(locator, it) }
+            }
+        }
+        if (route.quality != quality) AppLogManager.i(TAG, "酷狗高音质仅返回试听，改用标准音质")
+        if (route.stream.access == KugouPlaybackAccess.PREVIEW) scope.launch {
+            if (currentMusicTarget()?.locator == locator && conceptStreams[locator] === route &&
+                route.stream.sessionVersion == KugouConcept.sessionVersion.value
+            ) Toast.makeText(this@MusicService, "这首歌当前仅有试听权限，无法播放完整歌曲", Toast.LENGTH_LONG).show()
+        }
+        return route
+    }
+
+    /** 预加载和原生窗口使用不同缓存，避免重复曲目或迟到任务覆盖当前音频。 */
     private suspend fun preloadConceptStream(mediaId: String, song: MediaMetadata) {
-        val concept = com.dd3boh.outertune.source.kugou.KugouConcept
-        try {
-            concept.awaitRestored()
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            return
+        KugouConcept.awaitRestored()
+        val account = KugouConcept.accountState.value
+        if (account.status != KugouAccountStatus.SIGNED_IN) return
+        val (revision, quality) = synchronized(conceptRouteLock) {
+            if (conceptPreload?.let { it.matches(song) && it.route.quality == conceptPreferredQuality && it.route.isReusable() } == true) return
+            conceptQualityRevision to conceptPreferredQuality
         }
-        val account = concept.accountState.value
-        if (account.status != com.dd3boh.outertune.source.kugou.KugouAccountStatus.SIGNED_IN) return
-        val version = concept.sessionVersion.value
-        val quality = com.dd3boh.outertune.source.kugou.KugouPlaybackProtocol.normalizeQuality(
-            dataStore.get(KugouPlaybackQualityKey, com.dd3boh.outertune.source.kugou.KugouPlaybackProtocol.DEFAULT_QUALITY),
-        )
-        val existing = conceptStreams[mediaId]?.takeIf {
-            it.version == version && it.quality == quality &&
-                it.stream.expiresAt > System.currentTimeMillis() + 10_000L
+        val stream = KugouConcept.resolveStream(song, quality)
+        currentCoroutineContext().ensureActive()
+        synchronized(conceptRouteLock) {
+            if (revision == conceptQualityRevision && account.accountScope == KugouConcept.accountState.value.accountScope &&
+                stream.sessionVersion == KugouConcept.sessionVersion.value
+            ) conceptPreload = ConceptPreload(mediaId, song.sourceData, ConceptStreamCache(stream, quality, account.accountScope))
         }
-        if (existing != null) return
-        val stream = try {
-            concept.resolveStream(song, quality)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (_: Exception) {
-            return
+    }
+
+    private fun resetConceptRoutes(quality: String? = null) = synchronized(conceptRouteLock) {
+        if (quality != null) conceptPreferredQuality = quality
+        conceptQualityRevision++
+        conceptStandardRoutes.evictAll()
+        conceptStreams.evictAll()
+        conceptRetries.evictAll()
+        conceptPreload = null
+    }
+
+    /** 设置改变后释放旧 MediaPeriod，避免当前歌曲继续沿用旧音质的签名地址。 */
+    private fun reloadCurrentKugouPlaybackForQualityChange(quality: String) {
+        if (synchronized(conceptRouteLock) { conceptPreferredQuality == quality } || isShuttingDownForExit) return
+        val activeConcept = SourceCapabilities.isConcept(player.currentMetadata?.source)
+        val ended = player.playbackState == Player.STATE_ENDED
+        val shouldPrepare = !playbackHandoff.isRadioSelected && player.playWhenReady && !ended
+        val playlistId = queuePlaylistId
+        val index = player.currentMediaItemIndex
+        val historySession = if (activeConcept && !ended) currentMusicTarget()?.let { playbackHistoryTracker.sessionForContinuation(it) } else null
+        val replacements = (0 until player.mediaItemCount).mapNotNull { itemIndex ->
+            val item = player.getMediaItemAt(itemIndex)
+            if (SourceCapabilities.isConcept(item.metadata?.source)) itemIndex to item.buildUpon()
+                .setUri(playbackLocatorUri(item.mediaId, item.metadata?.source)).build() else null
         }
-        if (concept.sessionVersion.value != version || concept.accountState.value.userId != account.userId) return
-        conceptStreams[mediaId] = ConceptStreamCache(stream.sessionVersion, stream, quality)
+        if (activeConcept) {
+            cancelIncompleteAudioCheck()
+            cancelNextTrackPreload()
+            clearNetworkWait()
+            player.stop()
+            if (ended) player.pause()
+        }
+        resetConceptRoutes(quality)
+        // Media3 也可能已经缓冲下一首；仅清除应用预热缓存不能释放其旧 MediaPeriod。
+        for ((itemIndex, item) in replacements) exoPlayer.replaceMediaItem(itemIndex, item)
+        if (SourceCapabilities.isConcept(nextTrackPreloadTarget?.source)) {
+            cancelNextTrackPreload()
+            if (!activeConcept) scheduleNextTrackPreload()
+        }
+        queuePlaylistId = playlistId
+        if (!activeConcept) return
+        AppLogManager.i(TAG, "酷狗播放音质已切换为 $quality，重新加载当前歌曲")
+        exoPlayer.seekTo(index, 0L)
+        seekedCompletenessTarget = null
+        currentMusicTarget()?.let { playbackHistoryTracker.continueSession(historySession, it) }
+        queuePlaylistId = playlistId
+        if (shouldPrepare) player.prepare()
     }
 
     private suspend fun preloadLxStream(mediaId: String, song: MediaMetadata) {
+        if (rejectedPlaybackCache.contains(mediaId)) return
         val snapshot = try {
             LxSourceRuntime.sourceSnapshot()
         } catch (error: CancellationException) {
@@ -1718,6 +1793,7 @@ class MusicService : MediaLibraryService(),
      * 首片校验音频头通过后才提交缓存，取消或失败不留下半成品分片。
      */
     private suspend fun prefetchOnlineAudio(mediaId: String, url: String) {
+        if (rejectedPlaybackCache.contains(mediaId)) return
         var position = 0L
         while (position < PRELOAD_MAX_BYTES) {
             currentCoroutineContext().ensureActive()
@@ -1798,6 +1874,7 @@ class MusicService : MediaLibraryService(),
                             written += read
                         }
                     }
+                    if (rejectedPlaybackCache.contains(mediaId)) return
                     if (written > 0L) {
                         playerCache.commitFile(cacheFile, written)
                         committed = true
@@ -2172,6 +2249,11 @@ class MusicService : MediaLibraryService(),
                 suspendSourceRecoveryForFocus(target)
                 return@launch
             }
+            if (prepareDownloadedCopyForRecovery(target) { active.ownsCurrentPlayback() }) return@launch
+            if (!LxSourceRuntime.isSnapshotCurrent(snapshot)) {
+                stopPendingSourceRecovery(active)
+                return@launch
+            }
             if (!hasNetwork()) {
                 cancelSourceRecovery(clearRoutes = true)
                 waitOnNetworkError(target)
@@ -2238,6 +2320,12 @@ class MusicService : MediaLibraryService(),
         sourceRecoveryDeadlineJob = null
         consecutivePlaybackErr = 0
         playbackErrorDialogInfo.value = null
+        promoteCompleteRecoverySource(recovery)
+    }
+
+    private fun promoteCompleteRecoverySource(recovery: SourceRecoveryAttempt) {
+        if (!recovery.ownsCurrentPlayback() || !recovery.confirmedPlayback ||
+            player.duration <= 0L || checkCurrentStreamCompleteness()) return
         val item = recovery.token.target.locator?.let { fallbackPlaybackRoutes[it]?.sourceItem } ?: return
         if (recovery.promotedSourceId == item.id || recovery.promotionJob?.isActive == true) return
         recovery.promotionJob = scope.launch {
@@ -2291,7 +2379,187 @@ class MusicService : MediaLibraryService(),
         onlineAttempt = null
     }
 
+    private fun cancelIncompleteAudioCheck() {
+        incompleteAudioGuard.invalidate()
+        incompleteAudioJob?.cancel()
+        incompleteAudioJob = null
+        incompleteAudioCheck = null
+    }
+
+    /** 只在失败媒体已经释放后切换；正在读取的 MediaPeriod 不改变字节路由。 */
+    private suspend fun prepareDownloadedCopyForRecovery(target: MusicTarget, stillOwns: () -> Boolean): Boolean {
+        val downloaded = withContext(Dispatchers.IO) { downloadUtil.localMgr.getFilePathIfExists(target.mediaId) != null }
+        if (!stillOwns() || !player.playWhenReady || playbackHandoff.isRadioSelected || isShuttingDownForExit ||
+            player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) return true
+        if (!downloaded) return false
+        player.stop()
+        cancelSourceRecovery()
+        cancelMusicWatchdog()
+        target.locator?.let(fallbackPlaybackRoutes::remove)
+        player.prepare()
+        return true
+    }
+
+    private fun isIncompleteOnlineStream(
+        target: MusicTarget,
+        song: MediaMetadata?,
+        window: Timeline.Window,
+        isFinal: Boolean = false,
+        endPositionMs: Long = 0L,
+    ): Boolean {
+        if (song == null || song.isLocal || song.localPath != null || window.isPlaceholder) return false
+        val isLxOnline = SourceCapabilities.isLx(song.source) && target.usesOnlineStream()
+        val isKugouConcept = SourceCapabilities.isConcept(song.source) && target.conceptRoute() != null
+        return (isLxOnline || isKugouConcept) && OnlinePlaybackCompleteness.isIncomplete(
+            expectedDurationSeconds = song.duration,
+            durationMs = window.durationMs,
+            isFinal = isFinal,
+            endPositionMs = endPositionMs,
+            wasSeeked = seekedCompletenessTarget == target,
+            isDynamic = window.isDynamic || window.isLive,
+        )
+    }
+
+    private fun MusicTarget.conceptRoute(): ConceptStreamCache? = locator?.let(conceptStreams::get)
+        ?.takeIf { it.accountScope == KugouConcept.accountState.value.accountScope }
+
+    /** 在起播确认之前检查，不能用片段的少量进度把备用源晋升成默认源。 */
+    private fun checkCurrentStreamCompleteness(): Boolean {
+        if (handlingIncompleteAudio || incompleteAudioJob != null) return true
+        if (isShuttingDownForExit || playbackHandoff.isRadioSelected || !player.playWhenReady || player.isPlayingAd ||
+            player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE ||
+            player.playbackState != Player.STATE_READY && player.playbackState != Player.STATE_ENDED
+        ) return false
+        val target = currentMusicTarget() ?: return false
+        val window = player.currentTimeline.getWindow(player.currentMediaItemIndex, Timeline.Window())
+        if (!isIncompleteOnlineStream(target, player.currentMetadata, window,
+                isFinal = player.playbackState == Player.STATE_ENDED, endPositionMs = player.currentPosition)) return false
+        return scheduleIncompleteAudioRecovery(target)
+    }
+
+    /** 离开当前 Media3 事件批次再 stop/seek；自动切曲时按原窗口恢复，不按歌曲 ID 猜索引。 */
+    private fun scheduleIncompleteAudioRecovery(target: MusicTarget): Boolean {
+        if (handlingIncompleteAudio) return true
+        if (!player.playWhenReady || playbackHandoff.isRadioSelected || isShuttingDownForExit ||
+            player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) return false
+        val observedTarget = currentMusicTarget() ?: return false
+        incompleteAudioCheck?.takeIf { incompleteAudioJob != null && it.target == target }?.let { pending ->
+            // READY 检查排队后也可能已自然切到下一首，更新本批事件的观察窗口而不重置恢复轮次。
+            if (pending.token.target != observedTarget) pending.token = incompleteAudioGuard.begin(observedTarget, SystemClock.elapsedRealtime())
+            return true
+        }
+        cancelIncompleteAudioCheck()
+        val check = IncompleteAudioCheck(target, incompleteAudioGuard.begin(observedTarget, SystemClock.elapsedRealtime()))
+        incompleteAudioCheck = check
+        sourceRecovery?.promotionJob?.cancel()
+        incompleteAudioJob = scope.launch {
+            var applied = false
+            try {
+                if (incompleteAudioCheck !== check) return@launch
+                incompleteAudioJob = null
+                incompleteAudioCheck = null
+                if (!incompleteAudioGuard.canApply(check.token, currentMusicTarget(), player.playWhenReady,
+                        playbackHandoff.isRadioSelected, SystemClock.elapsedRealtime()) || isShuttingDownForExit ||
+                    player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE) return@launch
+                val timeline = player.currentTimeline
+                val index = (0 until timeline.windowCount).firstOrNull {
+                    val window = timeline.getWindow(it, Timeline.Window())
+                    window.uid == target.windowUid && window.mediaItem.mediaId == target.mediaId &&
+                        window.mediaItem.localConfiguration?.uri == target.locator
+                } ?: return@launch
+                val failedSong = timeline.getWindow(index, Timeline.Window()).mediaItem.metadata
+                val concept = SourceCapabilities.isConcept(failedSong?.source)
+                val failedRoute = if (concept) target.conceptRoute() ?: return@launch else null
+                val retryStandard = failedRoute != null && KugouPlaybackProtocol.incompleteAction(failedRoute.quality) ==
+                    KugouPlaybackProtocol.IncompleteAction.RETRY_STANDARD
+                val standardItem = if (retryStandard) timeline.getWindow(index, Timeline.Window()).mediaItem.let { item ->
+                    item.buildUpon().setUri(playbackLocatorUri(item.mediaId, failedSong?.source)).build()
+                } else null
+                var recoveryTarget = target
+                val playlistId = queuePlaylistId
+                val historySession = if (concept) playbackHistoryTracker.sessionForContinuation(target) else null
+                applied = true
+                handlingIncompleteAudio = true
+                try {
+                    cancelNextTrackPreload()
+                    cancelMusicWatchdog()
+                    player.stop()
+                    // 备用音频绕过磁盘缓存，只淘汰实际出问题的原曲在线缓存。
+                    if (!concept && target.locator?.let(fallbackPlaybackRoutes::containsKey) != true) {
+                        songUrlCache.remove(target.mediaId)
+                        rejectedPlaybackCache.reject(target.mediaId)
+                    }
+                    if (concept && target.locator != null) synchronized(conceptRouteLock) {
+                        conceptQualityRevision++
+                        conceptStreams.remove(target.locator)
+                        conceptRetries.remove(target.locator)
+                        if (conceptPreload?.mediaId == target.mediaId) conceptPreload = null
+                        standardItem?.localConfiguration?.uri?.let { locator ->
+                            KugouConcept.accountState.value.accountScope?.let { conceptStandardRoutes.put(locator, it) }
+                        }
+                    }
+                    if (standardItem != null) exoPlayer.replaceMediaItem(index, standardItem)
+                    exoPlayer.seekTo(index, 0L)
+                    recoveryTarget = currentMusicTarget() ?: target
+                    if (concept && recoveryTarget != target) playbackHistoryTracker.continueSession(historySession, recoveryTarget)
+                    seekedCompletenessTarget = null
+                    currentMediaMetadata.value = player.currentMetadata
+                    queuePlaylistId = playlistId
+                } finally {
+                    handlingIncompleteAudio = false
+                }
+                if (currentMusicTarget() != recoveryTarget || !player.playWhenReady || playbackHandoff.isRadioSelected) return@launch
+                if (failedRoute != null) {
+                    incompleteAudioGuard.invalidate()
+                    recordPlaybackPathFailure(recoveryTarget, PlaybackPathFailure.INCOMPLETE)
+                    if (retryStandard) {
+                        AppLogManager.i(TAG, "酷狗高音质流不完整，尝试标准音质 128k")
+                        Toast.makeText(this@MusicService, "高音质播放不完整，正在尝试标准音质", Toast.LENGTH_SHORT).show()
+                        if (hasNetwork()) player.prepare() else waitOnNetworkError(recoveryTarget)
+                    } else {
+                        val detail = if (failedRoute.stream.access == KugouPlaybackAccess.PREVIEW) "这首歌当前仅有试听权限，无法播放完整歌曲"
+                        else "酷狗标准音质返回的音频不完整，请在官方客户端确认这首歌的播放情况。"
+                        AppLogManager.w(TAG, "酷狗标准音质流不完整 access=${failedRoute.stream.access.name}")
+                        handlePlaybackFailure(PlaybackException(detail, null, PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED), detail)
+                    }
+                    return@launch
+                }
+                val restoredToken = incompleteAudioGuard.begin(target, SystemClock.elapsedRealtime())
+                if (prepareDownloadedCopyForRecovery(target) { incompleteAudioGuard.canApply(restoredToken, currentMusicTarget(),
+                        player.playWhenReady, playbackHandoff.isRadioSelected, SystemClock.elapsedRealtime()) }) return@launch
+                incompleteAudioGuard.invalidate()
+                recordPlaybackPathFailure(target, PlaybackPathFailure.INCOMPLETE)
+                AppLogManager.w(TAG, "在线音频不完整 stage=media_incomplete autoSwitch=$autoSwitchSource")
+                val error = PlaybackException(LxTrialAudioException.DETAIL, null, PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED)
+                if (startSourceRecovery(target, error)) return@launch
+                if (!hasNetwork()) {
+                    waitOnNetworkError(target)
+                    return@launch
+                }
+                handlePlaybackFailure(error, LxTrialAudioException.DETAIL)
+            } finally {
+                // 延迟恢复作废时不能把已自动切到下一首的 UI/队列收尾永远吞掉。
+                if (!applied && !isShuttingDownForExit && incompleteAudioJob == null &&
+                    !handlingIncompleteAudio && currentMusicTarget()?.let { it != target } == true
+                ) {
+                    onMediaItemTransition(player.currentMediaItem, Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)
+                    syncCurrentPlaybackPresentation()
+                    refreshAudioDetails(true)
+                    reconcileMusicWatchdog()
+                }
+            }
+        }
+        return true
+    }
+
+    private fun syncCurrentPlaybackPresentation() {
+        currentMediaMetadata.value = player.currentMetadata
+        if (player.currentMediaItem != null) queueBoard.value.setCurrQueuePosIndex(player.currentMediaItemIndex)
+        updateNotification()
+    }
+
     private fun reconcileMusicWatchdog() {
+        if (checkCurrentStreamCompleteness()) return
         val target = currentMusicTarget()
         val song = player.currentMetadata
         if (target == null || song == null || song.isLocal || !SourceCapabilities.isLx(song.source) ||
@@ -2319,6 +2587,7 @@ class MusicService : MediaLibraryService(),
                     player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
                     (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING)
                 ) {
+                    if (checkCurrentStreamCompleteness()) return@launch
                     val recovery = sourceRecovery?.takeIf { it.token.target == target }
                     if (recovery != null && !recovery.confirmedPlayback && (recovery.client?.timeLeftMs ?: 0L) <= 0L) {
                         onMusicTimeout(attempt, OnlinePlaybackProgress.Timeout.STARTUP)
@@ -2335,8 +2604,12 @@ class MusicService : MediaLibraryService(),
                         sourceRecovery?.takeIf { it.token.target == target }?.let(::confirmSourceRecovery)
                         recordPlaybackStartedIfNeeded(target)
                     }
-                    if (sourceRecovery?.confirmedPlayback == true && attempt.progress.hasStablePlayback(SystemClock.elapsedRealtime())) {
-                        cancelSourceRecovery()
+                    sourceRecovery?.takeIf { it.confirmedPlayback }?.let { confirmed ->
+                        // 未知总时长的片段可能先有进度再正常 EOF，不能只凭短暂出声保存默认音源。
+                        promoteCompleteRecoverySource(confirmed)
+                        if (attempt.progress.hasStablePlayback(SystemClock.elapsedRealtime()) && confirmed.promotionJob?.isActive != true) {
+                            cancelSourceRecovery()
+                        }
                     }
                     if (timeout != null) {
                         onMusicTimeout(attempt, timeout)
@@ -2427,7 +2700,11 @@ class MusicService : MediaLibraryService(),
         val serverResolveError = causes.filterIsInstance<ServerPlaybackResolutionException>().firstOrNull()
         val serverStreamError = causes.filterIsInstance<ServerStreamException>().firstOrNull()
         val qmcError = causes.filterIsInstance<QmcKeyException>().firstOrNull()
-        val failureStage = if (resolveError != null || serverResolveError != null) PlaybackPathFailure.RESOLVE else PlaybackPathFailure.MEDIA
+        val failureStage = when {
+            resolveError?.trialAudio == true -> PlaybackPathFailure.INCOMPLETE
+            resolveError != null || serverResolveError != null -> PlaybackPathFailure.RESOLVE
+            else -> PlaybackPathFailure.MEDIA
+        }
         recordPlaybackPathFailure(target, failureStage)
         val httpError = causes.filterIsInstance<HttpDataSourceException>().firstOrNull()
         val invalidResponse = httpError as? InvalidResponseCodeException
@@ -2444,7 +2721,7 @@ class MusicService : MediaLibraryService(),
             }
             return
         }
-        val conceptId = target.mediaId.takeIf { !serverTrack && SourceCapabilities.isConcept(metadata?.source) }
+        val conceptLocator = target.locator.takeIf { !serverTrack && SourceCapabilities.isConcept(metadata?.source) }
         val lxSong = !serverTrack && metadata != null && !metadata.isLocal && SourceCapabilities.isLx(metadata.source)
         val expiredLink = invalidResponse?.takeIf {
             lxSong && it.dataSpec.key == target.mediaId && isExpiredLxLink(it.responseCode, target.mediaId)
@@ -2458,20 +2735,33 @@ class MusicService : MediaLibraryService(),
         if (!player.playWhenReady) return
         val connected = hasNetwork()
 
-        if (conceptId != null && error.errorCode in 2000..2999) {
+        if (conceptLocator != null && error.errorCode in 2000..2999) {
             AppLogManager.w(TAG, "酷狗概念版播放错误 code=${error.errorCode}")
-            val cached = conceptStreams[conceptId]
-            val attempts = conceptRetries[conceptId] ?: 0
-            if (cached != null && attempts < 2 && connected &&
-                com.dd3boh.outertune.source.kugou.KugouConcept.accountState.value.status == com.dd3boh.outertune.source.kugou.KugouAccountStatus.SIGNED_IN) {
-                conceptRetries[conceptId] = attempts + 1
-                if (cached.candidate + 1 < cached.stream.urls.size) {
-                    AppLogManager.i(TAG, "酷狗概念版播放失败，切换备用地址重试（第 ${attempts + 1} 次）")
-                    conceptStreams[conceptId] = cached.copy(candidate = cached.candidate + 1)
-                } else {
-                    AppLogManager.i(TAG, "酷狗概念版播放失败，备用地址已用尽，重新解析播放地址")
-                    conceptStreams.remove(conceptId)
+            val retry = synchronized(conceptRouteLock) {
+                val cached = conceptStreams[conceptLocator]?.takeIf {
+                    it.accountScope == KugouConcept.accountState.value.accountScope
                 }
+                val attempts = conceptRetries[conceptLocator] ?: 0
+                if (cached == null || attempts >= 2 || !connected ||
+                    KugouConcept.accountState.value.status != KugouAccountStatus.SIGNED_IN
+                ) false else {
+                    conceptRetries.put(conceptLocator, attempts + 1)
+                    val nextCandidate = KugouPlaybackProtocol.nextCandidateForRetry(
+                        cached.stream, cached.candidate, KugouConcept.sessionVersion.value,
+                    )
+                    val next = if (nextCandidate != null) {
+                        AppLogManager.i(TAG, "酷狗概念版播放失败，切换备用地址重试")
+                        cached.copy(candidate = nextCandidate)
+                    } else {
+                        AppLogManager.i(TAG, "酷狗概念版播放失败，沿用原音质重新解析播放地址")
+                        cached.copy(stream = cached.stream.copy(expiresAt = 0L), candidate = 0)
+                    }
+                    conceptPreload = null
+                    conceptStreams.put(conceptLocator, next)
+                    true
+                }
+            }
+            if (retry) {
                 player.prepare()
                 return
             }
@@ -2486,7 +2776,7 @@ class MusicService : MediaLibraryService(),
                 songUrlCache.remove(target.mediaId, it)
             }
         }
-        if (!connected && (conceptId != null || usesOnlineStream || expiredLink != null)) {
+        if (!connected && (conceptLocator != null || usesOnlineStream || expiredLink != null)) {
             waitOnNetworkError(target)
             return
         }
@@ -2509,7 +2799,12 @@ class MusicService : MediaLibraryService(),
             }
         }
 
-        if (conceptId != null) conceptStreams.remove(conceptId)
+        if (conceptLocator != null) synchronized(conceptRouteLock) {
+            conceptStreams[conceptLocator]?.takeIf { it.accountScope == KugouConcept.accountState.value.accountScope }?.let { cached ->
+                conceptStreams.put(conceptLocator, cached.copy(stream = cached.stream.copy(expiresAt = 0L), candidate = 0))
+            }
+            conceptPreload = null
+        }
         val detail = when {
             serverResolveError?.reason in setOf("missing_metadata", "identity") -> "请返回音乐服务器曲库重新选择这首歌。"
             serverResolveError != null || serverStreamError?.httpCode in setOf(401, 403) ||
@@ -2523,6 +2818,7 @@ class MusicService : MediaLibraryService(),
             serverStreamError?.failure == ServerStreamFailure.HTTP -> "音乐服务器取流失败（HTTP ${serverStreamError.httpCode}）。"
             serverStreamError != null -> "服务器返回了非音频响应，请检查服务器连接和代理配置。"
             serverTrack -> "请检查音乐服务器连接，或重新播放这首歌。"
+            resolveError?.trialAudio == true -> LxTrialAudioException.DETAIL
             resolveError?.timedOut == true -> "音源取流超时，请稍后重试。"
             resolveError?.unsupportedSource == true -> "当前音源脚本不支持这个平台，请更换或更新音源后重试。"
             resolveError != null -> "无法获取有效的播放地址，请检查音源后重试。"
@@ -2580,6 +2876,7 @@ class MusicService : MediaLibraryService(),
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
         if (!playWhenReady && !player.playWhenReady) {
+            cancelIncompleteAudioCheck()
             currentMusicTarget()?.let { playbackPathTracker.pause(it) }
             val wasRecovering = sourceRecovery?.confirmedPlayback == false
             val attempt = onlineAttempt
@@ -2718,6 +3015,7 @@ class MusicService : MediaLibraryService(),
     }
 
     private fun pauseForRadio() {
+        cancelIncompleteAudioCheck()
         currentMusicTarget()?.let { playbackPathTracker.pause(it) }
         val hadFallback = fallbackPlaybackRoutes.isNotEmpty()
         // 保留已建 MediaPeriod 的路由；若要清除路由必须先释放这个加载。
@@ -2735,6 +3033,17 @@ class MusicService : MediaLibraryService(),
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         super.onMediaItemTransition(mediaItem, reason)
+        if (handlingIncompleteAudio) {
+            if (mediaItem != null) queueBoard.value.setCurrQueuePosIndex(player.currentMediaItemIndex)
+            return
+        }
+        if (incompleteAudioJob != null && incompleteAudioCheck?.token?.target == currentMusicTarget() &&
+            (reason == MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT)) {
+            syncCurrentPlaybackPresentation()
+            return
+        }
+        cancelIncompleteAudioCheck()
+        seekedCompletenessTarget = null
         playbackHistoryTracker.onTransition(
             currentKey = currentMusicTarget(),
             resetCurrentSession = reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED,
@@ -2752,8 +3061,8 @@ class MusicService : MediaLibraryService(),
         clearNetworkWait()
         cancelMusicWatchdog()
         playbackErrorDialogInfo.value = null
+        if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) mediaItem?.localConfiguration?.uri?.let { conceptRetries.remove(it) }
         if (mediaItem?.mediaId != previousTransitionId) {
-            mediaItem?.mediaId?.let { conceptRetries.remove(it) }
             deleteServerPreloadActiveIfChanged(mediaItem?.mediaId)
             previousTransitionId = mediaItem?.mediaId
         }
@@ -2806,6 +3115,27 @@ class MusicService : MediaLibraryService(),
     }
 
     override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+        if (handlingIncompleteAudio) return
+        val completedWindow = oldPosition.windowUid != newPosition.windowUid ||
+            oldPosition.contentPositionMs > 0L && newPosition.contentPositionMs == 0L && player.repeatMode != REPEAT_MODE_OFF
+        if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION && completedWindow &&
+            oldPosition.adGroupIndex == C.INDEX_UNSET && !player.isPlayingAd) {
+            val oldItem = oldPosition.mediaItem
+            val timeline = player.currentTimeline
+            val oldIndex = (0 until timeline.windowCount).firstOrNull {
+                timeline.getWindow(it, Timeline.Window()).uid == oldPosition.windowUid
+            }
+            if (oldItem != null && oldIndex != null) {
+                val window = timeline.getWindow(oldIndex, Timeline.Window())
+                val target = MusicTarget(window.uid, oldItem.mediaId, oldItem.localConfiguration?.uri)
+                if (isIncompleteOnlineStream(target, oldItem.metadata, window, true, oldPosition.contentPositionMs) &&
+                    scheduleIncompleteAudioRecovery(target)) return
+            }
+        }
+        if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+            cancelIncompleteAudioCheck()
+            seekedCompletenessTarget = currentMusicTarget()
+        }
         if (reason == Player.DISCONTINUITY_REASON_SEEK && sourceRecovery != null) {
             val target = currentMusicTarget()
             target?.let { playbackPathTracker.pause(it) }
@@ -2822,6 +3152,12 @@ class MusicService : MediaLibraryService(),
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
+        if (handlingIncompleteAudio) return
+        if (incompleteAudioJob != null) {
+            syncCurrentPlaybackPresentation()
+            return
+        }
+        if (checkCurrentStreamCompleteness()) return
         if (events.containsAny(Player.EVENT_TRACKS_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION,
                 EVENT_TIMELINE_CHANGED, EVENT_POSITION_DISCONTINUITY, Player.EVENT_PLAYBACK_STATE_CHANGED)) {
             refreshAudioDetails(events.containsAny(Player.EVENT_TRACKS_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION))
@@ -2906,11 +3242,12 @@ class MusicService : MediaLibraryService(),
                 minPlaybackDur = 0.01f // Still want "spam skipping" to not count as plays
             }
 
+            val totalPlayTimeMs = trackedSession?.addPlayTime(playbackStats.totalPlayTimeMs) ?: playbackStats.totalPlayTimeMs
             val metadataDurationMs = metadata?.duration
                 ?.takeIf { it > 0 }
                 ?.times(1000L)
-            val playRatio = metadataDurationMs?.let { playbackStats.totalPlayTimeMs.toFloat() / it }
-                ?: timelineDurationMs?.let { playbackStats.totalPlayTimeMs.toFloat() / it }
+            val playRatio = metadataDurationMs?.let { totalPlayTimeMs.toFloat() / it }
+                ?: timelineDurationMs?.let { totalPlayTimeMs.toFloat() / it }
                 ?: 1f
             Log.d(TAG, "Playback ratio: $playRatio Min threshold: $minPlaybackDur")
             if (dataStore.get(PauseListenHistoryKey, false)) return@launch
@@ -2918,7 +3255,7 @@ class MusicService : MediaLibraryService(),
             val existingEventId = trackedSession?.eventId
             if (existingEventId != null) {
                 database.withTransaction {
-                    database.updateEventPlayTime(existingEventId, playbackStats.totalPlayTimeMs)
+                    database.updateEventPlayTime(existingEventId, totalPlayTimeMs)
                     if (playRatio >= minPlaybackDur && !trackedSession.playCountIncremented) {
                         trackedSession.playCountIncremented = true
                         try {
@@ -2939,7 +3276,7 @@ class MusicService : MediaLibraryService(),
                             Event(
                                 songId = mediaItem.mediaId,
                                 timestamp = LocalDateTime.now(),
-                                playTime = playbackStats.totalPlayTimeMs,
+                                playTime = totalPlayTimeMs,
                             )
                         )
                     } catch (_: SQLException) {
@@ -3006,6 +3343,8 @@ class MusicService : MediaLibraryService(),
     fun shutdownForAppExit() {
         if (isShuttingDownForExit) return
         isShuttingDownForExit = true
+        kugouQualityJob?.cancel()
+        cancelIncompleteAudioCheck()
         Log.i(TAG, "shutdownForAppExit() called")
         playbackHandoff.onRadioSelected = null
         playbackPathTracker.clear()
@@ -3042,7 +3381,9 @@ class MusicService : MediaLibraryService(),
 
     override fun onDestroy() {
         Log.i(TAG, "Terminating MusicService.")
+        cancelIncompleteAudioCheck()
         autoSwitchJob?.cancel()
+        kugouQualityJob?.cancel()
         playbackHandoff.onRadioSelected = null
         playbackPathTracker.clear()
         cancelSourceRecovery(clearRoutes = true)
@@ -3080,6 +3421,7 @@ class MusicService : MediaLibraryService(),
         if (::exoPlayer.isInitialized) {
             exoPlayer.release()
         }
+        if (::rejectedPlaybackCache.isInitialized) rejectedPlaybackCache.release()
         playbackHistoryTracker.clear()
         audioDetailsTarget = null
         audioDetailsTracker.clear()

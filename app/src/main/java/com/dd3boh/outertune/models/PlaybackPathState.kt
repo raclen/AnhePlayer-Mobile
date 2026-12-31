@@ -39,4 +39,4 @@ enum class PlaybackPlatform(val displayName: String) {
 }
 
 enum class PlaybackPathStatus { SEARCHING, RESOLVING, LOADING, PLAYING, PAUSED, FAILED, NO_MATCH, CANCELLED }
-enum class PlaybackPathFailure { INITIALIZE, SEARCH, RESOLVE, MEDIA, STARTUP_TIMEOUT, STALL_TIMEOUT }
+enum class PlaybackPathFailure { INITIALIZE, SEARCH, RESOLVE, MEDIA, STARTUP_TIMEOUT, STALL_TIMEOUT, INCOMPLETE }

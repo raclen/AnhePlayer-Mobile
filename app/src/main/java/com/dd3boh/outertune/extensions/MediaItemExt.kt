@@ -15,7 +15,9 @@ private val nextPlaybackLocator = AtomicLong()
 
 // 仅给原生加载一个独立定位符；队列、下载和磁盘缓存仍使用原有歌曲 ID。
 internal fun playbackLocatorUri(mediaId: String, source: String?): Uri =
-    if (SourceCapabilities.isLx(source) || SourceCapabilities.isSubsonic(source) || SourceCapabilities.isSubsonicMediaId(mediaId)) {
+    if (SourceCapabilities.isLx(source) || SourceCapabilities.isConcept(source) ||
+        SourceCapabilities.isSubsonic(source) || SourceCapabilities.isSubsonicMediaId(mediaId)
+    ) {
         Uri.Builder().path(mediaId).fragment("play-${nextPlaybackLocator.incrementAndGet()}").build()
     } else mediaId.toUri()
 

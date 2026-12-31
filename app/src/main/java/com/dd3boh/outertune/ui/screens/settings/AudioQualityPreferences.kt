@@ -39,7 +39,8 @@ fun AudioQualityPreferences(includeKugou: Boolean = true) {
     )
     if (includeKugou) KugouPlaybackQualityPreference()
     Text(
-        "实际播放音质取决于歌曲、音源支持和账号权益；仅用于后续在线取流，不转换已有缓存或下载。下载音质请在发起下载时按单曲选择。",
+        if (includeKugou) "实际音质取决于歌曲、音源支持和账号权益。修改酷狗音质后，当前歌曲会从头重新加载，暂停状态保持，无需重启。洛雪音质用于后续在线取流，不转换已有缓存或下载；下载音质按单曲选择。"
+        else "实际播放音质取决于歌曲、音源支持和账号权益；仅用于后续在线取流，不转换已有缓存或下载。下载音质请在发起下载时按单曲选择。",
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),

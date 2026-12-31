@@ -141,6 +141,7 @@ private fun PlaybackPathRow(step: PlaybackPathStep, isPlaying: Boolean, playback
                         PlaybackPathFailure.SEARCH -> stringResource(R.string.playback_path_failure_search)
                         PlaybackPathFailure.RESOLVE -> stringResource(R.string.playback_path_failure_resolve)
                         PlaybackPathFailure.MEDIA -> stringResource(R.string.playback_path_failure_media)
+                        PlaybackPathFailure.INCOMPLETE -> "音频为试听或不完整片段"
                         PlaybackPathFailure.STARTUP_TIMEOUT -> stringResource(R.string.playback_path_failure_startup)
                         PlaybackPathFailure.STALL_TIMEOUT -> stringResource(R.string.playback_path_failure_stall)
                     }

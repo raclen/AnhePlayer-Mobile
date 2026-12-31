@@ -177,6 +177,54 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
     local: ['musicUrl', 'lyric', 'pic'],
   }
 
+  const TRIAL_AUDIO_ERROR_MESSAGE = 'Trial audio is not supported'
+  const TRIAL_AUDIO_REJECTED = Symbol('trial-audio-rejected')
+  const TRIAL_FLAG_KEYS = [
+    'trial', 'isTrial', 'is_trial',
+    'freeTrial', 'free_trial', 'isFreeTrial', 'is_free_trial',
+    'trialOnly', 'trial_only', 'isTrialOnly', 'is_trial_only', 'onlyTrial', 'only_trial',
+    'preview', 'isPreview', 'is_preview', 'previewOnly', 'preview_only',
+  ]
+  const TRIAL_MARKER_KEYS = [
+    ...TRIAL_FLAG_KEYS,
+    'freeTrialInfo', 'free_trial_info', 'trialInfo', 'trial_info',
+  ]
+  const isPlainObject = (value) => value != null && typeof value == 'object' && !Array.isArray(value)
+  const toTrialNumber = (value) => {
+    if (typeof value == 'number') return Number.isFinite(value) ? value : null
+    if (typeof value == 'string' && value.trim() !== '') {
+      const number = Number(value)
+      return Number.isFinite(number) ? number : null
+    }
+    return null
+  }
+  const isPositiveTrialFlag = (value) => {
+    if (value === true) return true
+    if (typeof value == 'string' && value.trim().toLowerCase() === 'true') return true
+    const number = toTrialNumber(value)
+    return number != null && number > 0
+  }
+  // 只认明确的正向试听信息；false、0、null、空对象和零长度区间都保持非试听。
+  const hasPositiveTrialInfo = (value) => {
+    if (isPositiveTrialFlag(value)) return true
+    if (!isPlainObject(value)) return false
+    for (const key of TRIAL_FLAG_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(value, key) && isPositiveTrialFlag(value[key])) return true
+    }
+    const start = toTrialNumber(value.start ?? value.startTime ?? value.start_time ?? value.begin ?? value.from)
+    const end = toTrialNumber(value.end ?? value.endTime ?? value.end_time ?? value.stop ?? value.to)
+    if (end != null && end > 0 && (start == null || end > start)) return true
+    const duration = toTrialNumber(value.duration ?? value.length ?? value.trialDuration ?? value.trial_duration ?? value.seconds)
+    return duration != null && duration > 0
+  }
+  const hasExplicitTrialSignal = (value) => {
+    if (!isPlainObject(value)) return false
+    for (const key of TRIAL_MARKER_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(value, key) && hasPositiveTrialInfo(value[key])) return true
+    }
+    return false
+  }
+
   const verifyMusicUrlResponse = (response, fallbackType) => {
     if (typeof response == 'string') {
       if (!response || response.length > 4096 || !/^https?:/.test(response)) throw new Error('failed')
@@ -186,6 +234,10 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
       }
     }
     if (!response || typeof response != 'object') throw new Error('failed')
+    const nestedData = isPlainObject(response.data) ? response.data : null
+    if (hasExplicitTrialSignal(response) || (nestedData && hasExplicitTrialSignal(nestedData))) {
+      throw TRIAL_AUDIO_REJECTED
+    }
     const payload = (typeof response.url != 'string' && response.data && typeof response.data == 'object')
       ? response.data
       : response
@@ -223,9 +275,13 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
   let isInitedApi = false
   let isShowedUpdateAlert = false
 
-  const failRequest = requestKey => {
+  const failRequest = (requestKey, trialRejected = false) => {
     if (!activeOwners.has(requestKey)) return
-    nativeCall(NATIVE_EVENTS_NAMES.response, { requestKey, status: false, errorMessage: '洛雪音源解析失败' })
+    nativeCall(NATIVE_EVENTS_NAMES.response, {
+      requestKey,
+      status: false,
+      errorMessage: trialRejected ? TRIAL_AUDIO_ERROR_MESSAGE : '洛雪音源解析失败',
+    })
   }
   const handleCallbackResult = (result) => {
     if (result == null || typeof result.then !== 'function') return
@@ -379,7 +435,7 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
             break
         }
         nativeCall(NATIVE_EVENTS_NAMES.response, { requestKey, status: true, result })
-      }).catch(() => failRequest(requestKey))
+      }).catch(error => failRequest(requestKey, error === TRIAL_AUDIO_REJECTED))
     } catch {
       failRequest(requestKey)
     }

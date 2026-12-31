@@ -5,6 +5,7 @@ import com.dd3boh.outertune.source.kugou.KugouConcept
 import com.dd3boh.outertune.source.lx.LxMetadataClient
 import com.dd3boh.outertune.source.lx.LxSourceRuntime
 import com.dd3boh.outertune.source.lx.LxSourceItem
+import com.dd3boh.outertune.source.lx.LxTrialAudioException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -65,6 +66,7 @@ object SourceResolver {
             throw PlaybackUrlResolutionException(
                 timedOut = false,
                 unsupportedSource = error.isUnsupportedScriptSource(),
+                trialAudio = generateSequence<Throwable>(error) { it.cause }.any { it is LxTrialAudioException },
             )
         } ?: throw PlaybackUrlResolutionException(timedOut = true)
         // 只验证协议和主机，实际使用原地址（包括签名参数）。
@@ -94,4 +96,5 @@ internal class ServerPlaybackResolutionException(val reason: String) : IOExcepti
 internal class PlaybackUrlResolutionException(
     val timedOut: Boolean,
     val unsupportedSource: Boolean = false,
+    val trialAudio: Boolean = false,
 ) : IOException()

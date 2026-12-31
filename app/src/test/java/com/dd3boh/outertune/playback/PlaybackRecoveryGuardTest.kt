@@ -9,6 +9,31 @@ class PlaybackRecoveryGuardTest {
     private val first = Target(1, "tx_song")
 
     @Test
+    fun `an automatic transition before deferred validation retargets ownership without reviving old callbacks`() {
+        val guard = PlaybackRecoveryGuard<Target>()
+        val beforeTransition = guard.begin(first, 100L)
+        val next = Target(2, "wy_next")
+        val afterTransition = guard.begin(next, 101L)
+        assertFalse(guard.canApply(beforeTransition, first, true, false, 102L))
+        assertTrue(guard.canApply(afterTransition, next, true, false, 102L))
+        guard.invalidate()
+        assertFalse(guard.canApply(afterTransition, next, true, false, 103L))
+    }
+
+    @Test
+    fun `deferred incomplete audio handling owns the observed automatic transition only`() {
+        val guard = PlaybackRecoveryGuard<Target>()
+        val observedNext = Target(2, "wy_next")
+        val token = guard.begin(observedNext, 6_000L)
+        assertTrue(guard.canApply(token, observedNext, true, false, 6_001L))
+        assertFalse(guard.canApply(token, first, true, false, 6_001L))
+        assertFalse(guard.canApply(token, Target(3, observedNext.mediaId), true, false, 6_001L))
+        // 暂停或手动 seek 后，即使回到同一窗口，上一批事件也不能抢回播放。
+        guard.invalidate()
+        assertFalse(guard.canApply(token, observedNext, true, false, 6_002L))
+    }
+
+    @Test
     fun `pause or radio selection prevents applying a completed lookup`() {
         val guard = PlaybackRecoveryGuard<Target>()
         val token = guard.begin(first, 100)

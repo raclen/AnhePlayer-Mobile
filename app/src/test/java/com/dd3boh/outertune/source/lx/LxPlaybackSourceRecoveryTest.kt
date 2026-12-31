@@ -19,6 +19,39 @@ class LxPlaybackSourceRecoveryTest {
     private val supported = setOf("wy", "kg", "tx", "kw", "qs")
     private val url = "https://example.com/audio.mp3"
 
+    @Test fun `explicit trial rejection exhausts safely before using a complete source`() = runBlocking {
+        val attempts = mutableListOf<Pair<String, String?>>()
+        val client = LxPlaybackSourceRecoveryClient(original, listOf(first, second), { setOf("wy", "kg") },
+            { _, platform -> listOf(candidate(platform)) }, { song, item ->
+                attempts += item.id to song.source
+                if (item == first) throw LxTrialAudioException()
+                url
+            }, { 0L }, 90_000L)
+        assertEquals(second, client.next()?.sourceItem)
+        assertEquals(listOf("a" to "kg", "b" to "wy"), attempts)
+        assertEquals("original parameters", original.sourceData)
+    }
+
+    @Test fun `six second native fragments do not repeat candidates or reset the deadline`() = runBlocking {
+        var clock = 0L
+        val attempts = mutableListOf<Pair<String, String?>>()
+        val client = LxPlaybackSourceRecoveryClient(original, listOf(first, second), { setOf("wy", "kg", "tx") },
+            { _, platform -> listOf(candidate(platform)) }, { song, item ->
+                attempts += item.id to song.source
+                url
+            }, { clock }, 90_000L)
+        assertEquals("kg", client.next()?.song?.source)
+        clock += 6_000L
+        assertEquals(24_000L, client.timeLeftMs)
+        assertEquals("tx", client.next()?.song?.source)
+        clock += 6_000L
+        assertEquals(second, client.next()?.sourceItem)
+        assertEquals(listOf("a" to "kg", "a" to "tx", "b" to "wy"), attempts)
+        clock = 90_000L
+        assertNull(client.next())
+        assertEquals(3, attempts.size)
+    }
+
     @Test fun `current script exhausts every platform before next script tries original`() = runBlocking {
         val attempts = mutableListOf<Pair<String, String?>>()
         val client = LxPlaybackSourceRecoveryClient(original, listOf(first, second), { supported },

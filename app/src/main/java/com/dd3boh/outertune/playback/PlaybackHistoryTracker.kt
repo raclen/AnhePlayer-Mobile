@@ -7,16 +7,35 @@ package com.dd3boh.outertune.playback
 internal class PlaybackHistoryTracker<K : Any>(
     private val maxTrackedSessions: Int = 16,
 ) {
-    data class Session<K : Any>(
+    class Session<K : Any>(
         val key: K,
         val songId: String,
         var recordStartedDispatched: Boolean = false,
-        @Volatile var eventId: Long? = null,
-        @Volatile var playCountIncremented: Boolean = false,
-    )
+        previous: Session<K>? = null,
+    ) {
+        private class Record {
+            @Volatile var eventId: Long? = null
+            @Volatile var playCountIncremented = false
+            var playTimeMs = 0L
+        }
+        private val record: Record = previous?.record ?: Record()
+        var eventId: Long?
+            get() = record.eventId
+            set(value) { record.eventId = value }
+        var playCountIncremented: Boolean
+            get() = record.playCountIncremented
+            set(value) { record.playCountIncremented = value }
+
+        /** 仅在串行历史写入协程调用，换音质前后累计到同一条记录。 */
+        fun addPlayTime(playTimeMs: Long): Long {
+            record.playTimeMs += playTimeMs.coerceAtLeast(0L)
+            return record.playTimeMs
+        }
+    }
 
     private var activeSession: Session<K>? = null
     private val sessionsByKey = LinkedHashMap<K, ArrayDeque<Session<K>>>()
+    private val completedSessions = LinkedHashMap<K, Session<K>>()
     private var totalSessions = 0
 
     /** 切换或重播媒体条目时重置当前活跃会话，同时保留待统计回写的历史会话。 */
@@ -55,15 +74,30 @@ internal class PlaybackHistoryTracker<K : Any>(
                 totalSessions--
                 if (queue.isEmpty()) sessionsByKey.remove(key)
                 if (activeSession === session) activeSession = null
+                completedSessions.remove(key)
+                completedSessions[key] = session
+                while (completedSessions.size > maxTrackedSessions) completedSessions.remove(completedSessions.keys.first())
                 return session
             }
         }
         return null
     }
 
+    /** 只给显式的同曲重载使用，正常切歌和单曲循环仍创建新会话。 */
+    fun sessionForContinuation(key: K): Session<K>? =
+        activeSession?.takeIf { it.key == key } ?: sessionsByKey[key]?.lastOrNull() ?: completedSessions[key]
+
+    fun continueSession(previous: Session<K>?, newKey: K) {
+        if (previous == null) return
+        val continued = Session(newKey, previous.songId, recordStartedDispatched = true, previous = previous)
+        activeSession = continued
+        enqueue(continued)
+    }
+
     fun clear() {
         activeSession = null
         sessionsByKey.clear()
+        completedSessions.clear()
         totalSessions = 0
     }
 

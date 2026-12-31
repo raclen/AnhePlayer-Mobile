@@ -467,6 +467,9 @@ object LxSourceRuntime {
             })
         }
         val result = withTimeout(60_000) { bridge.request(data) }
+        if (result["status"]?.jsonPrimitive?.contentOrNull != "true" &&
+            result["errorMessage"]?.jsonPrimitive?.contentOrNull == LxTrialAudioException.BRIDGE_ERROR
+        ) throw LxTrialAudioException()
         check(result["status"]?.jsonPrimitive?.contentOrNull == "true") {
             result["errorMessage"]?.jsonPrimitive?.contentOrNull ?: "洛雪音源解析失败"
         }

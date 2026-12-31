@@ -317,7 +317,7 @@ fun KugouAccountScreen(
                     Column {
                         KugouPlaybackQualityPreference()
                         Text(
-                            "新偏好在下次起播时生效，不改变当前歌曲的后续音频字节请求。仅选择音质不会提升账号权限；下载请使用歌曲菜单中的「使用洛雪下载」，音质在设置首页单独选择。",
+                            "修改后当前歌曲会从头重新加载，暂停状态保持，无需重启应用。高音质仅返回试听或检测到音频不完整时，会尝试标准音质；选择音质不会提升账号权限。下载请使用歌曲菜单中的「使用洛雪下载」，音质按单曲选择。",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         )

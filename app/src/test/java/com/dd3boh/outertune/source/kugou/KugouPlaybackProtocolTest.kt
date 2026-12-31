@@ -6,9 +6,32 @@ import org.junit.Test
 import java.io.IOException
 
 class KugouPlaybackProtocolTest {
+    @Test fun renewedSessionRequiresFreshUrlsInsteadOfOldBackupCandidates() {
+        val stream = KugouResolvedStream(
+            urls = listOf("https://audio.example.test/main", "https://audio.example.test/backup"),
+            expiresAt = Long.MAX_VALUE,
+            access = KugouPlaybackAccess.UNKNOWN,
+            sessionVersion = 7L,
+        )
+        assertEquals(1, KugouPlaybackProtocol.nextCandidateForRetry(stream, 0, 7L))
+        assertNull(KugouPlaybackProtocol.nextCandidateForRetry(stream, 1, 7L))
+        assertNull(KugouPlaybackProtocol.nextCandidateForRetry(stream, 0, 8L))
+    }
+
     private val hash = "abcdef0123456789abcdef0123456789"
     private val otherHash = "0123456789abcdef0123456789abcdef"
     private fun body(raw: String) = kugouJson.parseToJsonElement(raw) as JsonObject
+
+    @Test fun qualityFallbackPolicy() {
+        assertTrue(KugouPlaybackProtocol.shouldTryStandardForPreview("320k", KugouPlaybackAccess.PREVIEW))
+        assertTrue(KugouPlaybackProtocol.shouldTryStandardForPreview("flac", KugouPlaybackAccess.PREVIEW))
+        assertFalse(KugouPlaybackProtocol.shouldTryStandardForPreview("128k", KugouPlaybackAccess.PREVIEW))
+        assertFalse(KugouPlaybackProtocol.shouldTryStandardForPreview("320k", KugouPlaybackAccess.UNKNOWN))
+        assertFalse(KugouPlaybackProtocol.shouldTryStandardForPreview("320k", KugouPlaybackAccess.FULL))
+        assertEquals(KugouPlaybackProtocol.IncompleteAction.RETRY_STANDARD, KugouPlaybackProtocol.incompleteAction("320k"))
+        assertEquals(KugouPlaybackProtocol.IncompleteAction.RETRY_STANDARD, KugouPlaybackProtocol.incompleteAction("flac"))
+        assertEquals(KugouPlaybackProtocol.IncompleteAction.REPORT, KugouPlaybackProtocol.incompleteAction("128k"))
+    }
 
     @Test fun `playback quality maps to tracker values without changing song or account identity`() {
         val session = KugouSession(guid = "test-device", userId = "test-user", token = "test-token")
@@ -35,11 +58,11 @@ class KugouPlaybackProtocolTest {
         assertEquals(listOf("128k", "320k", "flac"), KugouPlaybackProtocol.supportedQualities)
     }
 
-    @Test fun `quality changes apply at start but never mix later byte ranges`() {
-        assertEquals("flac", KugouPlaybackProtocol.qualityForLoad("flac", "128k", 0))
-        assertEquals("128k", KugouPlaybackProtocol.qualityForLoad("flac", "128k", 1024))
-        assertEquals("flac", KugouPlaybackProtocol.qualityForLoad("flac", null, 1024))
-        assertEquals("320k", KugouPlaybackProtocol.qualityForLoad("128k", "320k", 1))
+    @Test fun `quality changes require a new route and never mix the active file`() {
+        assertEquals("128k", KugouPlaybackProtocol.qualityForLoad("flac", "128k"))
+        assertEquals("flac", KugouPlaybackProtocol.qualityForLoad("flac", null))
+        assertEquals("128k", KugouPlaybackProtocol.qualityForLoad("128k", null))
+        assertEquals("320k", KugouPlaybackProtocol.qualityForLoad("128k", "320k"))
     }
 
     @Test fun `http only audio responses are playable without changing signed urls`() {

@@ -12,6 +12,50 @@ class PlaybackHistoryTrackerTest {
     private data class Target(val windowUid: Int, val mediaId: String)
 
     @Test
+    fun qualityReloadSharesEventAndAccumulatesBothNativePeriods() {
+        val tracker = PlaybackHistoryTracker<Target>()
+        val oldTarget = Target(1, "song_a")
+        val newTarget = Target(2, "song_a")
+        val previous = tracker.claimStartRecord(oldTarget, oldTarget.mediaId)!!
+        val saved = tracker.sessionForContinuation(oldTarget)
+        tracker.onTransition(newTarget, resetCurrentSession = false)
+        tracker.continueSession(saved, newTarget)
+        assertNull(tracker.claimStartRecord(newTarget, newTarget.mediaId))
+        // 模拟旧加载统计/首次异步入库晚于新窗口的建立。
+        previous.eventId = 42L
+        val oldStats = tracker.consumeForStats(oldTarget, oldTarget.mediaId)!!
+        assertEquals(60_000L, oldStats.addPlayTime(60_000L))
+        oldStats.playCountIncremented = true
+        val newStats = tracker.consumeForStats(newTarget, newTarget.mediaId)!!
+        assertEquals(42L, newStats.eventId)
+        assertEquals(true, newStats.playCountIncremented)
+        assertEquals(180_000L, newStats.addPlayTime(120_000L))
+    }
+
+    @Test
+    fun naturalEndBeforeDeferredQualityRetryStillReusesSameRecord() {
+        val tracker = PlaybackHistoryTracker<Target>()
+        val oldTarget = Target(1, "song_a")
+        val newTarget = Target(2, "song_a")
+        val previous = tracker.claimStartRecord(oldTarget, oldTarget.mediaId)!!
+        previous.eventId = 7L
+        tracker.consumeForStats(oldTarget, oldTarget.mediaId)
+        tracker.continueSession(tracker.sessionForContinuation(oldTarget), newTarget)
+        assertNull(tracker.claimStartRecord(newTarget, newTarget.mediaId))
+        assertEquals(7L, tracker.consumeForStats(newTarget, newTarget.mediaId)?.eventId)
+    }
+
+    @Test
+    fun missingContinuationDoesNotSuppressARealNewPlayback() {
+        val tracker = PlaybackHistoryTracker<Target>()
+        val target = Target(1, "song_a")
+        tracker.continueSession(tracker.sessionForContinuation(target), target)
+        assertNotNull(tracker.claimStartRecord(target, target.mediaId))
+        tracker.clear()
+        assertNull(tracker.sessionForContinuation(target))
+    }
+
+    @Test
     fun `pause and resume in same window does not claim duplicate start record`() {
         val tracker = PlaybackHistoryTracker<Target>()
         val target = Target(1, "song_a")

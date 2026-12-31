@@ -10,6 +10,17 @@ import org.junit.Test
 
 /** 仅验证服务状态归属与事件，不包含 UI 测试或 UI 脚手架。 */
 class PlaybackPathTrackerTest {
+    @Test fun `incomplete audio replaces playing status without losing the failed platform`() {
+        val tracker = tracker()
+        tracker.step(first, PlaybackPlatform.NETEASE, PlaybackPathStatus.PLAYING)
+        tracker.step(first, PlaybackPlatform.NETEASE, PlaybackPathStatus.FAILED, PlaybackPathFailure.INCOMPLETE)
+        assertNull(tracker.state.value.currentPlatform)
+        assertEquals(listOf(PlaybackPathFailure.INCOMPLETE), tracker.state.value.steps.single().failures)
+        tracker.step(first, PlaybackPlatform.KUGOU, PlaybackPathStatus.LOADING)
+        tracker.step(first, PlaybackPlatform.KUGOU, PlaybackPathStatus.PLAYING)
+        assertEquals(first.mediaId, tracker.state.value.mediaId)
+        assertEquals(listOf(PlaybackPathFailure.INCOMPLETE), tracker.state.value.steps.first().failures)
+    }
     @Test fun `same platform in separate scripts has separate failures and success`() {
         val tracker = tracker()
         tracker.step(first, PlaybackPlatform.QQ, PlaybackPathStatus.FAILED, PlaybackPathFailure.RESOLVE, "a", "音源 1")

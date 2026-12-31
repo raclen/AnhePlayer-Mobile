@@ -17,8 +17,34 @@ internal object KugouPlaybackProtocol {
 
     fun normalizeQuality(quality: String): String = quality.takeIf { it in supportedQualities } ?: DEFAULT_QUALITY
 
-    fun qualityForLoad(preferred: String, previous: String?, byteOffset: Long): String =
-        normalizeQuality(if (byteOffset > 0 && previous != null) previous else preferred)
+    // 同一原生加载窗口的续址、从头 Range 重试和拖动都固定档位；切换音质必须先重建窗口。
+    fun qualityForLoad(preferred: String, previous: String?): String = normalizeQuality(previous ?: preferred)
+
+    fun shouldTryStandardForPreview(quality: String, access: KugouPlaybackAccess): Boolean =
+        quality != DEFAULT_QUALITY && access == KugouPlaybackAccess.PREVIEW
+
+    data class Selection(val stream: KugouResolvedStream, val quality: String)
+
+    /** 只对新文件降档；UNKNOWN 仍需实播证据，不能当作完整权限或试听权限。 */
+    suspend fun resolveWithFallback(
+        quality: String,
+        canChangeQuality: Boolean,
+        resolve: suspend (String) -> KugouResolvedStream,
+    ): Selection {
+        val original = resolve(quality)
+        return if (canChangeQuality && shouldTryStandardForPreview(quality, original.access)) {
+            Selection(resolve(DEFAULT_QUALITY), DEFAULT_QUALITY)
+        } else Selection(original, quality)
+    }
+
+    fun incompleteAction(quality: String): IncompleteAction =
+        if (quality == DEFAULT_QUALITY) IncompleteAction.REPORT else IncompleteAction.RETRY_STANDARD
+
+    enum class IncompleteAction { RETRY_STANDARD, REPORT }
+
+    /** 同账号续期后可重新取流，但旧会话签发的备用地址不能再复用。 */
+    fun nextCandidateForRetry(stream: KugouResolvedStream, candidate: Int, sessionVersion: Long): Int? =
+        (candidate + 1).takeIf { stream.sessionVersion == sessionVersion && it in stream.urls.indices }
 
     fun query(info: JsonObject, session: KugouSession, quality: String = DEFAULT_QUALITY): Map<String, String> {
         val hash = info.text("hash").lowercase(Locale.ROOT)
