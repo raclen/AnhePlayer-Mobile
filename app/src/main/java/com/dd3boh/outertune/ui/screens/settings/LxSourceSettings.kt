@@ -75,7 +75,7 @@ import com.dd3boh.outertune.ui.dialog.LxSourceUpdateDialog
 import com.dd3boh.outertune.ui.dialog.LxSourceUpdatePrompt
 import com.dd3boh.outertune.ui.dialog.TextFieldDialog
 import com.dd3boh.outertune.ui.utils.backToMain
-import com.dd3boh.outertune.ui.utils.rememberSafeDocumentPicker
+import com.dd3boh.outertune.ui.utils.rememberLxScriptPicker
 import com.dd3boh.outertune.utils.dataStore
 import com.dd3boh.outertune.utils.rememberPreference
 import androidx.datastore.preferences.core.edit
@@ -105,7 +105,6 @@ fun LxSourceSettings(
     var isDownloading by remember { mutableStateOf(false) }
     val updateAlerts by LxSourceRuntime.updateAlerts.collectAsState()
     var inspectingUpdateAlert by remember { mutableStateOf<LxUpdateAlert?>(null) }
-    var replacingTargetSource by remember { mutableStateOf<LxSourceItem?>(null) }
 
     val updateCheckSession = remember { Any() }
     DisposableEffect(updateCheckSession) {
@@ -212,44 +211,29 @@ fun LxSourceSettings(
         }
     }
 
-    val replaceLauncher = rememberSafeDocumentPicker { uri ->
-        val target = replacingTargetSource
-        replacingTargetSource = null
-        if (uri != null && target != null) {
-            coroutineScope.launch {
-                val script = runCatching {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                }.getOrNull()
-                if (script.isNullOrBlank()) {
-                    snackbarHostState.showSnackbar("无法读取所选脚本文件")
-                    return@launch
-                }
-                LxSourceRuntime.replaceSourceFromScript(
-                    targetSourceId = target.id,
-                    newScript = script,
-                    hintUrlOrName = uri.lastPathSegment.orEmpty(),
-                ).onSuccess { updated ->
-                    snackbarHostState.showSnackbar("「${updated.name}」已替换为新版本")
-                }.onFailure { err ->
-                    snackbarHostState.showSnackbar("替换失败：${err.message ?: "未知错误"}")
-                }
-            }
-        }
+    fun showImportMessage(message: String) {
+        coroutineScope.launch { snackbarHostState.showSnackbar(message) }
     }
 
-    val launcher = rememberSafeDocumentPicker { uri ->
-        if (uri != null) {
-            val script = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            if (!script.isNullOrBlank()) {
-                val resolvedName = LxSourceNameResolver.resolve(script, uri.lastPathSegment.orEmpty())
-                val meta = LxSourceNameResolver.parseMeta(script)
-                val newItem = LxSourceItem(
+    val scriptPicker = rememberLxScriptPicker(onError = ::showImportMessage) { targetId, script, hint ->
+        if (targetId == null) {
+            addOrUpdateSource(
+                LxSourceItem(
                     id = UUID.randomUUID().toString(),
-                    name = resolvedName,
+                    name = LxSourceNameResolver.resolve(script, hint),
                     script = script,
-                    version = meta.version,
-                )
-                addOrUpdateSource(newItem)
+                    version = LxSourceNameResolver.parseMeta(script).version,
+                ),
+            )
+        } else {
+            LxSourceRuntime.replaceSourceFromScript(
+                targetSourceId = targetId,
+                newScript = script,
+                hintUrlOrName = hint,
+            ).onSuccess { updated ->
+                showImportMessage("「${updated.name}」已替换为新版本")
+            }.onFailure { err ->
+                showImportMessage("替换失败：${err.message ?: "未知错误"}")
             }
         }
     }
@@ -271,12 +255,14 @@ fun LxSourceSettings(
                 title = { Text("导入本地音源脚本") },
                 description = "选择本地 .js 脚本，名称将自动与检测页面保持一致",
                 icon = { Icon(Icons.Rounded.AudioFile, null) },
-                onClick = { launcher.launch(arrayOf("application/javascript", "text/javascript", "text/plain", "*/*")) },
+                isEnabled = !scriptPicker.busy,
+                onClick = { scriptPicker.launch(null) },
             )
             PreferenceEntry(
                 title = { Text("从在线链接导入") },
                 description = if (isDownloading) "正在下载音源脚本…" else "粘贴指向 .js 音源脚本的 http/https 链接",
                 icon = { Icon(Icons.Rounded.Link, null) },
+                isEnabled = !scriptPicker.busy,
                 onClick = { if (!isDownloading) showUrlDialog = true },
             )
         }
@@ -356,6 +342,7 @@ fun LxSourceSettings(
 
                         updateAlerts[item.id]?.let { alert ->
                             IconButton(
+                                enabled = !scriptPicker.busy,
                                 onClick = {
                                     LxSourceRuntime.dismissUpdatePrompt(alert.sourceId)
                                     inspectingUpdateAlert = alert
@@ -371,12 +358,8 @@ fun LxSourceSettings(
                         }
 
                         IconButton(
-                            onClick = {
-                                replacingTargetSource = item
-                                if (!replaceLauncher.launch(arrayOf("application/javascript", "text/javascript", "text/plain", "*/*"))) {
-                                    replacingTargetSource = null
-                                }
-                            },
+                            enabled = !scriptPicker.busy,
+                            onClick = { scriptPicker.launch(item.id) },
                         ) {
                             Icon(
                                 Icons.Rounded.UploadFile,
@@ -469,7 +452,7 @@ fun LxSourceSettings(
 
     // 弹框在页面内稳定挂载，不依赖 Activity 主窗口焦点或前后台切换。
     LxSourceUpdatePrompt(
-        canShow = inspectingUpdateAlert == null && !showUrlDialog && !isDownloading && replacingTargetSource == null,
+        canShow = inspectingUpdateAlert == null && !showUrlDialog && !isDownloading && !scriptPicker.busy,
     )
 
     inspectingUpdateAlert?.let { alert ->

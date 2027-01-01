@@ -34,6 +34,21 @@ class SearchPlatformTest {
     }
 
     @Test
+    fun `search route source takes precedence over remembered source`() {
+        assertEquals(SearchPlatform.NETEASE, SearchPlatform.resolveInitial("wy", "kg"))
+    }
+
+    @Test
+    fun `remembered search source is used when route source is absent`() {
+        assertEquals(SearchPlatform.NETEASE, SearchPlatform.resolveInitial(null, "wy"))
+    }
+
+    @Test
+    fun `search source falls back to first platform when saved values are unavailable`() {
+        assertEquals(SearchPlatform.KUGOU, SearchPlatform.resolveInitial("removed", "also-removed"))
+    }
+
+    @Test
     fun `unconfigured servers do not add a search platform`() {
         val platforms = SearchPlatform.entries(emptyList())
 

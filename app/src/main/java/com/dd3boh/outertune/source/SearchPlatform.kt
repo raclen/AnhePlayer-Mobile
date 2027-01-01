@@ -43,6 +43,15 @@ data class SearchPlatform(
         fun entries(servers: List<SubsonicServerAccount>): List<SearchPlatform> =
             lxPlatforms + servers.map(::musicServer)
 
+        fun resolveInitial(
+            routeId: String?,
+            preferredId: String?,
+            servers: List<SubsonicServerAccount> = emptyList(),
+        ): SearchPlatform? =
+            fromId(routeId, servers)
+                ?: fromId(preferredId, servers)
+                ?: entries(servers).firstOrNull()
+
         fun fromId(id: String?, servers: List<SubsonicServerAccount> = emptyList()): SearchPlatform? =
             id?.takeIf(String::isNotBlank)?.let { value ->
                 when {

@@ -33,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -51,10 +52,8 @@ import com.dd3boh.outertune.source.lx.LxSourceSelection
 import com.dd3boh.outertune.source.lx.LxUpdateAlert
 import com.dd3boh.outertune.ui.theme.AppShapes
 import com.dd3boh.outertune.ui.theme.AppStyle
-import com.dd3boh.outertune.ui.utils.rememberSafeDocumentPicker
-import kotlinx.coroutines.Dispatchers
+import com.dd3boh.outertune.ui.utils.rememberLxScriptPicker
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 @Composable
 fun LxSourceUpdatePrompt(canShow: Boolean) {
@@ -80,7 +79,6 @@ fun LxSourceUpdateDialog(
     val snackbarHostState = LocalSnackbarHostState.current
     val coroutineScope = rememberCoroutineScope()
 
-    var replacing by remember(alert.sourceId, alert.fingerprint) { mutableStateOf(false) }
     var errorMessage by remember(alert.sourceId, alert.fingerprint) { mutableStateOf<String?>(null) }
     var dismissChecked by remember(alert.sourceId, alert.fingerprint) { mutableStateOf(false) }
 
@@ -92,40 +90,27 @@ fun LxSourceUpdateDialog(
         LxSourceSelection.validateExternalUpdateUrl(alert.updateUrl)
     }
 
-    val replaceLauncher = rememberSafeDocumentPicker { uri ->
-        if (uri == null) return@rememberSafeDocumentPicker
-        coroutineScope.launch {
-            replacing = true
-            errorMessage = null
-            val scriptResult = withContext(Dispatchers.IO) {
-                runCatching {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                        ?: error("无法读取所选脚本文件")
-                }
+    val scriptPicker = key(alert.sourceId, alert.fingerprint) {
+        rememberLxScriptPicker(onError = { errorMessage = it }) { targetId, script, hint ->
+            if (targetId != alert.sourceId) return@rememberLxScriptPicker
+            LxSourceRuntime.replaceSourceFromScript(
+                targetSourceId = targetId,
+                newScript = script,
+                hintUrlOrName = hint,
+            ).onSuccess { updated ->
+                val verText = updated.version?.takeIf { it.isNotBlank() }
+                    ?.let { " v${it.removePrefix("v").removePrefix("V")}" }
+                    .orEmpty()
+                onDismiss()
+                snackbarHostState.showSnackbar("「${updated.name}」已替换为新版本$verText")
+            }.onFailure { err ->
+                errorMessage = err.message ?: "替换失败，请检查所选脚本是否有效"
             }
-            scriptResult.fold(
-                onSuccess = { script ->
-                    LxSourceRuntime.replaceSourceFromScript(
-                        targetSourceId = alert.sourceId,
-                        newScript = script,
-                        hintUrlOrName = uri.lastPathSegment.orEmpty(),
-                    ).onSuccess { updated ->
-                        val verText = updated.version?.takeIf { it.isNotBlank() }
-                            ?.let { " v${it.removePrefix("v").removePrefix("V")}" }
-                            .orEmpty()
-                        onDismiss()
-                        snackbarHostState.showSnackbar("「${updated.name}」已替换为新版本$verText")
-                    }.onFailure { err ->
-                        errorMessage = err.message ?: "替换失败，请检查所选脚本是否有效"
-                    }
-                },
-                onFailure = { err ->
-                    errorMessage = err.message ?: "无法读取所选脚本文件"
-                },
-            )
-            replacing = false
         }
     }
+    // 避免弹窗叠放，特别是重建后更新提示可能盖住重选按钮。
+    if (scriptPicker.showingRetry) return
+    val replacing = scriptPicker.busy
 
     AlertDialog(
         modifier = Modifier.standardDialogModifier(),
@@ -292,7 +277,8 @@ fun LxSourceUpdateDialog(
             TextButton(
                 enabled = !replacing,
                 onClick = {
-                    replaceLauncher.launch(arrayOf("application/javascript", "text/javascript", "text/plain", "*/*"))
+                    errorMessage = null
+                    scriptPicker.launch(alert.sourceId)
                 },
             ) {
                 if (replacing) {

@@ -212,6 +212,7 @@ val LibraryViewTypeKey = stringPreferencesKey("libraryViewType")
 val PlaylistEditLockKey = booleanPreferencesKey("playlistEditLock")
 
 val SearchSourceKey = stringPreferencesKey("searchSource")
+val ToplistSourceKey = stringPreferencesKey("toplistSource")
 val RecommendTagHistoryKey = stringPreferencesKey("recommendTagHistory")
 val OnlinePlaylistFavoritesKey = stringPreferencesKey("onlinePlaylistFavorites")
 

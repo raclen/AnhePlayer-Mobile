@@ -49,6 +49,7 @@ import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import com.dd3boh.outertune.LocalDatabase
 import com.dd3boh.outertune.constants.PauseSearchHistoryKey
+import com.dd3boh.outertune.constants.SearchSourceKey
 import com.dd3boh.outertune.db.entities.SearchHistory
 import com.dd3boh.outertune.source.SearchPlatform
 import com.dd3boh.outertune.source.subsonic.SubsonicServerStore
@@ -60,6 +61,7 @@ import com.dd3boh.outertune.ui.utils.songSearchRoute
 import com.dd3boh.outertune.viewmodels.OnlineSearchType
 import com.dd3boh.outertune.utils.dataStore
 import com.dd3boh.outertune.utils.get
+import com.dd3boh.outertune.utils.rememberPreference
 
 /** 全局搜索统一页面：输入、历史与结果共用一条导航栈。 */
 @Composable
@@ -77,11 +79,14 @@ fun SearchScreen(navController: NavController, entry: NavBackStackEntry) {
     val serverStore = remember(context) { SubsonicServerStore.get(context) }
     val servers by serverStore.servers.collectAsState()
     val platforms = remember(servers) { SearchPlatform.entries(servers) }
+    val (preferredPlatformId, setPreferredPlatformId) = rememberPreference(
+        SearchSourceKey,
+        SearchPlatform.KUGOU.platformId,
+    )
     var query by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(routeQuery)) }
     var platformId by rememberSaveable(routeSource) {
         mutableStateOf(
-            SearchPlatform.fromId(routeSource, servers)?.platformId
-                ?: platforms.firstOrNull()?.platformId
+            SearchPlatform.resolveInitial(routeSource, preferredPlatformId, servers)?.platformId
                 ?: SearchPlatform.KUWO.platformId,
         )
     }
@@ -112,6 +117,7 @@ fun SearchScreen(navController: NavController, entry: NavBackStackEntry) {
         val keyword = value.trim()
         if (keyword.isEmpty()) return
         focusManager.clearFocus()
+        setPreferredPlatformId(platform.platformId)
         navController.navigate(songSearchRoute(keyword, platform.platformId, searchType = searchType.routeValue)) {
             popUpTo("search") { inclusive = false }
             launchSingleTop = true
@@ -146,6 +152,7 @@ fun SearchScreen(navController: NavController, entry: NavBackStackEntry) {
                     searchType = searchType,
                     onSelectPlatform = {
                         platformId = it.platformId
+                        setPreferredPlatformId(it.platformId)
                         if (!searchType.supportedBy(it)) {
                             searchType = OnlineSearchType.SONGS
                         }
@@ -166,7 +173,10 @@ fun SearchScreen(navController: NavController, entry: NavBackStackEntry) {
                     navController,
                     platforms = platforms,
                     onTypeChange = { searchType = it },
-                    onSourceChange = { platformId = it.platformId },
+                    onSourceChange = {
+                        platformId = it.platformId
+                        setPreferredPlatformId(it.platformId)
+                    },
                 )
             }
         }
