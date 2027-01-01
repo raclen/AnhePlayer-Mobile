@@ -260,7 +260,7 @@ fun LxSourceSettings(
             )
             PreferenceEntry(
                 title = { Text("从在线链接导入") },
-                description = if (isDownloading) "正在下载音源脚本…" else "粘贴指向 .js 音源脚本的 http/https 链接",
+                description = if (isDownloading) "正在下载音源脚本…" else "粘贴直接返回音源脚本的 http/https 链接，无需 .js 后缀",
                 icon = { Icon(Icons.Rounded.Link, null) },
                 isEnabled = !scriptPicker.busy,
                 onClick = { if (!isDownloading) showUrlDialog = true },
@@ -423,7 +423,7 @@ fun LxSourceSettings(
         TextFieldDialog(
             icon = { Icon(Icons.Rounded.Link, null) },
             title = { Text("从在线链接导入") },
-            placeholder = { Text("https://example.com/lx-source.js") },
+            placeholder = { Text("https://m-api.ceseet.me/script") },
             keyboardType = KeyboardType.Uri,
             isInputValid = { it.isNotBlank() },
             onDone = { url ->

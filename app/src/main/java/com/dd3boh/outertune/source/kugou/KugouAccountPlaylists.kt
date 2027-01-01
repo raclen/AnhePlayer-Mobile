@@ -1,6 +1,5 @@
 package com.dd3boh.outertune.source.kugou
 
-import com.dd3boh.outertune.models.MediaMetadata
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -194,16 +193,20 @@ internal object KugouAccountPlaylistProtocol {
             rows.map { it.text("listid", "list_id", "id") })
     }
 
-    fun songs(body: JsonObject): KugouAccountPage<MediaMetadata> {
+    fun songs(body: JsonObject): KugouAccountTrackPage {
         val data = data(body, *songRowKeys)
         val total = total(data, "count", "total", "total_count")
             ?: (data as? JsonObject)?.get("list_info")?.let { total(it, "count", "total", "total_count") }
         val rows = songRows(data, total)
         // 空对象视为损坏响应；有业务字段但缺少有效音频 hash 的失效/本地占位条目安全跳过，避免炸掉整页。
         if (rows.any { it.isEmpty() }) invalid()
-        val songs = rows.mapNotNull(KugouParser::song)
+        val songs = rows.mapNotNull { row ->
+            val song = KugouParser.song(row) ?: return@mapNotNull null
+            // 位置属于歌单中的这一次出现，不写入歌曲元数据；同一首歌可有多个位置。
+            KugouAccountTrack(song, row.text("sort").trim().toLongOrNull()?.takeIf { it >= 0 })
+        }
         return page(songs, rows, total,
-            rows.mapIndexed { index, row -> "${row.text("fileid")}:${KugouParser.songHash(row) ?: "row-$index"}" })
+            rows.mapIndexed { index, row -> "${row.text("fileid")}:${row.text("sort")}:${KugouParser.songHash(row) ?: "row-$index"}" })
     }
 
     private fun data(body: JsonObject, vararg rowKeys: String): JsonElement {

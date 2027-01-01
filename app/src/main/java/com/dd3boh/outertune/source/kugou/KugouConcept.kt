@@ -527,7 +527,7 @@ object KugouConcept {
         throw IOException("当前账号列表中没有此歌单，请返回列表刷新")
     }
 
-    suspend fun getAccountPlaylistSongs(accountScope: String, listId: String, page: Int = 1): KugouAccountPage<MediaMetadata> {
+    internal suspend fun getAccountPlaylistSongs(accountScope: String, listId: String, page: Int = 1): KugouAccountTrackPage {
         // 先核对本人账号列表确认歌单归属，逐页只读取当前会话内已确认的账号歌单。
         val playlist = getAccountPlaylist(accountScope, listId)
         val current = accountSnapshot(accountScope)
@@ -555,7 +555,7 @@ object KugouConcept {
         playlist: KugouAccountPlaylist,
         current: KugouSession,
         page: Int,
-    ): KugouAccountPage<MediaMetadata> {
+    ): KugouAccountTrackPage {
         val sources = buildList {
             if (playlist.isCollected) {
                 add(AccountSongsSource(playlist.globalId.takeIf(String::isNotBlank)))
@@ -568,8 +568,8 @@ object KugouConcept {
         val ordered = if (page <= 1) sources
         else listOf(sources.firstOrNull { it.key == resolved } ?: sources.first())
         // 整页都是失效条目时页长仍有效，先留作兜底，继续尝试其他来源能否解析出歌曲。
-        var partial: KugouAccountPage<MediaMetadata>? = null
-        var empty: KugouAccountPage<MediaMetadata>? = null
+        var partial: KugouAccountTrackPage? = null
+        var empty: KugouAccountTrackPage? = null
         var failure: Exception? = null
         ordered.forEach { source ->
             val result = try {
@@ -619,7 +619,7 @@ object KugouConcept {
 
     suspend fun getAllAccountPlaylistSongs(accountScope: String, listId: String): List<MediaMetadata> {
         var pagination = KugouAccountPagination()
-        val songs = mutableListOf<MediaMetadata>()
+        val songs = mutableListOf<KugouAccountTrack>()
         while (pagination.hasMore) {
             currentCoroutineContext().ensureActive()
             val result = getAccountPlaylistSongs(accountScope, listId, pagination.requireNextPage())
@@ -627,7 +627,7 @@ object KugouConcept {
             songs.addAll(result.items)
         }
         checkAccountScope(accountScope)
-        return songs
+        return songs.inPlaylistOrder()
     }
 
     suspend fun loadHome(mode: KugouRadioMode = KugouRadioMode.HEART): KugouHomeData = coroutineScope {

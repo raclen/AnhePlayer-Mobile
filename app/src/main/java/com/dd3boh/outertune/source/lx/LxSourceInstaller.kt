@@ -4,19 +4,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.ResponseBody
+import java.io.ByteArrayOutputStream
 import java.net.URI
-import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 
 /**
  * 洛雪音源在线导入：校验链接、下载脚本内容并解析显示名称。
  *
- * 只接受指向 `.js` 的 http/https 链接，避免把任意网页内容当成脚本保存。
+ * 允许指向无扩展名脚本端点的 http/https 链接，并拒绝常见 HTML 页面响应。
  */
 object LxSourceInstaller {
     private const val MAX_SCRIPT_BYTES = 2L * 1024 * 1024
-    private const val FALLBACK_NAME = "洛雪自定义音源"
-
     private val httpClient = OkHttpClient()
 
     data class ImportedScript(
@@ -28,12 +27,7 @@ object LxSourceInstaller {
 
     suspend fun download(url: String): Result<ImportedScript> = withContext(Dispatchers.IO) {
         runCatching {
-            val trimmed = url.trim()
-            val uri = runCatching { URI(trimmed) }
-                .getOrElse { error("链接格式不正确") }
-            val scheme = uri.scheme?.lowercase()
-            check(scheme == "http" || scheme == "https") { "只支持 http/https 链接" }
-            check(uri.path.orEmpty().endsWith(".js", ignoreCase = true)) { "链接需要指向 .js 音源脚本" }
+            val trimmed = validateDownloadUrl(url)
 
             val request = Request.Builder().url(trimmed).get().build()
             httpClient.newCall(request).execute().use { response ->
@@ -41,10 +35,11 @@ object LxSourceInstaller {
                 val body = response.body
                 val declaredLength = body.contentLength()
                 check(declaredLength <= MAX_SCRIPT_BYTES) { "音源脚本超过大小限制" }
-                val bytes = body.bytes()
-                check(bytes.size.toLong() <= MAX_SCRIPT_BYTES) { "音源脚本超过大小限制" }
+                val contentType = body.contentType()?.toString()
+                val bytes = readBounded(body)
                 val script = String(bytes, StandardCharsets.UTF_8)
                 check(script.isNotBlank()) { "音源脚本内容为空" }
+                check(!isHtmlResponse(contentType, script)) { "链接返回的是网页，不是音源脚本" }
                 val meta = LxSourceNameResolver.parseMeta(script)
                 val resolvedName = LxSourceNameResolver.resolve(script, trimmed)
                 ImportedScript(
@@ -55,5 +50,39 @@ object LxSourceInstaller {
                 )
             }
         }
+    }
+
+    internal fun validateDownloadUrl(raw: String): String {
+        val trimmed = raw.trim()
+        check(trimmed.isNotEmpty()) { "请输入音源脚本链接" }
+        check(trimmed.none(Char::isWhitespace)) { "链接格式不正确" }
+        val uri = runCatching { URI(trimmed) }.getOrElse { error("链接格式不正确") }
+        val scheme = uri.scheme?.lowercase()
+        check(scheme == "http" || scheme == "https") { "只支持 http/https 链接" }
+        check(!uri.host.isNullOrBlank() && uri.userInfo.isNullOrEmpty()) { "链接格式不正确" }
+        return trimmed
+    }
+
+    internal fun isHtmlResponse(contentType: String?, content: String): Boolean {
+        val mediaType = contentType?.substringBefore(';')?.trim()?.lowercase()
+        if (mediaType == "text/html" || mediaType == "application/xhtml+xml") return true
+
+        val prefix = content.removePrefix("\uFEFF").trimStart().take(256).lowercase()
+        return prefix.startsWith("<!doctype html") || prefix.startsWith("<html") ||
+            prefix.startsWith("<head") || prefix.startsWith("<body")
+    }
+
+    private fun readBounded(body: ResponseBody): ByteArray {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        body.byteStream().use { input ->
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                check(output.size().toLong() + count <= MAX_SCRIPT_BYTES) { "音源脚本超过大小限制" }
+                output.write(buffer, 0, count)
+            }
+        }
+        return output.toByteArray()
     }
 }

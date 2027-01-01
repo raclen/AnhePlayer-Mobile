@@ -4,9 +4,9 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dd3boh.outertune.models.MediaMetadata
-import com.dd3boh.outertune.source.kugou.KugouAccountPagination
 import com.dd3boh.outertune.source.kugou.KugouAccountPlaylist
 import com.dd3boh.outertune.source.kugou.KugouAccountStatus
+import com.dd3boh.outertune.source.kugou.KugouAccountTracks
 import com.dd3boh.outertune.source.kugou.KugouConcept
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -25,7 +25,7 @@ class KugouAccountPlaylistViewModel @Inject constructor(savedStateHandle: SavedS
     private val accountScope = savedStateHandle.get<String>("accountScope").orEmpty()
     private val listId = savedStateHandle.get<String>("listId").orEmpty()
     private val mutableState = MutableStateFlow(KugouAccountPlaylistUiState())
-    val state = mutableState.asStateFlow()
+    internal val state = mutableState.asStateFlow()
     private var pageJob: Job? = null
     private var allJob: Job? = null
     private var generation = 0L
@@ -63,18 +63,14 @@ class KugouAccountPlaylistViewModel @Inject constructor(savedStateHandle: SavedS
         pageJob?.cancel()
         cancelAll()
         val request = ++generation
-        val pagination = if (refresh) KugouAccountPagination() else snapshot.pagination
+        val tracks = if (refresh) KugouAccountTracks() else snapshot.tracks
         mutableState.value = snapshot.copy(loading = true, loadingAll = false, allError = null, error = null, retryRefresh = refresh)
         pageJob = viewModelScope.launch {
             try {
                 val playlist = KugouConcept.getAccountPlaylist(accountScope, listId)
-                val result = KugouConcept.getAccountPlaylistSongs(accountScope, listId, pagination.requireNextPage())
-                val next = pagination.advance(result)
+                val next = tracks.loadMore { page -> KugouConcept.getAccountPlaylistSongs(accountScope, listId, page) }
                 if (request == generation && canPlay()) {
-                    mutableState.value = KugouAccountPlaylistUiState(
-                        playlist = playlist, songs = (if (refresh) emptyList() else snapshot.songs) + result.items,
-                        pagination = next,
-                    )
+                    mutableState.value = KugouAccountPlaylistUiState(playlist = playlist, tracks = next)
                 }
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 if (request == generation && canPlay()) {
@@ -120,14 +116,16 @@ class KugouAccountPlaylistViewModel @Inject constructor(savedStateHandle: SavedS
     }
 }
 
-data class KugouAccountPlaylistUiState(
+internal data class KugouAccountPlaylistUiState(
     val playlist: KugouAccountPlaylist? = null,
-    val songs: List<MediaMetadata> = emptyList(),
-    val pagination: KugouAccountPagination = KugouAccountPagination(),
+    val tracks: KugouAccountTracks = KugouAccountTracks(),
     val loading: Boolean = false,
     val error: String? = null,
     val retryRefresh: Boolean = false,
     val loadingAll: Boolean = false,
     val allError: String? = null,
     val invalidated: Boolean = false,
-)
+) {
+    val songs get() = tracks.songs
+    val pagination get() = tracks.pagination
+}

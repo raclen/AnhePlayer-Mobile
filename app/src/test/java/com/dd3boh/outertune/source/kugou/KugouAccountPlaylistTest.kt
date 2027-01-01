@@ -220,7 +220,7 @@ class KugouAccountPlaylistTest {
         })
         val page = KugouAccountPlaylistProtocol.songs(body)
         assertEquals(41L, page.total)
-        assertEquals(listOf("kgc_$songHash"), page.items.map { it.id })
+        assertEquals(listOf("kgc_$songHash"), page.items.inPlaylistOrder().map { it.id })
     }
 
     @Test fun `valid empty list differs from malformed list and wrong account`() {
@@ -291,8 +291,9 @@ class KugouAccountPlaylistTest {
         })
         val result = KugouAccountPlaylistProtocol.songs(body)
         assertEquals(3, result.items.size)
-        assertEquals(listOf("kgc_$songHash", "kgc_abcdef0123456789abcdef0123456789", "kgc_$songHash"), result.items.map { it.id })
-        result.items.forEach {
+        val ordered = result.items.inPlaylistOrder()
+        assertEquals(listOf("kgc_$songHash", "kgc_abcdef0123456789abcdef0123456789", "kgc_$songHash"), ordered.map { it.id })
+        ordered.forEach {
             assertEquals("kg_concept", it.source)
             assertEquals(180, it.duration)
             assertFalse(it.sourceData.orEmpty().contains(session.userId))
@@ -317,7 +318,7 @@ class KugouAccountPlaylistTest {
             val result = KugouAccountPlaylistProtocol.songs(body)
             assertEquals(2L, result.total)
             assertEquals(2, result.rawCount)
-            assertEquals(listOf("kgc_$songHash", "kgc_$songHash"), result.items.map { it.id })
+            assertEquals(listOf("kgc_$songHash", "kgc_$songHash"), result.items.inPlaylistOrder().map { it.id })
             val empty = response(buildJsonObject { put("count", 0); put(key, buildJsonArray {}) })
             assertTrue(KugouAccountPlaylistProtocol.songs(empty).items.isEmpty())
         }
@@ -351,7 +352,7 @@ class KugouAccountPlaylistTest {
         })
         val page = KugouAccountPlaylistProtocol.songs(mixed)
         assertEquals(3, page.rawCount)
-        assertEquals(listOf("kgc_fedcba9876543210fedcba9876543210", "kgc_$songHash"), page.items.map { it.id })
+        assertEquals(listOf("kgc_fedcba9876543210fedcba9876543210", "kgc_$songHash"), page.items.inPlaylistOrder().map { it.id })
     }
 
     @Test fun `tracks accept absent totals direct arrays and valid aliases after null or non array fields`() {
@@ -364,7 +365,7 @@ class KugouAccountPlaylistTest {
         ).forEach { data ->
             val result = KugouAccountPlaylistProtocol.songs(response(data))
             assertNull(result.total)
-            assertEquals(listOf("kgc_$songHash", "kgc_$songHash"), result.items.map { it.id })
+            assertEquals(listOf("kgc_$songHash", "kgc_$songHash"), result.items.inPlaylistOrder().map { it.id })
         }
         val empty = response(buildJsonObject { put("info", buildJsonArray {}) })
         assertTrue(KugouAccountPlaylistProtocol.songs(empty).items.isEmpty())
