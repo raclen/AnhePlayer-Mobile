@@ -235,11 +235,11 @@ class DownloadUtil @Inject constructor(
         try {
             val now = LocalDateTime.now()
             val discovered = mutableMapOf<String, LocalDateTime>()
-            val existingBeforeScan = database.downloadedOrQueuedSongs().first()
+            val existingBeforeScan = database.downloadedOrQueuedSongs().first().associate { it.id to it.song }
             val availableFiles = localMgr.getAvailableFiles(false)
 
             // 扫描结果为空通常意味着 SAF 临时权限/IO 异常；保留已有记录等待下次扫描。
-            if (!canReconcileDownloadScan(availableFiles.keys, existingBeforeScan.map { it.song.id }.toSet())) {
+            if (!canReconcileDownloadScan(availableFiles.keys, existingBeforeScan.keys)) {
                 restoreDownloadRecords()
                 return
             }
@@ -249,8 +249,11 @@ class DownloadUtil @Inject constructor(
                     // 车机 provider 不一定有可还原的物理路径，保留已扫描到的文档 URI。
                     fileFromUri(context, uri)?.absolutePath ?: uri.toString()
                 }
-                database.registerDownloadSong(mediaId, now, localPath)
-                discovered[mediaId] = now
+                // 重新发现原文件不是一次新下载，避免每次下拉都重写整库并打乱添加时间排序。
+                val previous = existingBeforeScan[mediaId]?.takeIf { it.localPath == localPath }
+                    ?.dateDownload?.takeUnless { it == STATE_DOWNLOADING }
+                if (previous == null) database.registerDownloadSong(mediaId, now, localPath)
+                discovered[mediaId] = previous ?: now
             }
 
             val activeDownloads = downloads.value

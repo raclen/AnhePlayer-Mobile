@@ -251,13 +251,15 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
      * Inserts a song if not found
      * Updates a song information depending on if refreshExisting value
      */
-    suspend fun syncDB(
+    private suspend fun syncDB(
         database: MusicDatabase,
-        newSongs: java.util.ArrayList<SongTempData>,
+        newSongs: List<SongTempData>,
         matchStrength: ScannerMatchCriteria,
         strictFileNames: Boolean,
         strictFilePaths: Boolean,
+        scannedPaths: Set<String>,
         refreshExisting: Boolean = false,
+        repairPaths: Set<String> = emptySet(),
         noDisable: Boolean = false
     ) {
         if (scannerState.value > 0) {
@@ -272,17 +274,15 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
         if (eligibleSongs.size != newSongs.size) {
             Log.i(TAG, "过滤 ${newSongs.size - eligibleSongs.size} 个时长少于 ${MIN_LOCAL_AUDIO_DURATION_SECONDS} 秒的本地音频")
         }
-        // deduplicate
-        val finalSongs = ArrayList<SongTempData>()
-        if (strictFilePaths) {
-            finalSongs.addAll(eligibleSongs)
-        } else {
-            eligibleSongs.forEach { song ->
-                if (finalSongs.none { s -> compareSong(song.song, s.song, matchStrength, strictFileNames) }) {
-                    finalSongs.add(song)
-                }
-            }
-        }
+        val finalSongs = planLocalSongScan(
+            candidates = eligibleSongs,
+            existing = database.allLocalDbSongs(),
+            scannedPaths = scannedPaths,
+            downloadPaths = if (strictFilePaths) emptySet() else database.completedDownloadPaths().toSet(),
+            matchStrength = matchStrength,
+            strictFileNames = strictFileNames,
+            strictFilePaths = strictFilePaths,
+        )
         Log.d(TAG, "Entries to process: ${eligibleSongs.size}. After dedup: ${finalSongs.size}")
         scannerProgressTotal.value = finalSongs.size
         val mod = if (eligibleSongs.size < 200) {
@@ -293,10 +293,9 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
             140
         }
 
-        val allLocalSongs = database.allLocalDbSongs()
         // sync
         var runs = 0
-        finalSongs.forEach { song ->
+        finalSongs.forEach { (song, oldSong) ->
             Log.v(TAG, "s --> ${song.song.song.title}, ${song.song.song.localPath}")
             runs++
             if (SCANNER_DEBUG && runs % mod == 0) {
@@ -312,33 +311,15 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                 throw ScannerAbortException("Scanner canceled during Local Library Sync")
             }
 
-            // check if this song is known to the library
-            val songMatch = allLocalSongs.filter {
-                (it.song.localPath != null && it.song.localPath == song.song.song.localPath) ||
-                    (it.song.title.contains(song.song.title, true) &&
-                        compareSong(it, song.song, matchStrength, strictFileNames, strictFilePaths))
-            }
-
-            if (SCANNER_DEBUG) {
-                Log.v(TAG, "Found songs that match: ${songMatch.size}")
-                if (songMatch.isNotEmpty()) {
-                    Log.v(TAG, "FIRST Found songs ${songMatch.first().song.title}")
-                }
-            }
-
-
-            if (songMatch.isNotEmpty()) { // known song, update the song info in the database
-                if (SCANNER_DEBUG)
-                    Log.v(TAG, "Found in database, updating song: ${song.song.title} rescan = $refreshExisting")
-
-                val oldSong = (songMatch.firstOrNull {
-                    it.song.localPath != null && it.song.localPath == song.song.song.localPath
-                } ?: songMatch.first()).song
+            if (oldSong != null) {
                 val songToUpdate = mergeScannedLocalSong(oldSong, song.song.song)
+                // 改用同曲的下载文件时，格式和内嵌标签也应来自最终选中的文件。
+                val changedCopy = oldSong.localPath != songToUpdate.localPath && oldSong.localPath in scannedPaths
+                val refreshMetadata = refreshExisting || changedCopy || songToUpdate.localPath in repairPaths
 
                 // don't run if we will update these values in rescan anyways
                 // always ensure inLibrary and local path values are valid
-                if (!refreshExisting && (oldSong.inLibrary == null || oldSong.localPath == null)) {
+                if (!refreshMetadata && (oldSong.inLibrary == null || oldSong.localPath == null)) {
                     database.withTransaction {
                         update(songToUpdate)
 
@@ -350,7 +331,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
                 }
 
 
-                if (!refreshExisting) {
+                if (!refreshMetadata) {
                     if (oldSong.localPath != songToUpdate.localPath && oldSong.inLibrary != null) {
                         // always update the path and library path they change
                         database.updateLocalSongPath(songToUpdate.id, songToUpdate.inLibrary, songToUpdate.localPath)
@@ -482,7 +463,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
         scannerProgressCurrent.value = scannerProgressTotal.value
         // do not delete songs from database automatically, we just disable them
         if (!noDisable) {
-            disableSongsByPath(finalSongs.mapNotNull { it.song.song.localPath }.toSet(), database)
+            disableSongsByPath(scannedPaths, database)
             finalize(database)
         }
         scannerState.value = 0
@@ -519,7 +500,6 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
 
         Log.d(TAG, "Scanning for files...")
         // get list of all songs in db, then get songs unknown to the database
-        // TODO: duplicate songs with different paths will cycle through paths, causing it to be synced instead of ignored...
         val existingLocalSongs = database.allLocalSongs()
         val allSongs = existingLocalSongs.fastMapNotNull { it.song.localPath }.toSet()
         val repairPaths = existingLocalSongs
@@ -617,30 +597,10 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
 
         if (finalSongs.isNotEmpty()) {
             scannerState.value = 0
-            val songsToAdd = if (repairPaths.isEmpty()) {
-                finalSongs
-            } else {
-                ArrayList(finalSongs.filterNot { it.song.song.localPath in repairPaths })
-            }
-            val songsToRepair = if (repairPaths.isEmpty()) {
-                emptyList()
-            } else {
-                finalSongs.filter { it.song.song.localPath in repairPaths }
-            }
-            if (songsToAdd.isNotEmpty()) {
-                syncDB(database, songsToAdd, matchCriteria, strictFileNames, strictFilePaths, noDisable = true)
-            }
-            if (songsToRepair.isNotEmpty()) {
-                syncDB(
-                    database,
-                    ArrayList(songsToRepair),
-                    matchCriteria,
-                    strictFileNames,
-                    strictFilePaths,
-                    refreshExisting = true,
-                    noDisable = true,
-                )
-            }
+            syncDB(
+                database, finalSongs, matchCriteria, strictFileNames, strictFilePaths,
+                scannedPaths = converted, repairPaths = repairPaths, noDisable = true,
+            )
             scannerState.value = 2
         } else {
             Log.i(TAG, "Not syncing, no valid songs found!")
@@ -755,7 +715,12 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
         scannerProgressCurrent.value = scannerProgressProbe.value
         if (finalSongs.isEmpty() && newSongs.isNotEmpty()) throw IOException("未能读取扫描到的音频元数据")
         scannerState.value = 0
-        syncDB(database, finalSongs, matchCriteria, strictFileNames, strictFilePaths, refreshExisting = true)
+        syncDB(
+            database, finalSongs, matchCriteria, strictFileNames, strictFilePaths,
+            scannedPaths = finalSongs.filter { it.song.song.duration >= MIN_LOCAL_AUDIO_DURATION_SECONDS }
+                .mapNotNull { it.song.song.localPath }.toSet(),
+            refreshExisting = true,
+        )
         Log.i(TAG, "------------ SYNC: Finished FULL Library Sync ------------")
     }
 
@@ -1041,7 +1006,7 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
             }
         }
 
-        // TODO: duplicate songs with different paths will cycle through paths, causing it to be synced instead of ignored...
+        val scannedPaths = mediaStoreSongs.mapNotNull { it.song.song.localPath }.toSet()
         var repairPaths: Set<String> = emptySet()
         val finalSongs = if (!refreshExisting) {
             val existingSongs = database.allLocalSongs()
@@ -1061,31 +1026,12 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
 
         scannerProgressCurrent.value = finalSongs.size
         if (finalSongs.isNotEmpty()) {
-            /**
-             * TODO: Delete all local format entity before scan
-             */
             scannerState.value = 0
-            if (refreshExisting || repairPaths.isEmpty()) {
-                syncDB(
-                    database, finalSongs, matchCriteria, strictFileNames, strictFilePaths,
-                    refreshExisting = refreshExisting, noDisable = true
-                )
-            } else {
-                val songsToAdd = ArrayList(finalSongs.filterNot { it.song.song.localPath in repairPaths })
-                val songsToRepair = ArrayList(finalSongs.filter { it.song.song.localPath in repairPaths })
-                if (songsToAdd.isNotEmpty()) {
-                    syncDB(
-                        database, songsToAdd, matchCriteria, strictFileNames, strictFilePaths,
-                        refreshExisting = false, noDisable = true
-                    )
-                }
-                if (songsToRepair.isNotEmpty()) {
-                    syncDB(
-                        database, songsToRepair, matchCriteria, strictFileNames, strictFilePaths,
-                        refreshExisting = true, noDisable = true
-                    )
-                }
-            }
+            syncDB(
+                database, finalSongs, matchCriteria, strictFileNames, strictFilePaths,
+                scannedPaths = scannedPaths, refreshExisting = refreshExisting,
+                repairPaths = repairPaths, noDisable = true,
+            )
 
         } else {
             Log.i(TAG, "Not syncing, no valid songs found!")
@@ -1096,13 +1042,12 @@ class LocalMediaScanner(val context: Context, scannerImpl: ScannerImpl) {
             effectiveScanDirs = effectiveScanDirs,
             excludedFilter = excludedFilter,
             safAudioPaths = safAudioPaths,
-            indexedAudioPaths = mediaStoreSongs.mapNotNull { it.song.song.localPath }
-                .map(::normalizeScanPath).toSet(),
+            indexedAudioPaths = scannedPaths.map(::normalizeScanPath).toSet(),
         )
 
         // we handle disabling songs here instead
         scannerState.value = 3
-        disableSongsByPath(mediaStoreSongs.mapNotNull { it.song.song.localPath }.toSet(), database)
+        disableSongsByPath(scannedPaths, database)
         finalize(database)
         scannerState.value = 0
         Log.i(TAG, "------------ SYNC: Finished MediaStore FULL Library Sync ------------")

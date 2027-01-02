@@ -284,6 +284,9 @@ interface SongsDao {
     @Query("SELECT * FROM song WHERE isLocal = 0 AND dateDownload IS NOT NULL")
     fun downloadedOrQueuedSongs(): Flow<List<Song>>
 
+    @Query("SELECT localPath FROM song WHERE isLocal = 0 AND dateDownload IS NOT NULL AND localPath IS NOT NULL AND TRIM(localPath) != ''")
+    fun completedDownloadPaths(): List<String>
+
     @Query("UPDATE song SET dateDownload = :dateDownload WHERE id = :songId")
     fun updateDownloadStatus(songId: String, dateDownload: LocalDateTime?)
 

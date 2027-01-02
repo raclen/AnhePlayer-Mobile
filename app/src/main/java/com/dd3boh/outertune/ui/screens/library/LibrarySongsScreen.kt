@@ -457,6 +457,7 @@ fun LibrarySongsScreen(
                             song = song,
                             navController = navController,
                             snackbarHostState = snackbarHostState,
+                            showDownloadIcon = filter == SongFilter.LIKED,
 
                             isActive = song.song.id == mediaMetadata?.id,
                             isPlaying = isPlaying,
