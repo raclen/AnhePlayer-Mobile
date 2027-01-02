@@ -1,10 +1,12 @@
 package com.dd3boh.outertune.playback
 
+import com.dd3boh.outertune.constants.DEFAULT_DOWNLOAD_QUALITY
 import com.dd3boh.outertune.playback.downloadManager.DownloadHttpException
 import com.dd3boh.outertune.playback.downloadManager.DownloadInvalidContentException
 import com.dd3boh.outertune.playback.downloadManager.DownloadStorageException
 import com.dd3boh.outertune.playback.qmc.QmcKeyException
 import com.dd3boh.outertune.source.SourceCapabilities
+import com.dd3boh.outertune.source.lx.LxTrialAudioException
 import kotlinx.coroutines.TimeoutCancellationException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
@@ -12,16 +14,19 @@ import java.net.UnknownHostException
 private val downloadQualityHighToLow = listOf("flac24bit", "flac", "320k", "128k")
 private val expiredDownloadLinkStatuses = setOf(401, 403, 410)
 
-/** 没有可靠的歌曲档位时，只在音源声明的档位中尝试；旧脚本无声明时最多试四档。 */
-internal fun automaticDownloadQualities(declared: List<String>?): List<String> =
-    if (declared.isNullOrEmpty()) downloadQualityHighToLow
-    else downloadQualityHighToLow.filter { it in declared }
+/** 与桌面端默认策略一致：优先指定档、逐级降档，最后才试更高档。null 表示未声明。 */
+internal fun automaticDownloadQualities(declared: List<String>?, preference: String?): List<String> {
+    val preferred = canonicalDownloadQuality(preference) ?: DEFAULT_DOWNLOAD_QUALITY
+    val index = downloadQualityHighToLow.indexOf(preferred)
+    val order = downloadQualityHighToLow.drop(index) + downloadQualityHighToLow.take(index).asReversed()
+    return if (declared == null) order else order.filter { it in declared }
+}
 
 internal fun canonicalDownloadQuality(quality: String?): String? =
     quality?.takeIf { it in downloadQualityHighToLow }
 
 internal enum class DownloadAttemptStage { PREPARE, RESOLVE, TRANSFER, STORAGE }
-internal enum class DownloadRetryAction { STOP, REFRESH_LINK, LOWER_QUALITY }
+internal enum class DownloadRetryAction { STOP, REFRESH_LINK, MATCH_ONLY, LOWER_QUALITY }
 
 internal fun downloadRetryAction(
     stage: DownloadAttemptStage,
@@ -39,6 +44,7 @@ internal fun downloadRetryAction(
         }
         DownloadAttemptStage.RESOLVE -> when {
             attemptedQuality == null || error.isLxConfigurationFailure() -> DownloadRetryAction.STOP
+            automatic && attemptedQuality == "320k" && error is LxTrialAudioException -> DownloadRetryAction.MATCH_ONLY
             error is IllegalStateException || error is IllegalArgumentException || error is QmcKeyException ->
                 DownloadRetryAction.LOWER_QUALITY
             else -> DownloadRetryAction.STOP

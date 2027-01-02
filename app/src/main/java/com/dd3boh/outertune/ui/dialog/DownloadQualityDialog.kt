@@ -38,8 +38,11 @@ import com.dd3boh.outertune.playback.DownloadUtil
 import com.dd3boh.outertune.playback.filterDownloadOptionsByScript
 import com.dd3boh.outertune.playback.formatDownloadOptionSize
 import com.dd3boh.outertune.playback.planDownloadQuality
+import com.dd3boh.outertune.playback.useAutomaticDownload
 import com.dd3boh.outertune.source.lx.LxSourceRuntime
 import com.dd3boh.outertune.ui.theme.AppStyle
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 private data class PendingQualityPrompt(
     val originalSong: MediaMetadata,
@@ -74,8 +77,25 @@ internal class DownloadQualityLauncher(
     @Composable
     fun DialogHost() {
         val current = prompt ?: return
+        var ready by remember(current) { mutableStateOf<DownloadQualityPlan.Selectable?>(null) }
+        // 先定下真实可选档位再显示弹窗，避免先闪出 128k 选项或手选后又自动入队。
+        LaunchedEffect(current) {
+            val plan = current.plan
+            val preference = downloadUtil.preferredDownloadQuality()
+            val declared = LxSourceRuntime.declaredQualitiesForSource(plan.targetSong.source)
+            currentCoroutineContext().ensureActive()
+            if (prompt !== current) return@LaunchedEffect
+            if (plan.useAutomaticDownload(preference, declared)) {
+                prompt = null
+                onBeforeStandardDownload(current.originalSong)
+                downloadUtil.download(current.originalSong, automaticPreference = preference)
+                onMenuDismiss()
+            } else {
+                ready = plan.copy(options = filterDownloadOptionsByScript(plan.options, declared))
+            }
+        }
         DownloadQualityDialog(
-            plan = current.plan,
+            plan = ready ?: return,
             onSelectQuality = { quality ->
                 prompt = null
                 if (current.plan.viaLx) {
@@ -123,20 +143,6 @@ internal fun DownloadQualityDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val source = plan.targetSong.source
-    var options by remember(plan.targetSong.id, plan.options) {
-        mutableStateOf(
-            filterDownloadOptionsByScript(
-                plan.options,
-                LxSourceRuntime.cachedDeclaredQualitiesForSource(source),
-            )
-        )
-    }
-
-    LaunchedEffect(plan.targetSong.id, source, plan.options) {
-        val declared = LxSourceRuntime.declaredQualitiesForSource(source)
-        options = filterDownloadOptionsByScript(plan.options, declared)
-    }
 
     SaltDialogShell(
         onDismiss = onDismiss,
@@ -157,7 +163,7 @@ internal fun DownloadQualityDialog(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            options.forEach { option ->
+            plan.options.forEach { option ->
                 val sizeLabel = formatDownloadOptionSize(context, option.sizeText)
                 val subtitle = listOfNotNull(
                     downloadQualityFormatDetail(option.type),

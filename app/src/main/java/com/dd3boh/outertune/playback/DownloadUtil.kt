@@ -5,8 +5,10 @@ import android.net.Uri
 import android.util.Log
 import androidx.core.net.toUri
 import com.dd3boh.outertune.R
+import com.dd3boh.outertune.constants.DEFAULT_DOWNLOAD_QUALITY
 import com.dd3boh.outertune.constants.DownloadExtraPathKey
 import com.dd3boh.outertune.constants.DownloadPathKey
+import com.dd3boh.outertune.constants.DownloadQualityKey
 import com.dd3boh.outertune.db.MusicDatabase
 import com.dd3boh.outertune.db.entities.PlaylistSong
 import com.dd3boh.outertune.db.entities.Song
@@ -96,6 +98,7 @@ class DownloadUtil @Inject constructor(
     private data class FailedDownloadRequest(
         val song: MediaMetadata,
         val selectedQuality: String?,
+        val allowCrossPlatform: Boolean,
     )
 
     /** 失败歌曲的歌信息缓存，供「重试」使用（不依赖数据库里一定存在） */
@@ -140,12 +143,19 @@ class DownloadUtil @Inject constructor(
             listOfNotNull(downloadUri, storedUri).distinct().firstNotNullOfOrNull { readDownloadedAudioDetails(context, it) }
         }
 
+    internal suspend fun preferredDownloadQuality(): String = try {
+        canonicalDownloadQuality(context.dataStore.data.first()[DownloadQualityKey]) ?: DEFAULT_DOWNLOAD_QUALITY
+    } catch (_: IOException) {
+        DEFAULT_DOWNLOAD_QUALITY
+    }
+
     fun download(
         song: MediaMetadata,
         selectedQuality: String? = null,
         qualitySelectionKnown: Boolean = selectedQuality != null,
+        automaticPreference: String? = null,
     ) {
-        enqueueDownload(song, selectedQuality, qualitySelectionKnown)
+        enqueueDownload(song, selectedQuality, qualitySelectionKnown, automaticPreference = automaticPreference)
     }
 
     /** 生成独立 kg_ 下载任务，原 kgc_ 条目的播放、喜欢和歌单关联保持不变。 */
@@ -160,7 +170,7 @@ class DownloadUtil @Inject constructor(
             reportDownloadFailure(song.id, song.title, error.message.orEmpty(), retryable = false)
             return
         }
-        enqueueDownload(target, selectedQuality, qualitySelectionKnown)
+        enqueueDownload(target, selectedQuality, qualitySelectionKnown, allowCrossPlatform = false)
     }
 
     fun download(
@@ -301,6 +311,8 @@ class DownloadUtil @Inject constructor(
         song: MediaMetadata,
         selectedQuality: String? = null,
         qualitySelectionKnown: Boolean = selectedQuality != null,
+        allowCrossPlatform: Boolean = true,
+        automaticPreference: String? = null,
     ) = synchronized(downloadStateLock) {
         if (SourceCapabilities.isConcept(song.source) || song.id.startsWith(KUGOU_CONCEPT_ID_PREFIX)) {
             pendingDownloadRequests.remove(song.id)
@@ -312,7 +324,7 @@ class DownloadUtil @Inject constructor(
         val requestedQuality = selectedQuality?.takeIf { qualitySelectionKnown && SourceCapabilities.isLx(song.source) }
         if (song.source == null) {
             // 没有可用的音源信息：以前这里是静默 return，用户点下载毫无反应
-            failedDownloadRequests[song.id] = FailedDownloadRequest(song, requestedQuality)
+            failedDownloadRequests[song.id] = FailedDownloadRequest(song, requestedQuality, allowCrossPlatform)
             reportDownloadFailure(
                 mediaId = song.id,
                 title = song.title,
@@ -324,6 +336,7 @@ class DownloadUtil @Inject constructor(
         failedDownloadRequests.remove(song.id)
         pendingDownloadRequests[song.id] = PendingDownloadRequest(
             song, requestedQuality?.let(::downloadQualityFallbacks).orEmpty(), requestedQuality != null,
+            allowCrossPlatform = allowCrossPlatform, automaticPreference = automaticPreference,
         )
         downloads.update { it + (song.id to STATE_DOWNLOADING) }
         startDownload(song.id)
@@ -337,6 +350,9 @@ class DownloadUtil @Inject constructor(
             var attemptedQuality: String? = null
             try {
                 check(SourceCapabilities.canDownload(pending.song)) { "该来源不支持下载" }
+                val preference = if (!pending.qualitySelectionKnown && SourceCapabilities.isLx(pending.song.source) &&
+                    pending.automaticPlan == null
+                ) pending.automaticPreference ?: preferredDownloadQuality() else null
                 // provider 可写性检查只在 IO 协程中执行，保存时仍再次检查拔盘/权限变化。
                 localMgr.ensureWritable()
                 currentCoroutineContext().ensureActive()
@@ -361,18 +377,19 @@ class DownloadUtil @Inject constructor(
                         quality = null,
                     )
                 } else {
-                    val automaticSource = if (pending.qualitySelectionKnown) null else {
-                        pending.automaticSource ?: LxSourceRuntime.openAutomaticDownloadSource(pending.song).also { source ->
-                            synchronized(downloadStateLock) {
-                                if (pendingDownloadRequests[mediaId] !== pending || !pending.matchesRequest(requestId)) return@launch
-                                ensureActive()
-                                pending.configureAutomaticSource(source)
-                            }
+                    if (preference != null) {
+                        val plan = AutomaticDownloadPlan(
+                            pending.song, LxSourceRuntime.openAutomaticDownloadSource(), preference, pending.allowCrossPlatform,
+                        )
+                        synchronized(downloadStateLock) {
+                            if (pendingDownloadRequests[mediaId] !== pending || !pending.matchesRequest(requestId)) return@launch
+                            ensureActive()
+                            pending.configureAutomaticPlan(plan)
                         }
                     }
                     val quality = checkNotNull(pending.currentQuality) { "当前洛雪音源没有可用的下载音质" }
                     attemptedQuality = quality
-                    val audio = automaticSource?.resolve?.invoke(quality) ?: LxSourceRuntime.resolveAudio(pending.song, quality)
+                    val audio = pending.automaticPlan?.resolve(quality) ?: LxSourceRuntime.resolveAudio(pending.song, quality)
                     // 仅在进程内存中持有派生后的解密器，不将 ekey 写入任何状态或存储。
                     val cipher = audio.ekey?.let { QmcCipherFactory.fromEkey(it) }
                         ?: QmcMemoryKeyStore.default.findCipher(audio.url)
@@ -450,6 +467,7 @@ class DownloadUtil @Inject constructor(
         AppLogManager.i(
             DOWNLOAD_LOG_TAG,
             "source=${downloadDiagnosticSource(pending.song.source)} stage=storage result=saved " +
+                "audio_source=${pending.audioSourceForLog()} " +
                 "attempted=${canonicalDownloadQuality(pending.currentQuality) ?: "-"} reported=${pending.reportedQuality ?: "-"}",
         )
         val requestedQuality = pending.requestedQuality
@@ -488,7 +506,7 @@ class DownloadUtil @Inject constructor(
             val failed = failedDownloadRequests[songId]
             if (failed != null) {
                 // 用户主动重试时重新读取当前音源，而不是沿用旧脚本的档位。
-                enqueueDownload(failed.song, failed.selectedQuality)
+                enqueueDownload(failed.song, failed.selectedQuality, allowCrossPlatform = failed.allowCrossPlatform)
                 return@launch
             }
             val metadata = database.song(songId).first()?.toMediaMetadata()
@@ -508,7 +526,7 @@ class DownloadUtil @Inject constructor(
         val pending = pendingDownloadRequests[mediaId]
         val title = pending?.song?.title
         pending?.let {
-            failedDownloadRequests[mediaId] = FailedDownloadRequest(it.song, it.requestedQuality)
+            failedDownloadRequests[mediaId] = FailedDownloadRequest(it.song, it.requestedQuality, it.allowCrossPlatform)
         }
         pendingDownloadRequests.remove(mediaId)
         downloads.update { it - mediaId }
@@ -571,6 +589,7 @@ class DownloadUtil @Inject constructor(
         val failureStage = if (error is DownloadStorageException || error is SecurityException) DownloadAttemptStage.STORAGE else stage
         val retry = when (downloadRetryAction(failureStage, error, attemptedQuality, !pending.qualitySelectionKnown)) {
             DownloadRetryAction.REFRESH_LINK -> pending.canRetryDirectLink().also { if (it) pending.markDirectLinkRetry() }
+            DownloadRetryAction.MATCH_ONLY -> pending.automaticPlan?.scheduleMatch(attemptedQuality) == true
             DownloadRetryAction.LOWER_QUALITY -> pending.moveToNextQuality()
             DownloadRetryAction.STOP -> false
         }
@@ -638,8 +657,10 @@ internal class PendingDownloadRequest(
     val song: MediaMetadata,
     private var qualities: List<String>,
     val qualitySelectionKnown: Boolean = true,
+    val allowCrossPlatform: Boolean = true,
+    val automaticPreference: String? = null,
 ) {
-    var automaticSource: LxSourceRuntime.AutomaticDownloadSource? = null
+    var automaticPlan: AutomaticDownloadPlan? = null
         private set
     private var resolutionJob: Job? = null
     private var resolutionRequestId: String? = null
@@ -670,18 +691,23 @@ internal class PendingDownloadRequest(
     val currentQuality: String?
         get() = qualities.getOrNull(qualityIndex)
 
+    fun audioSourceForLog(): String = downloadDiagnosticSource(
+        automaticPlan?.matchedPlatform?.takeIf { currentQuality == "320k" } ?: song.source,
+    )
+
     /** 用户最初请求的音质（用于对比是否发生降档） */
     val requestedQuality: String?
         get() = qualities.firstOrNull().takeIf { qualitySelectionKnown }
 
-    fun configureAutomaticSource(source: LxSourceRuntime.AutomaticDownloadSource) {
-        check(!qualitySelectionKnown && automaticSource == null)
-        automaticSource = source
-        qualities = automaticDownloadQualities(source.declaredQualities)
+    fun configureAutomaticPlan(plan: AutomaticDownloadPlan) {
+        check(!qualitySelectionKnown && automaticPlan == null)
+        automaticPlan = plan
+        qualities = plan.qualities
     }
 
     @Synchronized
     fun moveToNextQuality(): Boolean {
+        if (automaticPlan?.scheduleMatch(currentQuality) == true) return true
         if (qualityIndex >= qualities.lastIndex) return false
         qualityIndex++
         return true

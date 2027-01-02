@@ -170,24 +170,19 @@ object LxSourceRuntime {
     internal suspend fun supportedPlaybackSources(item: LxSourceItem): Set<String> =
         withScript(item.script, playback = true) { _, instance -> instance.capabilities.await() }
 
-    /** 仅读取已预热的当前音源音质声明，避免界面点击时阻塞等待。 */
-    internal fun cachedDeclaredQualitiesForSource(source: String?): List<String>? {
-        val normalized = source?.takeIf { it.isNotBlank() } ?: return null
-        val hash = synchronized(this) { defaultHash } ?: return null
-        return synchronized(this) { runtimes[hash]?.declaredQualitiesSnapshot }?.get(normalized)
-    }
-
-    /** 读取当前激活音源声明的可选音质列表（超时或未导入返回 null）。 */
+    /** 按当前选择读取声明，不用上次播放留下的脚本缓存决定是否跳过选质。 */
     internal suspend fun declaredQualitiesForSource(source: String?, timeoutMs: Long = 1_500L): List<String>? {
         val normalized = source?.takeIf { it.isNotBlank() } ?: return null
-        cachedDeclaredQualitiesForSource(normalized)?.let { return it }
         if (!::appContext.isInitialized) return null
-        val script = runCatching { getActiveScript() }.getOrNull() ?: return null
-        return runCatching {
+        return try {
             withTimeoutOrNull(timeoutMs) {
-                withScript(script) { _, instance -> instance.declaredQualities.await()[normalized] }
+                withContext(Dispatchers.IO) { openAutomaticDownloadSource().qualitiesFor(normalized) }
             }
-        }.getOrNull()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
     }
 
     internal suspend fun resolveForSource(metadata: MediaMetadata, item: LxSourceItem): String =
@@ -236,7 +231,6 @@ object LxSourceRuntime {
         val ready = CompletableDeferred<LxBridgeDispatcher>()
         val capabilities = CompletableDeferred<Set<String>>()
         val declaredQualities = CompletableDeferred<Map<String, List<String>>>()
-        @Volatile var declaredQualitiesSnapshot: Map<String, List<String>>? = null
         var owners = 0
         // QuickJS 的创建和销毁只在所属线程；停用时可先关闭已发布的回调分发器。
         var context: QuickJSContext? = null
@@ -414,16 +408,21 @@ object LxSourceRuntime {
     )
 
     internal class AutomaticDownloadSource(
-        val declaredQualities: List<String>?,
-        val resolve: suspend (String) -> ResolvedAudio,
-    )
+        private val declarations: Map<String, List<String>>,
+        val resolve: suspend (MediaMetadata, String) -> ResolvedAudio,
+    ) {
+        /** 不支持此平台返回空列表；已声明 musicUrl 但未列出档位的旧脚本返回 null。 */
+        fun qualitiesFor(platform: String?): List<String>? {
+            val declared = declarations[platform] ?: return emptyList()
+            return declared.takeIf { it.isNotEmpty() }
+        }
+    }
 
     /** 从同一份脚本读取声明并逐档解析；切换默认源不会改变正在下载的歌曲所用的脚本。 */
-    internal suspend fun openAutomaticDownloadSource(metadata: MediaMetadata): AutomaticDownloadSource {
+    internal suspend fun openAutomaticDownloadSource(): AutomaticDownloadSource {
         val script = requireScript()
-        val platform = metadata.source ?: error("歌曲缺少洛雪来源信息")
-        val declared = withScript(script) { _, instance -> instance.declaredQualities.await()[platform] }
-        return AutomaticDownloadSource(declared) { quality ->
+        val declared = withScript(script) { _, instance -> instance.declaredQualities.await() }
+        return AutomaticDownloadSource(declared) { metadata, quality ->
             resolveAudioWithScript(metadata, quality, script, allowAnyQualityIfUnknown = true)
         }
     }
@@ -590,13 +589,12 @@ object LxSourceRuntime {
                             val actions = details["actions"] as? JsonArray
                             val qualitys = details["qualitys"] as? JsonArray
                             val qualityList = qualitys.orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf(String::isNotBlank) }
-                            if (actions?.any { (it as? JsonPrimitive)?.contentOrNull == "musicUrl" } == true && qualityList.isNotEmpty()) {
+                            if (actions?.any { (it as? JsonPrimitive)?.contentOrNull == "musicUrl" } == true) {
                                 val normalized = if (source == "qishui") "qs" else source
-                                declaredBySource[normalized] = qualityList
-                                normalized
+                                if (source == "qs" || normalized !in declaredBySource) declaredBySource[normalized] = qualityList
+                                normalized.takeIf { qualityList.isNotEmpty() }
                             } else null
                         }.toSet()
-                        instance.declaredQualitiesSnapshot = declaredBySource
                         instance.capabilities.complete(supported)
                         instance.declaredQualities.complete(declaredBySource)
                     }

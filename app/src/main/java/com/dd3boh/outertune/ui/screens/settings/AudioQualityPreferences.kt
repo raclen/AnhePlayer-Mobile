@@ -10,6 +10,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.dd3boh.outertune.constants.DEFAULT_DOWNLOAD_QUALITY
+import com.dd3boh.outertune.constants.DownloadQualityKey
 import com.dd3boh.outertune.constants.KugouPlaybackQualityKey
 import com.dd3boh.outertune.constants.LxSourceQualityKey
 import com.dd3boh.outertune.source.kugou.KugouPlaybackProtocol
@@ -29,6 +31,10 @@ private fun qualityLabel(quality: String): String = when (quality) {
 @Composable
 fun AudioQualityPreferences(includeKugou: Boolean = true) {
     val (playbackQuality, onPlaybackQualityChange) = rememberPreference(LxSourceQualityKey, "320k")
+    val (downloadQuality, onDownloadQualityChange) = rememberPreference(
+        DownloadQualityKey,
+        DEFAULT_DOWNLOAD_QUALITY,
+    )
     SettingsListPreference(
         title = { Text("洛雪播放音质") },
         icon = { Icon(Icons.Rounded.HighQuality, null) },
@@ -38,9 +44,20 @@ fun AudioQualityPreferences(includeKugou: Boolean = true) {
         onValueSelected = onPlaybackQualityChange,
     )
     if (includeKugou) KugouPlaybackQualityPreference()
+    SettingsListPreference(
+        title = { Text("下载音质") },
+        icon = { Icon(Icons.Rounded.HighQuality, null) },
+        selectedValue = downloadQuality.takeIf { it in LxAudioQualities } ?: DEFAULT_DOWNLOAD_QUALITY,
+        values = LxAudioQualities,
+        valueText = { qualityLabel(it) },
+        onValueSelected = onDownloadQualityChange,
+    )
     Text(
-        if (includeKugou) "实际音质取决于歌曲、音源支持和账号权益。修改酷狗音质后，当前歌曲会从头重新加载，暂停状态保持，无需重启。洛雪音质用于后续在线取流，不转换已有缓存或下载；下载音质按单曲选择。"
-        else "实际播放音质取决于歌曲、音源支持和账号权益；仅用于后续在线取流，不转换已有缓存或下载。下载音质请在发起下载时按单曲选择。",
+        buildString {
+            append("实际音质取决于歌曲、音源和账号权益。")
+            if (includeKugou) append("修改酷狗音质后会从头加载当前酷狗歌曲，已暂停的歌曲不会自动播放。")
+            append("下载音质只影响新下载，单曲手选优先。设为 320 kbps 时，原平台缺少该音质会先在其他平台寻找同曲。")
+        },
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),

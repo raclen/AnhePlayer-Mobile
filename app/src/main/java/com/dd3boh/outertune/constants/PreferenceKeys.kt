@@ -57,6 +57,9 @@ const val DEFAULT_LX_AUTO_SWITCH_SOURCE = true
 val LxSourceSelectionRevisionKey = longPreferencesKey("lxSourceSelectionRevision")
 val LxDismissedUpdateAlertsKey = stringPreferencesKey("lxDismissedUpdateAlerts")
 val LxSourceQualityKey = stringPreferencesKey("lxSourceQuality")
+// 沿用旧版偏好键与默认值，升级后保留已保存的下载音质。
+val DownloadQualityKey = stringPreferencesKey("downloadQuality")
+const val DEFAULT_DOWNLOAD_QUALITY = "320k"
 // 概念版直连不与洛雪播放共用音质，默认仍保持原有的 128k。
 val KugouPlaybackQualityKey = stringPreferencesKey("kugouPlaybackQuality")
 

@@ -112,6 +112,15 @@ test('请求无损但音源明确返回低档时不伪造无损结果', async ()
   assert.equal(response.result.data.typeReported, true)
 })
 
+test('默认 320k 取流识别脚本 quality 报告的降档，优先于回显的 type', async () => {
+  const url = 'https://example.invalid/low'
+  for (const audioResponse of [{ url, quality: '128k', type: '320k' }, { data: { url, quality: ' 128K ' } }]) {
+    const { response, calls } = await resolveQuality({ requested: '320k', audioResponse })
+    assert.equal(calls[0].info.type, '320k')
+    assert.deepEqual(response.result.data, { url, type: '128k', typeReported: true })
+  }
+})
+
 test('脚本只返回 URL，桥接填入的档位不能冒充音源报告', async () => {
   for (const audioResponse of ['https://example.invalid/audio', { url: 'https://example.invalid/audio' }]) {
     const { response } = await resolveQuality({ requested: 'flac', audioResponse })

@@ -20,6 +20,20 @@ import org.junit.Test
 
 class DownloadQualityOptionsTest {
     @Test
+    fun `automatic 320k skips only low or unavailable tiers and never replaces explicit kugou routing`() {
+        val song = MediaMetadata("tx_1", "歌名", emptyList(), 120, genre = null, source = "tx")
+        val low = DownloadQualityPlan.Selectable(song, listOf(DownloadQualityOption("128k")), viaLx = false)
+        val multi = low.copy(options = low.options + DownloadQualityOption("320k"))
+        assertTrue(low.useAutomaticDownload("320k", null))
+        assertTrue(multi.useAutomaticDownload("320k", listOf("128k")))
+        assertTrue(multi.useAutomaticDownload("320k", listOf("flac")))
+        assertFalse(multi.useAutomaticDownload("320k", listOf("128k", "320k")))
+        assertFalse(multi.useAutomaticDownload("320k", null))
+        assertFalse(low.useAutomaticDownload("128k", null))
+        assertFalse(low.copy(viaLx = true).useAutomaticDownload("320k", null))
+    }
+
+    @Test
     fun `kuwo song with MINFO exposes selectable qualities with sizes`() {
         val raw = """{"id":"28742824","name":"家，太远了","artist":"王杰","MINFO":"bitrate:128,size:4.2Mb;bitrate:320,size:10.5Mb;bitrate:2000,size:28Mb"}"""
         val song = KuwoSearchClient.parseMusicInfo(lxJson.parseToJsonElement(raw).jsonObject)!!.toMediaMetadata()

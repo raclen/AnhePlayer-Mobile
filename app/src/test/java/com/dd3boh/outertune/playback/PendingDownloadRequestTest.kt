@@ -67,10 +67,11 @@ class PendingDownloadRequestTest {
     @Test fun `automatic download keeps the original source plan across fallback and link renewal`() {
         val pending = PendingDownloadRequest(request().song, emptyList(), qualitySelectionKnown = false)
         assertNull(pending.currentQuality)
-        val source = LxSourceRuntime.AutomaticDownloadSource(listOf("128k", "flac")) { error("not needed for plan test") }
-        pending.configureAutomaticSource(source)
+        val source = LxSourceRuntime.AutomaticDownloadSource(mapOf("kg" to listOf("128k", "flac"))) { _, _ -> error("unused") }
+        val plan = AutomaticDownloadPlan(pending.song, source, "flac", allowCrossPlatform = true)
+        pending.configureAutomaticPlan(plan)
         assertNull(pending.requestedQuality)
-        assertSame(source, pending.automaticSource)
+        assertSame(plan, pending.automaticPlan)
         assertEquals("flac", pending.currentQuality)
         pending.markDirectLinkRetry()
         assertFalse(pending.canRetryDirectLink())

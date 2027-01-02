@@ -243,14 +243,17 @@ globalThis.lx_setup = (key, id, name, description, version, author, homepage, ra
       : response
     const url = payload.url
     if (typeof url != 'string' || !url || url.length > 4096 || !/^https?:/.test(url)) throw new Error('failed')
-    const typeReported = typeof payload.type == 'string' && payload.type.length > 0 && payload.type.length <= 32
+    // 有的脚本用 quality 报告实际档位，type 只是回显请求；仅认可标准音质名称。
+    const reported = [payload.quality, payload.type]
+      .map(value => typeof value == 'string' && value.length <= 32 ? value.trim().toLowerCase() : '')
+      .find(value => ['128k', '320k', 'flac', 'flac24bit'].includes(value))
     const rawEkey = payload.ekey ?? payload.key ?? payload.ek
     const data = {
-      type: typeReported ? payload.type : fallbackType,
+      type: reported || fallbackType,
       url,
     }
     // 兼容只返回 URL 的脚本，但不能把请求档位当作音源证实的档位。
-    if (typeReported) data.typeReported = true
+    if (reported) data.typeReported = true
     if (rawEkey != null && rawEkey !== '') {
       if (typeof rawEkey != 'string' || rawEkey.length > 4096) throw new Error('failed')
       data.ekey = rawEkey

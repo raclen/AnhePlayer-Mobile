@@ -156,7 +156,7 @@ fun SettingsScreen(
         }
         Spacer(modifier = Modifier.height(16.dp))
 
-        PreferenceGroupTitle(title = "播放音质")
+        PreferenceGroupTitle(title = "播放与下载音质")
         SaltGroupedCard(modifier = Modifier.fillMaxWidth()) {
             AudioQualityPreferences()
         }

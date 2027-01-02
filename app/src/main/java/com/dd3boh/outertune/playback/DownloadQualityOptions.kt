@@ -3,6 +3,7 @@ package com.dd3boh.outertune.playback
 import android.content.Context
 import android.text.format.Formatter
 import com.dd3boh.outertune.models.MediaMetadata
+import com.dd3boh.outertune.source.SourceCapabilities
 import com.dd3boh.outertune.source.kugou.KugouLxDownloadAdapter
 import com.dd3boh.outertune.source.lx.lxJson
 import kotlinx.serialization.json.JsonArray
@@ -71,6 +72,16 @@ internal fun planDownloadQuality(song: MediaMetadata, viaLx: Boolean): DownloadQ
 
 internal fun hasExplicitQualityMetadata(sourceData: String?): Boolean =
     parseQualityMetadata(sourceData).isExplicit
+
+/** 合成的单个 128k 占位不限制自动取流，带大小或 hash 的真实档位仍需遵守。 */
+internal fun explicitDownloadQualities(song: MediaMetadata): List<String>? =
+    parseQualityMetadata(song.sourceData).takeIf { it.isExplicit }?.options?.map { it.type }
+
+/** 只有默认 320k 的普通在线下载可以跳过仅剩 128k 的弹窗。概念版显式入口始终按 hash。 */
+internal fun DownloadQualityPlan.Selectable.useAutomaticDownload(preference: String, declared: List<String>?): Boolean {
+    if (preference != "320k" || viaLx || !SourceCapabilities.isLx(targetSong.source)) return false
+    return options.none { it.type != "128k" && (declared == null || it.type in declared) }
+}
 
 internal fun filterDownloadOptionsByScript(
     options: List<DownloadQualityOption>,

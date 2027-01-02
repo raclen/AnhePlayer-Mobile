@@ -23,9 +23,9 @@ internal enum class LxPlaybackFallbackStage { INITIALIZING, INITIALIZE_FAILED, S
  * 返回地址只代表解析成功，实际起播与音源/整轮预算由播放服务管理。
  */
 internal class LxPlaybackFallbackClient(
-    private val original: MediaMetadata,
-    private val searchSongs: suspend (String, LxSearchSource) -> List<LxMusicInfo>,
-    private val resolveSong: suspend (MediaMetadata) -> String,
+    original: MediaMetadata,
+    searchSongs: suspend (String, LxSearchSource) -> List<LxMusicInfo>,
+    resolveSong: suspend (MediaMetadata) -> String,
     initiallyExcluded: Set<String> = emptySet(),
     sources: List<LxSearchSource> = listOf(
         LxSearchSource.KUGOU,
@@ -34,10 +34,31 @@ internal class LxPlaybackFallbackClient(
         LxSearchSource.NETEASE,
         LxSearchSource.QISHUI,
     ),
-    private val searchTimeoutMs: Long = 3_500L,
-    private val resolveTimeoutMs: Long = 4_500L,
-    private val totalTimeoutMs: Long = 12_000L,
+    searchTimeoutMs: Long = 3_500L,
+    resolveTimeoutMs: Long = 4_500L,
+    totalTimeoutMs: Long = 12_000L,
+    onStage: suspend (String, LxPlaybackFallbackStage) -> Unit = { _, _ -> },
+) {
+    private val lookup = LxSameTrackLookup(
+        original, searchSongs, sources, searchTimeoutMs, resolveTimeoutMs, totalTimeoutMs, initiallyExcluded, onStage,
+    ) { song ->
+        resolveSong(song).toHttpUrlOrNull()?.let { LxPlaybackFallbackResult(song, it.toString()) }
+    }
+    val exhausted: Boolean get() = lookup.exhausted
+    suspend fun next(): LxPlaybackFallbackResult? = lookup.next()
+}
+
+/** 播放和下载仅共用严格同曲筛选及超时控制，各自决定怎样取流、验收和保留结果。 */
+internal class LxSameTrackLookup<T : Any>(
+    private val original: MediaMetadata,
+    private val searchSongs: suspend (String, LxSearchSource) -> List<LxMusicInfo>,
+    sources: List<LxSearchSource>,
+    private val searchTimeoutMs: Long,
+    private val resolveTimeoutMs: Long,
+    private val totalTimeoutMs: Long,
+    initiallyExcluded: Set<String> = emptySet(),
     private val onStage: suspend (String, LxPlaybackFallbackStage) -> Unit = { _, _ -> },
+    private val resolveSong: suspend (MediaMetadata) -> T?,
 ) {
     private val mutex = Mutex()
     private val platforms = sources.distinctBy { it.sourceId }
@@ -54,12 +75,12 @@ internal class LxPlaybackFallbackClient(
 
     init {
         require(searchTimeoutMs > 0 && resolveTimeoutMs > 0 && totalTimeoutMs > 0) {
-            "播放匹配超时必须大于零"
+            "同曲匹配超时必须大于零"
         }
     }
 
     /** 每次返回下一个平台的可解析严格匹配候选；耗尽或本次超时返回 null。 */
-    suspend fun next(): LxPlaybackFallbackResult? {
+    suspend fun next(): T? {
         currentCoroutineContext().ensureActive()
         if (!isEligible(original) || targetTitle.base.isBlank()) return null
 
@@ -74,7 +95,7 @@ internal class LxPlaybackFallbackClient(
         }
     }
 
-    private suspend fun nextInLock(): LxPlaybackFallbackResult? {
+    private suspend fun nextInLock(): T? {
         while (true) {
             currentCoroutineContext().ensureActive()
             if (pendingCandidates.isEmpty()) {
@@ -102,12 +123,9 @@ internal class LxPlaybackFallbackClient(
                 val result = safely {
                     withTimeoutOrNull(resolveTimeoutMs) {
                         // 使用候选的完整脚本参数，不复制原 ID 后只覆盖 source。
-                        val song = candidate.toMediaMetadata()
-                        val url = resolveSong(song)
+                        val resolved = resolveSong(candidate.toMediaMetadata())
                         currentCoroutineContext().ensureActive()
-                        url.toHttpUrlOrNull()
-                            ?.takeIf { it.scheme == "http" || it.scheme == "https" }
-                            ?.let { LxPlaybackFallbackResult(song, it.toString()) }
+                        resolved
                     }
                 }
                 if (result != null) {
